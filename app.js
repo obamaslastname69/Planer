@@ -5042,6 +5042,15 @@ function PlannerApp() {
           .pl-k-knoepfe{grid-column:2;grid-row:5;}
           .pl-k-voll{grid-column:1 / -1;}
         }
+        /* Der Fokus-Timer schwebt über der unteren Leiste statt dahinter.
+           Vorher klebte er bei bottom:16 - genau dort, wo seit dem Umbau
+           die Leiste sitzt, und mit derselben Ebene: Er verschwand hinter
+           ihr. Die Werte entsprechen der Höhe der Leiste plus etwas Luft,
+           am Rechner schwebt sie zusätzlich 18px über dem Rand. */
+        .pl-timer{position:fixed;left:50%;transform:translateX(-50%);
+          z-index:41;border:none;cursor:pointer;
+          bottom:calc(68px + env(safe-area-inset-bottom));}
+        @media(min-width:768px){.pl-timer{bottom:86px;}}
         /* Beschriftungen, die nur am großen Schirm Platz haben */
         .pl-nur-breit{display:none;}
         @media(min-width:768px){.pl-nur-breit{display:inline;}}
@@ -8764,8 +8773,7 @@ function FocusTimer({ timer, beat, onPause, onSkip, onStop, onDone, tonAn, onTon
     const bisher = timer.focused + laufend;
     const R = 54, U = 2 * Math.PI * R;
     return (React.createElement(React.Fragment, null,
-        React.createElement("button", { onClick: () => setGross(true), className: "fixed flex items-center gap-2 px-3 py-2 rounded-full", style: {
-                left: "50%", transform: "translateX(-50%)", bottom: 16, zIndex: 40,
+        React.createElement("button", { onClick: () => setGross(true), className: "pl-timer flex items-center gap-2 px-3 py-2 rounded-full", style: {
                 background: farbe, color: "#FFF",
                 boxShadow: "0 6px 20px -6px rgba(25,29,26,.5)",
             } },
