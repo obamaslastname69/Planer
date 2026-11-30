@@ -57,6 +57,10 @@ ICONS.Search = "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/
 const Lupe = mkIcon("Search");
 ICONS.Ort = "<path d=\"M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>";
 const OrtIcon = mkIcon("Ort");
+ICONS.TonAn = "<path d=\"M11 5 6 9H2v6h4l5 4z\"/><path d=\"M15.5 8.5a5 5 0 0 1 0 7\"/><path d=\"M18.5 5.5a9 9 0 0 1 0 13\"/>";
+ICONS.TonAus = "<path d=\"M11 5 6 9H2v6h4l5 4z\"/><path d=\"m22 9-6 6\"/><path d=\"m16 9 6 6\"/>";
+const TonAn = mkIcon("TonAn");
+const TonAus = mkIcon("TonAus");
 /* Symbole für die untere Leiste und „Mehr". Nachgetragen, damit die
    lange Icon-Zeile oben nicht angefasst werden muss. */
 ICONS.Woche7 = "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"M15 3v18\"/>";
@@ -629,6 +633,97 @@ function klingel(mal) {
     }
     catch (e) { }
 }
+/* ── Klänge fürs Schach ─────────────────────────────────────
+   Nachgebaut, nicht übernommen: Die Klangdateien von chess.com gehören
+   chess.com. Der Charakter ist derselbe - kurze, hölzerne Klicks statt
+   Töne. Ein Holzklick ist ein sehr kurzer Rauschstoß durch einen engen
+   Filter, dazu ein tiefer Anschlag; das ergibt "tock" statt "piep".
+
+   Alles wird im Augenblick erzeugt, es wird also nichts geladen - der
+   Schach-Teil bleibt offline vollständig. */
+let rauschPuffer = null;
+function rauschen() {
+    if (rauschPuffer || !tonKanal)
+        return rauschPuffer;
+    const n = Math.floor(tonKanal.sampleRate * 0.2);
+    rauschPuffer = tonKanal.createBuffer(1, n, tonKanal.sampleRate);
+    const d = rauschPuffer.getChannelData(0);
+    for (let i = 0; i < n; i++)
+        d[i] = Math.random() * 2 - 1;
+    return rauschPuffer;
+}
+
+/* Ein Holzklick: Rauschstoß durch ein Bandfilter, schnell abfallend. */
+function klick(t0, mitte, dauer, laut) {
+    const q = tonKanal.createBufferSource();
+    q.buffer = rauschen();
+    const f = tonKanal.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = mitte;
+    f.Q.value = 1.4;
+    const g = tonKanal.createGain();
+    g.gain.setValueAtTime(laut, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dauer);
+    q.connect(f); f.connect(g); g.connect(tonKanal.destination);
+    q.start(t0); q.stop(t0 + dauer + 0.02);
+}
+
+/* Der tiefe Anschlag darunter - gibt dem Klick Körper. */
+function anschlag(t0, hz, dauer, laut, art) {
+    const o = tonKanal.createOscillator();
+    const g = tonKanal.createGain();
+    o.type = art || "sine";
+    o.frequency.setValueAtTime(hz, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(laut, t0 + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dauer);
+    o.connect(g); g.connect(tonKanal.destination);
+    o.start(t0); o.stop(t0 + dauer + 0.02);
+}
+
+/* Eine kurze Tonfolge, für Schach, Umwandlung und Partieende. */
+function folge(t0, hertze, schritt, dauer, laut) {
+    hertze.forEach((hz, i) => anschlag(t0 + i * schritt, hz, dauer, laut, "triangle"));
+}
+
+function schachKlang(art) {
+    try {
+        tonFreischalten();
+        if (!tonKanal || tonKanal.state !== "running")
+            return;
+        const t = tonKanal.currentTime + 0.004;
+        switch (art) {
+            case "zug":
+                klick(t, 1250, 0.045, 0.22); anschlag(t, 190, 0.05, 0.10); break;
+            case "schlag":
+                /* Tiefer und voller als ein normaler Zug - man soll hören,
+                   dass etwas vom Brett geht. */
+                klick(t, 820, 0.075, 0.34); anschlag(t, 120, 0.085, 0.18); break;
+            case "rochade":
+                klick(t, 1250, 0.045, 0.20); anschlag(t, 190, 0.05, 0.09);
+                klick(t + 0.085, 1100, 0.05, 0.20); anschlag(t + 0.085, 165, 0.055, 0.09); break;
+            case "schach":
+                klick(t, 1400, 0.04, 0.16); folge(t, [990, 1480], 0.075, 0.1, 0.13); break;
+            case "umwandlung":
+                folge(t, [660, 880, 1320], 0.07, 0.13, 0.13); break;
+            case "falsch":
+                /* Dumpf und tief - klingt nach "geht nicht", nicht nach Fehler */
+                anschlag(t, 150, 0.12, 0.16, "sawtooth");
+                anschlag(t + 0.01, 98, 0.14, 0.12); break;
+            case "geloest":
+                folge(t, [660, 990, 1320], 0.075, 0.16, 0.12); break;
+            case "gewonnen":
+                folge(t, [523, 659, 784, 1047], 0.09, 0.2, 0.13); break;
+            case "verloren":
+                folge(t, [440, 349, 262], 0.11, 0.24, 0.12); break;
+            case "remis":
+                folge(t, [523, 440], 0.12, 0.22, 0.11); break;
+            default: break;
+        }
+    }
+    catch (e) { }
+}
+
 /* localStorage hinter derselben Schnittstelle wie im Artifact */
 window.storage = {
     async get(key) {
@@ -1983,6 +2078,7 @@ const SCHACH_LEER = {
     wertung: SCHACH_START, geloest: 0, versucht: 0,
     serie: 0, besteSerie: 0, erledigt: [], zuletzt: null, fassung: 0,
     botStufe: "normal",
+    ton: true,
 };
 
 /* Gelöste Aufgaben merkt sich die App als Platznummer in der Liste.
@@ -2206,6 +2302,25 @@ const THEMA_NAMEN = {
     bishopEndgame: "Läuferendspiel", knightEndgame: "Springerendspiel",
     queenRookEndgame: "Damen- und Turmendspiel",
 };
+
+/* Welcher Klang gehört zu einem Zug? Reihenfolge wie bei chess.com:
+   Rochade und Umwandlung haben ihren eigenen Klang, ein Schachgebot
+   schlägt das Schlagen - man soll hören, dass der König bedroht ist,
+   auch wenn dabei etwas geschlagen wurde. */
+function klangFuerZug(zug, danach) {
+    if (!zug)
+        return "zug";
+    const flaggen = zug.flags || "";
+    if (flaggen.indexOf("k") > -1 || flaggen.indexOf("q") > -1)
+        return "rochade";
+    if (zug.promotion)
+        return "umwandlung";
+    if (danach && danach.in_check && danach.in_check())
+        return "schach";
+    if (zug.captured)
+        return "schlag";
+    return "zug";
+}
 
 /* Mitte eines Feldes, gemessen in Feldbreiten (0 bis 8). So kann die
    Pfeilebene in einem viewBox="0 0 8 8" zeichnen und muss von der
@@ -3750,6 +3865,13 @@ function PlannerApp() {
         ...prev,
         schach: { ...schachStandAngleichen(prev.schach), botStufe: k },
     }), { undo: false });
+    /* Eigener Schalter, getrennt vom Weckton des Fokus-Timers
+       (state.notify.ton): Man will vielleicht den Wecker hören, aber
+       keine Klickgeräusche - oder genau umgekehrt. */
+    const schachTon = (an) => persist((prev) => ({
+        ...prev,
+        schach: { ...schachStandAngleichen(prev.schach), ton: !!an },
+    }), { undo: false });
     /* Wenn wirklich alle Aufgaben durch sind: die Liste leeren, Wertung
        und Serien bleiben stehen - die sind ja verdient. */
     const schachZuruecksetzen = () => persist((prev) => ({
@@ -5175,7 +5297,7 @@ function PlannerApp() {
                 React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }))),
             view === "rezepte" && (React.createElement(RecipeList, { recipes: state.recipes || [], filter: recipeFilter, query: recipeQuery, onFilter: setRecipeFilter, onQuery: setRecipeQuery, onAdd: addRecipe, onOpen: (id) => setRecipeOpen(id), onKi: () => setRecipeKi(true), onEinfuegen: () => setRecipePaste(true) })),
             view === "bibel" && (React.createElement(BibelView, { heute: tagesVers, gelesen: bibel.gelesen || [], onOeffnen: () => setVersOffen(true) })),
-            view === "schach" && (React.createElement(SchachView, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe })),
+            view === "schach" && (React.createElement(SchachView, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon })),
             view === "auswerten" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 flex flex-col gap-3 md:max-w-2xl md:mx-auto" },
                 React.createElement("div", { className: "flex items-center justify-center gap-2" },
                     React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, -7)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
@@ -5540,8 +5662,20 @@ function Brett({ figuren, unten, gewaehlt, ziele, letzter, imSchach, fehlerFeld,
             return;
         try { e.currentTarget.setPointerCapture(e.pointerId); }
         catch (x) { }
-        if (gewaehlt !== feld)
+        /* Beim Aufsetzen auswählen, damit die Ziele schon beim Ziehen zu
+           sehen sind. Dann muss aber der Klick geschluckt werden, der
+           gleich darauf folgt - sonst hebt er die Auswahl sofort wieder
+           auf und ein einfaches Antippen bewirkt gar nichts. Genau das
+           war seit dem Einbau des Ziehens kaputt.
+
+           Beim zweiten Antippen derselben Figur rufen wir nicht auf,
+           dann darf der Klick durch und hebt die Auswahl auf - so soll
+           es sein. */
+        if (gewaehlt !== feld) {
             onFeld(feld);
+            klickSperre.current = true;
+            setTimeout(() => { klickSperre.current = false; }, 400);
+        }
         const r = brettRef.current ? brettRef.current.getBoundingClientRect() : null;
         setZieht({ von: feld, x: e.clientX, y: e.clientY,
             startX: e.clientX, startY: e.clientY, bewegt: false,
@@ -5743,7 +5877,7 @@ function SchachKachel({ titel, wert }) {
         React.createElement("span", { style: { fontSize: 19, fontWeight: 600, lineHeight: 1 } }, wert)));
 }
 
-function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
+function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
     const [nr, setNr] = useState(-1);
     const [aufgabe, setAufgabe] = useState(null);
     const [spiel, setSpiel] = useState(null);
@@ -5813,6 +5947,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
         if (!gegen) {
             setSchritt(naechster);
             setLage("geloest");
+            klang("geloest");
             onErgebnis(nr, !patzer && !gezeigt);
             return;
         }
@@ -5825,6 +5960,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
             setFiguren(neue);
             setSpiel(nachbauen(s));
             merken(s, neue, z);
+            klang(klangFuerZug(z, s));
             setSchritt(naechster + 1);
         }, 360);
     };
@@ -5851,10 +5987,19 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
        Lösen von Aufgaben, nicht Partien gegen einen Bot, und die
        Aufgabe ist beim Betreten hier schon abgerechnet. */
     const stufe = stand.botStufe || "normal";
+    /* Klang nur, wenn eingeschaltet. Stumm ist für manche der Vorzug,
+       und in der Vorlesung will man das ganz sicher nicht. */
+    const tonAn = stand.ton !== false;
+    const klang = (art) => { if (tonAn) schachKlang(art); };
 
     const botAmZug = (s, figs) => {
         const aus = botPartieEnde(s, meineFarbe);
-        if (aus) { setEnde(aus); return; }
+        if (aus) {
+            setEnde(aus);
+            klang(/du hast gewonnen/.test(aus) ? "gewonnen"
+                : /Computer hat/.test(aus) ? "verloren" : "remis");
+            return;
+        }
         setDenkt(true);
         /* Erst zeichnen lassen, dann rechnen - sonst sieht man das
            "denkt nach" nie, weil die Suche den Takt blockiert. */
@@ -5873,7 +6018,13 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
             setLetzter({ from: z.from, to: z.to });
             setSpiel(new Chess(s.fen()));
             merken(s, neue, z);
-            setEnde(botPartieEnde(s, meineFarbe));
+            const aus2 = botPartieEnde(s, meineFarbe);
+            /* Beim Partieende das Ende ansagen, nicht den Zug - sonst
+               klingt ein Matt wie ein gewöhnlicher Schlagzug. */
+            klang(aus2 ? (/du hast gewonnen/.test(aus2) ? "gewonnen"
+                : /Computer hat/.test(aus2) ? "verloren" : "remis")
+                : klangFuerZug(z, s));
+            setEnde(aus2);
         }, 60);
     };
 
@@ -5914,6 +6065,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
                 setSpiel(probe);
                 setLetzter({ from: z.from, to: z.to });
                 merken(probe, neue, z);
+                klang(klangFuerZug(z, probe));
                 botAmZug(probe, neue);
                 return;
             }
@@ -5942,6 +6094,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
                 setPatzer(true);
                 setFehlerFeld(feld);
                 setLage("daneben");
+                klang("falsch");
                 setTimeout(() => { setFehlerFeld(null); setLage("laeuft"); }, 620);
                 return;
             }
@@ -5950,6 +6103,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
             setSpiel(probe);
             setLetzter({ from: z.from, to: z.to });
             merken(probe, neueFiguren, z);
+            klang(klangFuerZug(z, probe));
             antwortSpielen(probe, neueFiguren, schritt + 1);
             return;
         }
@@ -5980,6 +6134,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
             setLetzter({ from: z.from, to: z.to });
             setSpiel(new Chess(s.fen()));
             merken(s, figs, z);
+            klang(klangFuerZug(z, s));
             i++; setSchritt(i);
             setTimeout(weiter, 620);
         };
@@ -6069,10 +6224,18 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe }) {
                         /* Bei einer eigenen Stellung ist die Herkunft
                            wichtiger als die Wertung - und sie steht an
                            derselben Stelle, damit nichts breiter wird. */
-                        React.createElement("span", { className: "mono pl-muted", style: { fontSize: 11 } },
-                            aufgabe.eigen
-                                ? "Deine Partie · " + datumLesbar(aufgabe.datum)
-                                : "Wertung " + aufgabe.wertung)),
+                        React.createElement("div", { className: "flex items-center gap-2 shrink-0" },
+                            React.createElement("span", { className: "mono pl-muted", style: { fontSize: 11 } },
+                                aufgabe.eigen
+                                    ? "Deine Partie · " + datumLesbar(aufgabe.datum)
+                                    : "Wertung " + aufgabe.wertung),
+                            React.createElement("button", {
+                                onClick: () => { if (!tonAn) schachKlang("zug"); onTon(!tonAn); },
+                                className: "pl-btn p-1.5 rounded flex items-center",
+                                title: tonAn ? "Klänge ausschalten" : "Klänge einschalten",
+                                "aria-label": tonAn ? "Klänge ausschalten" : "Klänge einschalten",
+                            }, React.createElement(tonAn ? TonAn : TonAus, {
+                                size: 13, style: { opacity: tonAn ? 1 : .55 } })))),
 
                 React.createElement("div", { key: "brett-" + nr, className: "pl-brett-auf pl-k-brett" },
                 React.createElement(Brett, {

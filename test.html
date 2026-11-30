@@ -901,6 +901,26 @@ window.PLANER_CLIENT_ID = "";
   pruefe("eine laufende Partie hat kein Ende", botPartieEnde(new Chess(), "w") === null);
   pruefe("ohne Stellung auch nicht", botPartieEnde(null, "w") === null);
 
+  /* ── Schach: welcher Klang zu welchem Zug ── */
+  gruppe("Schach — Klangwahl");
+  var ohneSchach = { in_check: function () { return false; } };
+  var mitSchach = { in_check: function () { return true; } };
+  gleich("ein gewöhnlicher Zug", klangFuerZug({ flags: "n" }, ohneSchach), "zug");
+  gleich("ein Schlagzug klingt anders", klangFuerZug({ flags: "c", captured: "p" }, ohneSchach), "schlag");
+  /* Wie bei chess.com: Schach geht vor Schlagen - man soll hören, dass
+     der König bedroht ist, auch wenn dabei etwas vom Brett ging. */
+  gleich("Schach schlägt das Schlagen",
+    klangFuerZug({ flags: "c", captured: "q" }, mitSchach), "schach");
+  gleich("kurze Rochade", klangFuerZug({ flags: "k" }, ohneSchach), "rochade");
+  gleich("lange Rochade", klangFuerZug({ flags: "q" }, ohneSchach), "rochade");
+  gleich("Umwandlung", klangFuerZug({ flags: "np", promotion: "q" }, ohneSchach), "umwandlung");
+  /* Rochade geht auch Schach und Umwandlung vor - sie ist das
+     Auffälligere, und ein Turmzug mit Schach klingt sonst falsch. */
+  gleich("Rochade geht vor Schach", klangFuerZug({ flags: "k" }, mitSchach), "rochade");
+  gleich("ohne Zug kommt der Standardklang", klangFuerZug(null, null), "zug");
+  gleich("ohne Stellungsangabe stürzt nichts ab",
+    klangFuerZug({ flags: "c", captured: "r" }, null), "schlag");
+
   /* ── Schach: Pfeile zeichnen ── */
   gruppe("Schach — Feldmitte für Pfeile");
   /* Gerechnet wird in Feldbreiten: 0 bis 8, die Mitte eines Feldes
