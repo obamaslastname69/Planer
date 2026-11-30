@@ -634,6 +634,55 @@ window.PLANER_CLIENT_ID = "";
   }] }, { label: "Uni" }, "c1", ohneOrt);
   gleich("ohne Ortsangabe bleibt das Feld leer", ohneOrt[0].ort, "");
 
+  /* ── Beschreibung aus dem Google-Kalender ── */
+  gruppe("Kalender — Beschreibung als Text");
+  /* Google liefert die Beschreibung oft als HTML. Umgewandelt wird sie
+     ohne DOM: fremden HTML-Text in ein Element zu schreiben, nur um ihn
+     wieder herauszulesen, ist der klassische Weg, sich Schadcode
+     einzufangen. */
+  gleich("<br> wird zum Zeilenumbruch", textAusHtml("Zeile eins<br>Zeile zwei"), "Zeile eins\nZeile zwei");
+  gleich("Absätze auch", textAusHtml("<p>eins</p><p>zwei</p>"), "eins\nzwei");
+  gleich("Auszeichnungen fallen weg",
+    textAusHtml("<p>Vorlesung <b>Thermodynamik</b></p>"), "Vorlesung Thermodynamik");
+  gleich("deutsche Umlaute werden aufgelöst",
+    textAusHtml("Fl&uuml;ssigkeiten &amp; Gase"), "Flüssigkeiten & Gase");
+  gleich("spitze Klammern bleiben Text",
+    textAusHtml("&lt;wichtig&gt;"), "<wichtig>");
+  gleich("Zahlen-Entitäten auch", textAusHtml("Caf&#233;"), "Café");
+  gleich("unbekannte Entität bleibt stehen", textAusHtml("&foobar;"), "&foobar;");
+  /* Skriptblöcke samt Inhalt raus - der Text ist zwar ungefährlich, weil
+     er nie als HTML eingesetzt wird, aber lesbar soll er bleiben. */
+  gleich("Skriptblöcke verschwinden ganz",
+    textAusHtml("<script>alert(1)</scr" + "ipt>Harmlos"), "Harmlos");
+  gleich("Stilblöcke auch",
+    textAusHtml("<style>p{color:red}</style>Text"), "Text");
+  gleich("nichts hinein, nichts heraus", textAusHtml(null), "");
+  gleich("leere Zeichenkette", textAusHtml(""), "");
+  /* Eine ausufernde Beschreibung darf den Stand nicht aufblähen */
+  pruefe("sehr lange Beschreibungen werden gekürzt",
+    textAusHtml("x".repeat(5000)).length <= 1510);
+  pruefe("und enden mit Auslassungszeichen",
+    /…$/.test(textAusHtml("x".repeat(5000))));
+
+  /* Aus einem echten Google-Termin */
+  var mitText = [];
+  sammleTermine({ items: [{
+    id: "ev9", summary: "Thermodynamik VO", location: "HS 3",
+    description: "Vorlesung<br>Prof. Weber<br><br>Skript mitbringen",
+    start: { dateTime: "2026-12-01T10:00:00+01:00" },
+    end: { dateTime: "2026-12-01T12:00:00+01:00" },
+  }] }, { label: "Uni" }, "c1", mitText);
+  gleich("die Beschreibung kommt mit",
+    mitText[0].beschreibung, "Vorlesung\nProf. Weber\n\nSkript mitbringen");
+  /* Ohne Beschreibung darf dort nicht "undefined" stehen */
+  var ohneText = [];
+  sammleTermine({ items: [{
+    id: "ev10", summary: "Termin",
+    start: { dateTime: "2026-12-01T14:00:00+01:00" },
+    end: { dateTime: "2026-12-01T15:00:00+01:00" },
+  }] }, { label: "Uni" }, "c1", ohneText);
+  gleich("ohne Beschreibung bleibt das Feld leer", ohneText[0].beschreibung, "");
+
   /* ── Lehrveranstaltungen aus dem Kalender ── */
   gruppe("Lehrveranstaltungen — eigene Farbe trotz Google");
   /* Ein Google-Termin wird bei jedem Abgleich neu geholt. Was Jonathan

@@ -807,6 +807,48 @@ function localISO(dateObj, minutes) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 }
 const uid = () => Math.random().toString(36).slice(2, 10);
+/* Die Beschreibung aus dem Google-Kalender ist oft HTML - Zeilenumbrüche
+   als <br>, manchmal Links. Daraus wird hier reiner Text.
+
+   Bewusst ohne DOM: Fremden HTML-Text in ein Element zu schreiben, nur
+   um ihn wieder herauszulesen, ist der klassische Weg, sich Schadcode
+   einzufangen. Entitäten werden von Hand aufgelöst, und zwar nur die
+   paar, die wirklich vorkommen. */
+const ENTITAETEN = {
+    amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ", "#39": "'",
+    /* Deutsche Umlaute kommen in einem deutschen Kalender ständig vor */
+    auml: "ä", ouml: "ö", uuml: "ü", Auml: "Ä", Ouml: "Ö", Uuml: "Ü",
+    szlig: "ß", euro: "€", hellip: "…", ndash: "–", mdash: "—",
+};
+function textAusHtml(roh) {
+    let s = String(roh || "");
+    if (!s)
+        return "";
+    /* Skript- und Stilblöcke samt Inhalt weg. Gefährlich ist der Text
+       nicht - er wird nie als HTML eingesetzt, sondern als Text
+       angezeigt -, aber "alert(1)" mitten in der Beschreibung zu lesen
+       wäre unsinnig. */
+    s = s.replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "");
+    s = s.replace(/<\s*br\s*\/?\s*>/gi, "\n")
+        .replace(/<\s*\/\s*(p|div|li|tr|h[1-6])\s*>/gi, "\n")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&(#\d{1,6}|[a-zA-Z]{2,8});/g, (ganz, name) => {
+            if (ENTITAETEN[name] !== undefined)
+                return ENTITAETEN[name];
+            if (name[0] === "#") {
+                const n = Number(name.slice(1));
+                return n > 0 && n < 1114112 ? String.fromCodePoint(n) : ganz;
+            }
+            return ganz;
+        })
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .split("\n").map((z) => z.trim()).join("\n")
+        .trim();
+    /* Deckel, damit eine ausufernde Beschreibung den Stand nicht aufbläht */
+    return s.length > 1500 ? s.slice(0, 1500).trimEnd() + " …" : s;
+}
+
 /* Was an einem Kalendertermin geändert wird, kann nicht am Termin selbst
    hängen: Der wird bei jedem Abgleich neu geholt und wäre wieder weg.
    Es hängt am NAMEN der Lehrveranstaltung und wird beim Anzeigen
@@ -1400,7 +1442,12 @@ function sammleTermine(data, cal, praefix, out) {
         const eid = praefix + "-" + (ev.id || uid());
         /* Der Ort kommt bei Uni-Kalendern fast immer mit - dort steht die
            Raumnummer. Wurde bisher einfach weggeworfen. */
-        const base = { title: title, cat: "extern", color: color, external: true, ort: (ev.location || "").trim(), gcalRawId: String(ev.id || ""), calLabel: cal.label || "" };
+        /* Ort und Beschreibung kommen bei Uni-Kalendern fast immer mit -
+           dort stehen Raumnummer und die Angaben zur Lehrveranstaltung.
+           Beides wurde bisher weggeworfen. */
+        const base = { title: title, cat: "extern", color: color, external: true,
+            ort: (ev.location || "").trim(), beschreibung: textAusHtml(ev.description),
+            gcalRawId: String(ev.id || ""), calLabel: cal.label || "" };
         /* Ganztägig: end.date ist der Tag NACH dem letzten Tag */
         if (ev.start && ev.start.date) {
             let d = new Date(ev.start.date + "T00:00:00");
@@ -1453,6 +1500,7 @@ async function pushToCalendar(block) {
             summary: block.title,
             start: { date: block.day },
             location: block.ort || undefined,
+            description: block.notiz || undefined,
             end: { date: dayKey(addDays(date, spanTage(block))) },
             reminders: { useDefault: false },
         });
@@ -1466,6 +1514,7 @@ async function pushToCalendar(block) {
             summary: block.title,
             start: { dateTime: s.toISOString(), timeZone: tz },
             location: block.ort || undefined,
+            description: block.notiz || undefined,
             end: { dateTime: e.toISOString(), timeZone: tz },
             reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 15 }] },
         });
@@ -8580,6 +8629,17 @@ function BlockZusatz({ block, farbe, onSave, onKurs }) {
        eintragen. */
     const ortFest = fremd && !!block.ort && !block.ortEigen;
     return (React.createElement("div", { className: "flex flex-col gap-2" },
+        /* Die Beschreibung aus dem Kalender steht nur da - geändert wird
+           sie dort, nicht hier. Sonst wäre sie beim nächsten Abgleich
+           wieder überschrieben. */
+        block.beschreibung && React.createElement("div", { className: "rounded px-3 py-2", style: {
+                background: "var(--card)", border: "1px solid var(--line)",
+            } },
+            React.createElement("div", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9, marginBottom: 4 } },
+                "Aus dem Kalender"),
+            React.createElement("p", { className: "text-sm leading-relaxed", style: {
+                    whiteSpace: "pre-wrap", wordBreak: "break-word",
+                } }, block.beschreibung)),
         React.createElement("div", { className: "flex items-center gap-2" },
             React.createElement(OrtIcon, { size: 14, style: { color: "var(--muted)", flexShrink: 0 } }),
             ortFest
@@ -8742,7 +8802,7 @@ function BlockDetail({ block, now, projects, todo, onClose, onEdit, onStatus, on
                    Farbe und Notiz unter dem Namen der Lehrveranstaltung
                    liegen, stimmt das nicht mehr - Zeit und Titel kommen
                    aber weiterhin aus Google. */
-                block.external && (React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Titel, Zeit und Raum kommen aus deinem Google Kalender und werden dort ge\u00E4ndert. Farbe und Notiz geh\u00F6ren dir."))))));
+                block.external && (React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Titel, Zeit, Raum und Beschreibung kommen aus deinem Google Kalender und werden dort ge\u00E4ndert. Farbe und Notiz geh\u00F6ren dir."))))));
 }
 /* ════════════════ Block-Editor ════════════════ */
 function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, projects = [], syncing }) {
