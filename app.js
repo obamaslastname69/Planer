@@ -2127,6 +2127,7 @@ const SCHACH_LEER = {
     wertung: SCHACH_START, geloest: 0, versucht: 0,
     serie: 0, besteSerie: 0, erledigt: [], zuletzt: null, fassung: 0,
     botStufe: "normal",
+    analyseStufe: "schnell",
     ton: true,
 };
 
@@ -2601,6 +2602,184 @@ function botPartieEnde(s, meineFarbe) {
     if (s.in_threefold_repetition && s.in_threefold_repetition())
         return "Remis durch dreimalige Stellungswiederholung.";
     return "Remis.";
+}
+
+/* ── Partieanalyse ──────────────────────────────────────────
+   Eine ganze Partie durchrechnen und jeden Zug benoten.
+
+   Je Stellung wird nur EINMAL gesucht: botWurzelZuege gibt alle Züge
+   mit ihrer Bewertung zurück. Daraus ergibt sich beides - was der beste
+   Zug gewesen wäre und was der tatsächlich gespielte wert war. Zweimal
+   zu suchen würde die Analyse schlicht verdoppeln. */
+
+const ANALYSE_STUFEN = {
+    /* Reichlicher bemessen als beim Spielen: Hier zählt, dass das
+       Urteil stimmt und bei jedem Durchlauf dasselbe herauskommt - und
+       nicht, dass es schnell geht. Die Zeit begrenzt nur die zweite und
+       dritte Runde; die erste läuft immer ganz durch. */
+    schnell: { tiefe: 2, zeit: 400, name: "Schnell" },
+    genau: { tiefe: 3, zeit: 1000, name: "Genau" },
+};
+
+function botWurzelZuege(fen, einst) {
+    const s = new Chess(fen);
+    const zuege = s.moves({ verbose: true });
+    if (!zuege.length)
+        return [];
+    const z = { n: 0, max: BOT_MAX_STELLUNGEN, bis: botJetzt() + einst.zeit, aus: false };
+    let ergebnis = null;
+    let reihe = botSortieren(zuege.slice());
+    for (let tiefe = 1; tiefe <= einst.tiefe; tiefe++) {
+        const runde = [];
+        let vollstaendig = true;
+        for (const m of reihe) {
+            z.n++;
+            botZiehen(s, m);
+            const w = -botSuche(s, tiefe - 1, -Infinity, Infinity, z);
+            s.undo();
+            runde.push({ zug: m, wert: w });
+            /* Die ERSTE Runde läuft immer zu Ende, auch wenn die Zeit
+               abläuft. Sonst wäre der "beste Zug" nur der beste unter
+               den paar zuerst geprüften - in einer dichten Stellung
+               blieben 37 von 47 Zügen ungesehen, und darauf eine Note
+               zu geben wäre geraten. Ab der zweiten Runde darf die Zeit
+               abbrechen: Dann steht schon ein vollständiges Urteil. */
+            if (tiefe > 1 && botAus(z)) {
+                vollstaendig = false;
+                break;
+            }
+        }
+        /* Eine abgebrochene Runde verwerfen - außer in der ersten, sonst
+           stünde am Ende gar keine Bewertung da. Nicht mehr geprüfte
+           Züge bekommen ausdrücklich KEINE Bewertung und landen hinten.
+
+           Hier steckte ein Fehler: Zuerst habe ich sie mit der Bewertung
+           der Stellung aufgefüllt, und zwar mit falschem Vorzeichen -
+           dann schlug jeder ungeprüfte Zug jeden geprüften, und das
+           Nehmen einer freien Dame galt als grober Fehler. */
+        if (vollstaendig || !ergebnis) {
+            if (!vollstaendig)
+                for (const m of reihe.slice(runde.length))
+                    runde.push({ zug: m, wert: -Infinity });
+            runde.sort((a, b) => b.wert - a.wert);
+            ergebnis = runde;
+            reihe = runde.map((e) => e.zug);
+        }
+        if (z.aus)
+            break;
+    }
+    return ergebnis || [];
+}
+
+/* Hundertstelbauern in Gewinnaussicht umrechnen.
+
+   Warum nicht einfach die Differenz nehmen: 300 Hundertstel in
+   ausgeglichener Stellung sind viel, bei einem Vorsprung von 2000 fast
+   egal. Bewertet wird deshalb, um wie viel die Gewinnaussicht gefallen
+   ist - so macht es chess.com auch. */
+function gewinnAussicht(cp) {
+    const x = Math.max(-1500, Math.min(1500, cp));
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * x)) - 1);
+}
+
+/* Die Noten. Die Grenzen sind an chess.com angelehnt, gemessen am
+   Verlust an Gewinnaussicht in Prozentpunkten.
+
+   Kein "Glanzzug": Den erkennt chess.com daran, dass ein Opfer
+   dahintersteckt, und das sauber zu bestimmen braucht mehr als eine
+   Bewertung. Lieber keine Auszeichnung als eine falsche. */
+const ZUG_NOTEN = [
+    { bis: 2, schluessel: "sehrgut", name: "Sehr gut", farbe: "#3F8A1E" },
+    { bis: 5, schluessel: "gut", name: "Gut", farbe: "#5E7A1E" },
+    { bis: 10, schluessel: "ungenau", name: "Ungenau", farbe: "#A8761A" },
+    { bis: 20, schluessel: "fehler", name: "Fehler", farbe: "#C2410C" },
+    { bis: Infinity, schluessel: "patzer", name: "Grober Fehler", farbe: "#B3261E" },
+];
+const NOTE_BESTER = { schluessel: "bester", name: "Bester Zug", farbe: "#1E6E5A" };
+
+function zugNote(verlust, warBester) {
+    if (warBester)
+        return NOTE_BESTER;
+    for (const n of ZUG_NOTEN)
+        if (verlust < n.bis)
+            return n;
+    return ZUG_NOTEN[ZUG_NOTEN.length - 1];
+}
+
+/* Genauigkeit eines Zuges in Prozent, aus dem Verlust an
+   Gewinnaussicht. Dieselbe Kurve wie bei chess.com. */
+function zugGenauigkeit(verlust) {
+    const g = 103.1668 * Math.exp(-0.04354 * Math.max(0, verlust)) - 3.1669;
+    return Math.max(0, Math.min(100, g));
+}
+
+/* Eine Partie aus einem PGN in Stellungen und Züge zerlegen. */
+function partieZerlegen(pgn) {
+    const lesen = new Chess();
+    if (!lesen.load_pgn(String(pgn || ""), { sloppy: true }))
+        return null;
+    const zuege = lesen.history({ verbose: true });
+    if (!zuege.length)
+        return null;
+    const s = new Chess();
+    const schritte = [];
+    for (const z of zuege) {
+        const davor = s.fen();
+        const gespielt = s.move({ from: z.from, to: z.to, promotion: z.promotion || "q" });
+        if (!gespielt)
+            break;
+        schritte.push({ davor: davor, zug: gespielt, san: gespielt.san, farbe: gespielt.color });
+    }
+    const kopf = {};
+    for (const t of String(pgn).matchAll(/\[(\w+)\s+"([^"]*)"\]/g))
+        kopf[t[1]] = t[2];
+    return { schritte: schritte, kopf: kopf };
+}
+
+/* Einen einzelnen Zug benoten. Getrennt, damit er prüfbar ist. */
+function schrittBewerten(schritt, einst) {
+    const bewertet = botWurzelZuege(schritt.davor, einst);
+    if (!bewertet.length)
+        return null;
+    const bester = bewertet[0];
+    const gespieltText = schritt.zug.from + schritt.zug.to + (schritt.zug.promotion || "");
+    const eigen = bewertet.find((e) =>
+        e.zug.from + e.zug.to + (e.zug.promotion || "") === gespieltText);
+    /* Reichte die Zeit für den gespielten Zug nicht, wird genau er noch
+       einmal gerechnet. Ihn einfach wie den besten zu behandeln, würde
+       jeden schlechten Zug schönreden. */
+    let wertGespielt;
+    if (eigen && eigen.wert !== -Infinity) {
+        wertGespielt = eigen.wert;
+    }
+    else {
+        const s = new Chess(schritt.davor);
+        const z = { n: 0, max: BOT_MAX_STELLUNGEN, bis: botJetzt() + einst.zeit, aus: false };
+        botZiehen(s, schritt.zug);
+        wertGespielt = -botSuche(s, Math.max(0, einst.tiefe - 1), -Infinity, Infinity, z);
+    }
+    const verlust = Math.max(0, gewinnAussicht(bester.wert) - gewinnAussicht(wertGespielt));
+    const warBester = Math.abs(wertGespielt - bester.wert) < 1;
+    return {
+        san: schritt.san,
+        farbe: schritt.farbe,
+        davor: schritt.davor,
+        wert: wertGespielt,
+        bestWert: bester.wert,
+        besterSan: bester.zug.san || (bester.zug.from + bester.zug.to),
+        besterZug: { from: bester.zug.from, to: bester.zug.to },
+        verlust: verlust,
+        genauigkeit: zugGenauigkeit(verlust),
+        note: zugNote(verlust, warBester),
+    };
+}
+
+/* Mittelwert der Zuggenauigkeit einer Seite. */
+function partieGenauigkeit(bewertungen, farbe) {
+    const eigene = bewertungen.filter((b) => b && b.farbe === farbe);
+    if (!eigene.length)
+        return null;
+    return eigene.reduce((s, b) => s + b.genauigkeit, 0) / eigene.length;
 }
 
 /* Zugnummern wie in einem Schachbuch.
@@ -3920,6 +4099,10 @@ function PlannerApp() {
     const schachTon = (an) => persist((prev) => ({
         ...prev,
         schach: { ...schachStandAngleichen(prev.schach), ton: !!an },
+    }), { undo: false });
+    const schachAnalyseStufe = (k) => persist((prev) => ({
+        ...prev,
+        schach: { ...schachStandAngleichen(prev.schach), analyseStufe: k },
     }), { undo: false });
     /* Wenn wirklich alle Aufgaben durch sind: die Liste leeren, Wertung
        und Serien bleiben stehen - die sind ja verdient. */
@@ -5346,7 +5529,7 @@ function PlannerApp() {
                 React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }))),
             view === "rezepte" && (React.createElement(RecipeList, { recipes: state.recipes || [], filter: recipeFilter, query: recipeQuery, onFilter: setRecipeFilter, onQuery: setRecipeQuery, onAdd: addRecipe, onOpen: (id) => setRecipeOpen(id), onKi: () => setRecipeKi(true), onEinfuegen: () => setRecipePaste(true) })),
             view === "bibel" && (React.createElement(BibelView, { heute: tagesVers, gelesen: bibel.gelesen || [], onOeffnen: () => setVersOffen(true) })),
-            view === "schach" && (React.createElement(SchachView, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon })),
+            view === "schach" && (React.createElement(SchachBereich, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon, onAnalyseStufe: schachAnalyseStufe })),
             view === "auswerten" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 flex flex-col gap-3 md:max-w-2xl md:mx-auto" },
                 React.createElement("div", { className: "flex items-center justify-center gap-2" },
                     React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, -7)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
@@ -5920,6 +6103,347 @@ function Brett({ figuren, unten, gewaehlt, ziele, letzter, imSchach, fehlerFeld,
 }
 
 /* Eine Kennzahl neben der Hauptzahl */
+/* ── Partien von chess.com holen ────────────────────────────
+   Offene Schnittstelle, keine Anmeldung nötig. Geholt werden die
+   letzten Monatsarchive; mehr braucht niemand zum Nachschauen. */
+const SCHACH_NUTZER = "jonathan_carlsen1";
+
+async function partienHolen(nutzer, monate) {
+    const antwort = await fetch("https://api.chess.com/pub/player/"
+        + encodeURIComponent(nutzer) + "/games/archives");
+    if (!antwort.ok)
+        throw new Error("chess.com antwortet mit " + antwort.status);
+    const liste = (await antwort.json()).archives || [];
+    const letzte = liste.slice(-(monate || 2));
+    const alle = [];
+    for (const adresse of letzte) {
+        const a = await fetch(adresse);
+        if (!a.ok)
+            continue;
+        for (const p of (await a.json()).games || [])
+            alle.push(p);
+    }
+    /* Neueste zuerst - danach sucht man beim Nachschauen. */
+    alle.sort((a, b) => (b.end_time || 0) - (a.end_time || 0));
+    return alle;
+}
+
+/* Aus einem Partieeintrag das herausziehen, was in der Liste steht. */
+function partieKopf(partie, nutzer) {
+    const weiss = ((partie.white || {}).username || "");
+    const schwarz = ((partie.black || {}).username || "");
+    const ichWeiss = weiss.toLowerCase() === String(nutzer).toLowerCase();
+    const meine = ichWeiss ? (partie.white || {}) : (partie.black || {});
+    const gegen = ichWeiss ? (partie.black || {}) : (partie.white || {});
+    const ergebnis = meine.result === "win" ? "gewonnen"
+        : ["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"].indexOf(meine.result) > -1
+            ? "remis" : "verloren";
+    const d = partie.end_time ? new Date(partie.end_time * 1000) : null;
+    return {
+        farbe: ichWeiss ? "w" : "b",
+        gegner: gegen.username || "unbekannt",
+        gegnerWertung: gegen.rating || 0,
+        eigeneWertung: meine.rating || 0,
+        ergebnis: ergebnis,
+        datum: d ? d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) : "",
+        art: partie.time_class || "",
+        adresse: partie.url || "",
+        pgn: partie.pgn || "",
+    };
+}
+
+/* ── Partieanalyse: die Ansicht ─────────────────────────────
+   Partie aussuchen, durchrechnen lassen, Zug für Zug nachsehen.
+
+   Gerechnet wird in Häppchen: ein Zug, dann kurz Luft zum Zeichnen.
+   Am Stück würde die App für zwanzig Sekunden stillstehen und man
+   wüsste nicht, ob sie noch lebt. */
+
+/* Der Schach-Bereich hat zwei Hälften: Aufgaben lösen und eigene
+   Partien nachsehen. Welche gerade offen ist, steht hier und nicht im
+   gespeicherten Zustand - beim nächsten Öffnen will man wieder bei den
+   Aufgaben anfangen. */
+function SchachBereich(eigenschaften) {
+    const [teil, setTeil] = useState("aufgaben");
+    const knopf = (k, text) => React.createElement("button", {
+        key: k, onClick: () => setTeil(k),
+        className: "flex-1 py-2 rounded mono text-xs",
+        style: {
+            cursor: "pointer",
+            border: "1px solid " + (teil === k ? "var(--ink)" : "var(--line)"),
+            background: teil === k ? "var(--ink)" : "transparent",
+            color: teil === k ? "var(--paper)" : "var(--ink)",
+        },
+    }, text);
+    return React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "px-4 md:px-6 pb-3 pl-schach" },
+            React.createElement("div", { className: "flex gap-1.5" },
+                knopf("aufgaben", "Aufgaben"),
+                knopf("analyse", "Partieanalyse"))),
+        teil === "aufgaben"
+            ? React.createElement(SchachView, eigenschaften)
+            : React.createElement(AnalyseView, {
+                stufe: eigenschaften.stand.analyseStufe || "schnell",
+                onStufe: eigenschaften.onAnalyseStufe,
+            }));
+}
+
+function NotenPunkt({ note, gross }) {
+    return React.createElement("span", { style: {
+            display: "inline-block", width: gross ? 9 : 7, height: gross ? 9 : 7,
+            borderRadius: "50%", background: lift(note.farbe), flexShrink: 0,
+        } });
+}
+
+function AnalyseView({ stufe, onStufe }) {
+    const [lage, setLage] = useState("laedt");
+    const [fehler, setFehler] = useState("");
+    const [partien, setPartien] = useState([]);
+    const [gewaehlt, setGewaehlt] = useState(null);
+    const [schritte, setSchritte] = useState([]);
+    const [noten, setNoten] = useState([]);
+    const [blick, setBlick] = useState(0);
+    const [begonnen, setBegonnen] = useState(0);
+    const abbruch = useRef(false);
+
+    useEffect(() => () => { abbruch.current = true; }, []);
+
+    const laden = useCallback(() => {
+        setLage("laedt");
+        setFehler("");
+        partienHolen(SCHACH_NUTZER, 2)
+            .then((rohe) => {
+                const kopf = rohe
+                    .map((p) => partieKopf(p, SCHACH_NUTZER))
+                    .filter((p) => p.pgn && !/\[Variant "/.test(p.pgn));
+                setPartien(kopf.slice(0, 40));
+                setLage("liste");
+            })
+            .catch((e) => { setFehler(e.message || "Konnte nicht laden"); setLage("fehler"); });
+    }, []);
+
+    useEffect(() => { laden(); }, [laden]);
+
+    const analysieren = (kopf) => {
+        const zerlegt = partieZerlegen(kopf.pgn);
+        if (!zerlegt || !zerlegt.schritte.length) {
+            setFehler("Diese Partie lässt sich nicht lesen.");
+            setLage("fehler");
+            return;
+        }
+        abbruch.current = false;
+        setGewaehlt(kopf);
+        setSchritte(zerlegt.schritte);
+        setNoten([]);
+        setBlick(0);
+        setLage("rechnet");
+        setBegonnen(botJetzt());
+        const einst = ANALYSE_STUFEN[stufe] || ANALYSE_STUFEN.schnell;
+        const fertig = [];
+        let i = 0;
+        const weiter = () => {
+            if (abbruch.current) {
+                setLage("liste");
+                return;
+            }
+            if (i >= zerlegt.schritte.length) {
+                setLage("fertig");
+                setBlick(zerlegt.schritte.length);
+                return;
+            }
+            fertig.push(schrittBewerten(zerlegt.schritte[i], einst));
+            i++;
+            setNoten(fertig.slice());
+            /* Kurz Luft lassen, damit der Fortschritt sichtbar wird */
+            setTimeout(weiter, 0);
+        };
+        setTimeout(weiter, 30);
+    };
+
+    if (lage === "laedt" || lage === "fehler")
+        return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
+            React.createElement("div", { className: "pl-card rounded p-5 flex flex-col gap-3" },
+                React.createElement("p", { className: "text-sm leading-relaxed" },
+                    lage === "laedt" ? "Deine Partien werden von chess.com geholt …" : fehler),
+                lage === "fehler" && React.createElement("button", { onClick: laden,
+                    className: "pl-btn px-3 py-2 rounded mono text-xs self-start" }, "Nochmal versuchen"))));
+
+    /* ── Partie aussuchen ── */
+    if (lage === "liste")
+        return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
+            React.createElement("div", { className: "flex items-center justify-between gap-2" },
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } },
+                    "Deine letzten Partien"),
+                React.createElement("div", { className: "flex gap-1" },
+                    Object.keys(ANALYSE_STUFEN).map((k) => React.createElement("button", {
+                        key: k, onClick: () => onStufe(k),
+                        className: "px-2 py-1 rounded mono",
+                        style: {
+                            fontSize: 10, cursor: "pointer",
+                            border: "1px solid " + (stufe === k ? "var(--ink)" : "var(--line)"),
+                            background: stufe === k ? "var(--ink)" : "transparent",
+                            color: stufe === k ? "var(--paper)" : "var(--ink)",
+                        },
+                    }, ANALYSE_STUFEN[k].name)))),
+            partien.length === 0
+                ? React.createElement("p", { className: "mono text-xs pl-muted" }, "Keine Partien gefunden.")
+                : React.createElement("div", { className: "flex flex-col gap-1.5" },
+                    partien.map((p, i) => React.createElement("button", {
+                        key: i, onClick: () => analysieren(p),
+                        className: "pl-card rounded px-3 py-2.5 flex items-center gap-3 text-left",
+                        style: { cursor: "pointer" },
+                    },
+                        React.createElement("span", { style: {
+                                width: 10, height: 10, borderRadius: 2, flexShrink: 0,
+                                background: p.farbe === "w" ? "#F4F1E8" : "#1F211D",
+                                border: "1px solid " + (p.farbe === "w" ? "#1F211D" : "#F4F1E8"),
+                            } }),
+                        React.createElement("div", { className: "min-w-0 flex-1" },
+                            React.createElement("div", { className: "text-sm truncate" }, "gegen " + p.gegner),
+                            React.createElement("div", { className: "mono pl-muted", style: { fontSize: 10 } },
+                                datumLesbar(p.datum) + " · " + p.art)),
+                        React.createElement("span", { className: "mono shrink-0", style: {
+                                fontSize: 10, padding: "2px 7px", borderRadius: 999,
+                                border: "1px solid var(--line)",
+                                color: p.ergebnis === "gewonnen" ? lift("#1E6E5A")
+                                    : p.ergebnis === "verloren" ? lift("#A03A5E") : "var(--muted)",
+                            } }, p.ergebnis)))),
+            React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
+                "Eine Partie durchrechnen dauert mit „Schnell\" rund zwanzig Sekunden, mit „Genau\" etwa eine Minute — am Handy länger. Du kannst jederzeit abbrechen.")));
+
+    /* ── Rechnen und Ergebnis ── */
+    const fen = blick === 0
+        ? (schritte[0] ? schritte[0].davor : new Chess().fen())
+        : (schritte[blick] ? schritte[blick].davor : letzteStellung(schritte));
+    const figuren = figurenAusFen(fen);
+    const letzter = blick > 0 && schritte[blick - 1]
+        ? { from: schritte[blick - 1].zug.from, to: schritte[blick - 1].zug.to } : null;
+    const note = blick > 0 ? noten[blick - 1] : null;
+    const gerechnet = noten.length;
+    const gesamt = schritte.length;
+
+    const meineFarbe = gewaehlt ? gewaehlt.farbe : "w";
+    const genauIch = partieGenauigkeit(noten, meineFarbe);
+    const genauGegner = partieGenauigkeit(noten, meineFarbe === "w" ? "b" : "w");
+    const zaehlung = {};
+    for (const b of noten)
+        if (b && b.farbe === meineFarbe)
+            zaehlung[b.note.schluessel] = (zaehlung[b.note.schluessel] || 0) + 1;
+
+    return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach pl-schach-raster" },
+
+        React.createElement("div", { className: "pl-card rounded px-4 py-3 flex items-end justify-between gap-3 pl-k-kennzahlen" },
+            React.createElement("div", { className: "flex flex-col gap-0.5 min-w-0" },
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } },
+                    "Deine Genauigkeit"),
+                React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05 } },
+                    genauIch === null ? "—" : Math.round(genauIch * 10) / 10 + " %"),
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } },
+                    "gegen " + (gewaehlt ? gewaehlt.gegner : "")
+                        + (genauGegner === null ? "" : " · " + Math.round(genauGegner) + " %"))),
+            React.createElement("button", { onClick: () => { abbruch.current = true; setLage("liste"); },
+                className: "pl-btn px-2.5 py-1.5 rounded mono text-xs shrink-0" }, "Andere Partie")),
+
+        lage === "rechnet"
+            ? React.createElement("div", { className: "pl-k-amzug flex items-center gap-2" },
+                React.createElement("div", { style: {
+                        flex: 1, height: 4, borderRadius: 999, background: "var(--line)", overflow: "hidden",
+                    } },
+                    React.createElement("div", { style: {
+                            width: Math.round((gerechnet / Math.max(1, gesamt)) * 100) + "%",
+                            height: "100%", background: lift("#1E6E5A"), transition: "width .15s linear",
+                        } })),
+                /* Restzeit aus dem, was bisher gebraucht wurde - das ist
+                   ehrlicher als eine feste Schätzung, weil ein Handy
+                   deutlich langsamer rechnet als ein Rechner. */
+                React.createElement("span", { className: "mono pl-muted shrink-0", style: { fontSize: 10 } },
+                    "Zug " + gerechnet + " von " + gesamt
+                        + (gerechnet >= 2 && begonnen
+                            ? " · noch etwa " + Math.max(1, Math.round(
+                                ((botJetzt() - begonnen) / gerechnet) * (gesamt - gerechnet) / 1000)) + " s"
+                            : "")))
+            : React.createElement("div", { className: "pl-k-amzug flex items-center justify-between gap-2" },
+                React.createElement("div", { className: "flex items-center gap-2 min-w-0" },
+                    note && React.createElement(NotenPunkt, { note: note.note, gross: true }),
+                    React.createElement("span", { className: "text-sm font-medium truncate" },
+                        note ? note.san + " — " + note.note.name : "Anfangsstellung")),
+                note && note.note.schluessel !== "bester" && React.createElement("span", {
+                    className: "mono pl-muted shrink-0", style: { fontSize: 10 } },
+                    "besser: " + note.besterSan)),
+
+        React.createElement("div", { className: "pl-k-brett" },
+            React.createElement(Brett, {
+                figuren: figuren, unten: meineFarbe, gewaehlt: null, ziele: [],
+                letzter: letzter, imSchach: schachFeldVon(new Chess(fen)),
+                fehlerFeld: null, ruhig: false, ziehbar: null, onFeld: () => { },
+            })),
+
+        /* Die Züge brechen um, statt waagrecht zu scrollen. In der
+           Analyse blättert man ständig hin und her - 40 Züge seitwärts
+           durch eine schmale Leiste zu schieben wäre eine Zumutung. */
+        React.createElement("div", { className: "pl-k-zugliste flex flex-col gap-2" },
+            React.createElement("div", { className: "flex items-center gap-1.5" },
+                React.createElement("button", {
+                    onClick: () => setBlick(Math.max(0, blick - 1)), disabled: blick <= 0,
+                    className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
+                    "aria-label": "einen Zug zurück",
+                }, React.createElement(ChevronLeft, { size: 13 })),
+                React.createElement("button", {
+                    onClick: () => setBlick(Math.min(gesamt, blick + 1)), disabled: blick >= gesamt,
+                    className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
+                    "aria-label": "einen Zug vor",
+                }, React.createElement(ChevronRight, { size: 13 })),
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } },
+                    blick === 0 ? "vor dem ersten Zug" : "Zug " + blick + " von " + gesamt)),
+            React.createElement("div", { className: "flex flex-wrap gap-1" },
+                schritte.map((s, i) => {
+                    const b = noten[i];
+                    const hier = blick === i + 1;
+                    return React.createElement("button", {
+                        key: i, onClick: () => setBlick(i + 1),
+                        className: "mono rounded flex items-center gap-1",
+                        style: {
+                            fontSize: 11, padding: "3px 6px", border: "none", cursor: "pointer",
+                            whiteSpace: "nowrap",
+                            background: hier ? "var(--ink)" : "transparent",
+                            color: hier ? "var(--paper)" : "var(--ink)",
+                        },
+                    },
+                        b && React.createElement(NotenPunkt, { note: b.note }),
+                        s.san);
+                }))),
+
+        React.createElement("div", { className: "pl-k-status flex flex-wrap gap-1.5" },
+            [NOTE_BESTER, ...ZUG_NOTEN].map((n) => (zaehlung[n.schluessel] || 0) === 0 ? null
+                : React.createElement("span", {
+                    key: n.schluessel, className: "mono flex items-center gap-1.5",
+                    style: {
+                        fontSize: 10, padding: "2px 8px", borderRadius: 999,
+                        border: "1px solid var(--line)", color: "var(--muted)",
+                    } },
+                    React.createElement(NotenPunkt, { note: n }),
+                    n.name + " " + zaehlung[n.schluessel]))),
+
+        React.createElement("div", { className: "pl-k-knoepfe flex flex-col gap-2" },
+            gewaehlt && gewaehlt.adresse && React.createElement("a", {
+                href: gewaehlt.adresse, target: "_blank", rel: "noreferrer noopener",
+                className: "pl-btn w-full py-2.5 rounded mono text-xs text-center",
+                style: { textDecoration: "none" },
+            }, "Partie auf chess.com ansehen"),
+            React.createElement("p", { className: "mono pl-muted leading-relaxed", style: { fontSize: 10 } },
+                "Die Noten kommen vom eingebauten Rechner, nicht von chess.com — bei schwierigen Stellungen urteilt er gröber."))));
+}
+
+/* Stellung nach dem letzten Zug der Partie */
+function letzteStellung(schritte) {
+    if (!schritte.length)
+        return new Chess().fen();
+    const s = new Chess(schritte[schritte.length - 1].davor);
+    const z = schritte[schritte.length - 1].zug;
+    s.move({ from: z.from, to: z.to, promotion: z.promotion || "q" });
+    return s.fen();
+}
+
 function SchachKachel({ titel, wert }) {
     return (React.createElement("div", { className: "flex flex-col items-end gap-0.5" },
         React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } }, titel),

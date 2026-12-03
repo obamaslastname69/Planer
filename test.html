@@ -950,6 +950,130 @@ window.PLANER_CLIENT_ID = "";
   pruefe("eine laufende Partie hat kein Ende", botPartieEnde(new Chess(), "w") === null);
   pruefe("ohne Stellung auch nicht", botPartieEnde(null, "w") === null);
 
+  /* ── Schach: Partieanalyse ── */
+  gruppe("Schach — Zugbewertung");
+  /* Gemessen wird nicht die rohe Differenz, sondern der Verlust an
+     Gewinnaussicht: 300 Hundertstel sind in ausgeglichener Stellung
+     viel, bei einem Vorsprung von 2000 fast egal. */
+  pruefe("ausgeglichen heißt 50 Prozent", Math.abs(gewinnAussicht(0) - 50) < 0.01);
+  pruefe("ein Vorsprung hebt die Aussicht", gewinnAussicht(300) > 65);
+  pruefe("ein Rückstand senkt sie entsprechend",
+    Math.abs(gewinnAussicht(300) + gewinnAussicht(-300) - 100) < 0.01);
+  pruefe("sehr große Werte laufen nicht davon", gewinnAussicht(100000) <= 100);
+  pruefe("und nach unten auch nicht", gewinnAussicht(-100000) >= 0);
+  /* Derselbe Materialvorteil wiegt in gewonnener Stellung weniger */
+  pruefe("dieselben 300 wiegen bei großem Vorsprung weniger",
+    (gewinnAussicht(300) - gewinnAussicht(0)) > (gewinnAussicht(1300) - gewinnAussicht(1000)));
+
+  gleich("wer den besten Zug spielt, bekommt die beste Note",
+    zugNote(0, true).schluessel, "bester");
+  gleich("kleiner Verlust ist sehr gut", zugNote(1, false).schluessel, "sehrgut");
+  gleich("mittlerer Verlust ist ungenau", zugNote(7, false).schluessel, "ungenau");
+  gleich("großer Verlust ist ein Fehler", zugNote(15, false).schluessel, "fehler");
+  gleich("sehr großer Verlust ist grob", zugNote(40, false).schluessel, "patzer");
+  pruefe("jede Note hat Namen und Farbe",
+    ZUG_NOTEN.concat([NOTE_BESTER]).every(function (n) { return n.name && n.farbe && n.schluessel; }));
+
+  gleich("ohne Verlust volle Genauigkeit", Math.round(zugGenauigkeit(0)), 100);
+  pruefe("mit Verlust weniger", zugGenauigkeit(10) < zugGenauigkeit(2));
+  pruefe("nie unter null", zugGenauigkeit(1000) >= 0);
+  pruefe("nie über hundert", zugGenauigkeit(-50) <= 100);
+
+  /* Die Suche über alle Züge einer Stellung. Hier steckte ein Fehler:
+     Reichte die Zeit nicht, wurden ungeprüfte Züge mit einer Bewertung
+     mit FALSCHEM VORZEICHEN aufgefüllt - dann schlug jeder ungeprüfte
+     Zug jeden geprüften, und eine freie Dame zu nehmen galt als grober
+     Fehler. */
+  var stellung = "rnbqkbnr/pppp1ppp/8/4p3/3q4/5N2/PPPPPPPP/RNBQKB1R w KQkq - 0 3";
+  var alle = botWurzelZuege(stellung, ANALYSE_STUFEN.schnell);
+  pruefe("alle Züge der Stellung sind dabei",
+    alle.length === new Chess(stellung).moves().length);
+  pruefe("absteigend sortiert", alle.every(function (x, i) {
+    return i === 0 || alle[i - 1].wert >= x.wert;
+  }));
+  /* Der erste Durchgang läuft immer zu Ende, auch wenn die Zeit knapp
+     wird. Sonst wäre der "beste Zug" nur der beste unter den paar
+     zuerst geprüften - in einer dichten Stellung blieben 37 von 47
+     ungesehen, und darauf eine Note zu geben wäre geraten. */
+  pruefe("jeder Zug bekommt eine Bewertung",
+    alle.every(function (x) { return isFinite(x.wert); }));
+  gleich("der beste Zug nimmt die freie Dame", alle[0].zug.san, "Nxd4");
+  /* Auch in einer dichten Stellung mit vielen Möglichkeiten */
+  var dicht = botWurzelZuege("r2q1rk1/pp1bbppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2Q1RK1 w - - 0 10",
+    ANALYSE_STUFEN.schnell);
+  gleich("auch in dichter Stellung sind alle dabei",
+    dicht.length, new Chess("r2q1rk1/pp1bbppp/2n1pn2/2pp4/3P1B2/2PBPN2/PP1N1PPP/R2Q1RK1 w - - 0 10").moves().length);
+  pruefe("und alle bewertet", dicht.every(function (x) { return isFinite(x.wert); }));
+
+  /* Dieselbe Stellung durch die Benotung */
+  var machen = function (von, nach) {
+    var s = new Chess(stellung);
+    var z = s.move({ from: von, to: nach, promotion: "q" });
+    return schrittBewerten({ davor: stellung, zug: z, san: z.san, farbe: "w" }, ANALYSE_STUFEN.schnell);
+  };
+  var zugGut = machen("f3", "d4");
+  gleich("die Dame zu nehmen ist der beste Zug", zugGut.note.schluessel, "bester");
+  gleich("und kostet nichts", Math.round(zugGut.verlust), 0);
+  gleich("volle Genauigkeit", Math.round(zugGut.genauigkeit), 100);
+  var zugSchlecht = machen("a2", "a3");
+  pruefe("sie stehen zu lassen ist mindestens ein Fehler",
+    ["fehler", "patzer"].indexOf(zugSchlecht.note.schluessel) > -1,
+    "bekommen: " + zugSchlecht.note.schluessel);
+  gleich("und der bessere Zug wird genannt", zugSchlecht.besterSan, "Nxd4");
+  pruefe("die Genauigkeit sinkt deutlich", zugSchlecht.genauigkeit < zugGut.genauigkeit - 20);
+
+  /* ── Schach: Partie zerlegen ── */
+  gruppe("Schach — Partie zerlegen");
+  var pgn = '[Event "Test"]\n[White "A"]\n[Black "B"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 1-0';
+  var zerlegt = partieZerlegen(pgn);
+  gleich("sechs Halbzüge", zerlegt.schritte.length, 6);
+  gleich("der erste ist e4", zerlegt.schritte[0].san, "e4");
+  gleich("und von Weiß", zerlegt.schritte[0].farbe, "w");
+  gleich("der zweite von Schwarz", zerlegt.schritte[1].farbe, "b");
+  pruefe("jeder Schritt kennt die Stellung davor",
+    zerlegt.schritte.every(function (s) { return /\w+\/\w+/.test(s.davor); }));
+  gleich("die Stellung vor dem ersten Zug ist die Grundstellung",
+    zerlegt.schritte[0].davor.split(" ")[0], new Chess().fen().split(" ")[0]);
+  gleich("die Kopfdaten kommen mit", zerlegt.kopf.Result, "1-0");
+  pruefe("Unsinn gibt nichts zurück", partieZerlegen("kein PGN") === null);
+  pruefe("leer auch", partieZerlegen("") === null);
+
+  /* Genauigkeit einer Seite */
+  var erfunden = [
+    { farbe: "w", genauigkeit: 100 }, { farbe: "b", genauigkeit: 50 },
+    { farbe: "w", genauigkeit: 80 }, { farbe: "b", genauigkeit: 70 },
+  ];
+  gleich("Mittelwert für Weiß", partieGenauigkeit(erfunden, "w"), 90);
+  gleich("Mittelwert für Schwarz", partieGenauigkeit(erfunden, "b"), 60);
+  pruefe("ohne Züge kein Wert", partieGenauigkeit([], "w") === null);
+
+  /* ── Schach: Kopfdaten einer chess.com-Partie ── */
+  gruppe("Schach — Partie aus chess.com lesen");
+  var rohPartie = {
+    url: "https://www.chess.com/game/live/1", pgn: "1. e4 e5",
+    time_class: "rapid", end_time: 1764720000,
+    white: { username: "jonathan_carlsen1", rating: 430, result: "win" },
+    black: { username: "Gegner", rating: 445, result: "checkmated" },
+  };
+  var k = partieKopf(rohPartie, "jonathan_carlsen1");
+  gleich("eigene Farbe erkannt", k.farbe, "w");
+  gleich("Gegner benannt", k.gegner, "Gegner");
+  gleich("Ergebnis gewonnen", k.ergebnis, "gewonnen");
+  /* Auch wenn man Schwarz hatte */
+  var alsSchwarz = partieKopf({
+    url: "u", pgn: "1. e4", time_class: "blitz", end_time: 1764720000,
+    white: { username: "Gegner", rating: 500, result: "win" },
+    black: { username: "Jonathan_Carlsen1", rating: 430, result: "resigned" },
+  }, "jonathan_carlsen1");
+  gleich("Groß- und Kleinschreibung stört nicht", alsSchwarz.farbe, "b");
+  gleich("verloren erkannt", alsSchwarz.ergebnis, "verloren");
+  var remis = partieKopf({
+    url: "u", pgn: "1. e4", end_time: 1764720000,
+    white: { username: "jonathan_carlsen1", result: "agreed" },
+    black: { username: "Gegner", result: "agreed" },
+  }, "jonathan_carlsen1");
+  gleich("Remis erkannt", remis.ergebnis, "remis");
+
   /* ── Schach: welcher Klang zu welchem Zug ── */
   gruppe("Schach — Klangwahl");
   var ohneSchach = { in_check: function () { return false; } };
