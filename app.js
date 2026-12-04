@@ -79,7 +79,7 @@ const Undo2 = mkIcon("Undo2");
 const Timer = mkIcon("Timer");
 const Moon = mkIcon("Moon");
 const Sun = mkIcon("Sun");
-const { useState, useEffect, useRef, useMemo, useCallback } = React;
+const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
 /* ────────────────────────────────────────────────────────────
    Design-Tokens
    Kalk & Tinte: kühles Kalkgrau-Papier, Tannentinte, Kategorie-
@@ -3598,12 +3598,7 @@ function PlannerApp() {
         window.addEventListener("resize", on);
         return () => window.removeEventListener("resize", on);
     }, []);
-    const visibleDays = useMemo(() => {
-        if (cols === 7)
-            return days;
-        const from = new Date(selectedDay + "T00:00:00");
-        return Array.from({ length: cols }, (_, i) => addDays(from, i));
-    }, [cols, days, selectedDay]);
+    const visibleDays = useMemo(() => tagesFenster(days, cols, selectedDay), [cols, days, selectedDay]);
     /* Fester Maßstab statt "ganzer Tag auf einen Blick". Der gequetschte
        Tag war der Grund, warum 15 und 30 Minuten gleich hoch aussahen:
        17 Stunden auf halber Bildschirmhöhe sind 0,4 px je Minute, ein
@@ -3612,7 +3607,37 @@ function PlannerApp() {
        Jetzt gilt eine feste Höhe und das Raster scrollt, so wie es jeder
        gewohnte Kalender hält. 0,9 px je Minute sind 54 px je Stunde. */
     const ppm = zoom === "klein" ? 0.6 : zoom === "gross" ? 1.4 : 0.9;
-    const gridMaxH = Math.round(Math.max(320, viewH * 0.62));
+    /* Am Handy nimmt das Raster mehr als die Haelfte des Schirms: To-dos
+       und Projekte stehen darunter und sind einen Daumen weit entfernt,
+       das Raster dagegen ist der Grund, warum man die Seite aufmacht. */
+    const gridMaxH = Math.round(Math.max(320, viewH * 0.72));
+    /* Ansicht (Tag/5 Tage/Woche) und Rasterhöhe. Einmal geschrieben,
+       zweimal eingesetzt: am großen Schirm oben in der Kopfzeile, am
+       Handy in einer schmalen Zeile über dem Raster. Welche der beiden
+       Stellen sichtbar ist, entscheidet das Stylesheet. */
+    const rasterWerkzeuge = React.createElement(React.Fragment, null,
+        React.createElement("div", { className: "flex", style: {
+                gap: 2, padding: 2, borderRadius: 999,
+                background: hexA(surf("#191D1A", "#000000"), .07),
+                border: "1px solid var(--line)",
+            } },
+            [[1, "Tag"], [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => React.createElement("button", {
+                key: k, onClick: () => setCols(k), className: "mono",
+                style: {
+                    cursor: "pointer", border: "none", borderRadius: 999,
+                    padding: "4px 10px", fontSize: 10,
+                    fontWeight: cols === k ? 600 : 400,
+                    background: cols === k ? "var(--card)" : "transparent",
+                    color: cols === k ? "var(--ink)" : "var(--muted)",
+                    boxShadow: cols === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
+                    transition: "background .18s ease, color .18s ease",
+                },
+            }, lbl))),
+        React.createElement("button", {
+            onClick: () => setZoom(zoom === "klein" ? "normal" : zoom === "normal" ? "gross" : "klein"),
+            className: "pl-btn px-2 py-1.5 rounded mono", style: { fontSize: 10 },
+            title: "Höhe des Rasters umschalten",
+        }, zoom === "klein" ? "eng" : zoom === "normal" ? "normal" : "groß"));
     /* Laden */
     useEffect(() => {
         (async () => {
@@ -4778,13 +4803,84 @@ function PlannerApp() {
        die Geste überflüssig, und beim Ziehen der Schachfiguren hat sie
        zusätzlich gestört. Mit ihr sind die Schiebe-Animation und die
        Klicksperre weggefallen, die nur sie gebraucht hat. */
-    const goView = (k) => {
+    /* ── Wechsel zwischen den Bereichen ────────────────────────
+       Drei Kleinigkeiten, die zusammen den Unterschied machen:
+
+       1. Jeder Bereich merkt sich, wo er stand. Vorher landete man beim
+          Zurückkommen immer ganz oben und musste die Stelle suchen, an
+          der man eben noch war.
+       2. Der neue Bereich kommt von der Seite herein, auf der er in der
+          Leiste liegt. Ein harter Schnitt lässt offen, ob man vor- oder
+          zurückgegangen ist; die Richtung beantwortet das ohne Worte.
+       3. Die Zurück-Taste führt zum vorigen Bereich statt aus der App.
+          Als installierte App war Zurück bisher ein Ausgang.
+
+       Gewischt wird bewusst NICHT - das war vorher drin und hat beim
+       Scrollen ständig den Bereich gewechselt. */
+    const scrollStand = useRef({});
+    const inhaltRef = useRef(null);
+    const richtung = useRef(0);
+    const goView = (k, vonZurueck) => {
         if (k === view)
             return;
+        scrollStand.current[view] = typeof window !== "undefined" ? window.scrollY || 0 : 0;
+        richtung.current = BEREICHS_FOLGE.indexOf(k) >= BEREICHS_FOLGE.indexOf(view) ? 1 : -1;
         setView(k);
         if (k === "heute")
             setSelectedDay(todayKey);
+        if (!vonZurueck && typeof history !== "undefined" && history.pushState)
+            history.pushState({ planerBereich: k }, "");
     };
+    /* Zurück-Taste und Wischgeste des Systems */
+    useEffect(() => {
+        if (typeof window === "undefined")
+            return;
+        const zurueck = (e) => {
+            const k = e.state && e.state.planerBereich;
+            goView(BEREICHS_FOLGE.indexOf(k) > -1 ? k : "heute", true);
+        };
+        window.addEventListener("popstate", zurueck);
+        return () => window.removeEventListener("popstate", zurueck);
+    });
+    /* Stand wiederherstellen und den neuen Bereich hereinschieben.
+       Kein key am Inhalt, also kein Neuaufbau: Eine laufende Schachpartie
+       oder ein halb getippter Text soll den Wechsel überleben. */
+    useLayoutEffect(() => {
+        if (typeof window === "undefined")
+            return;
+        window.scrollTo(0, scrollStand.current[view] || 0);
+        const el = inhaltRef.current;
+        const ruhig = window.matchMedia
+            && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!el || !el.animate || ruhig || !richtung.current)
+            return;
+        el.animate([
+            { opacity: 0, transform: "translateX(" + (richtung.current * 12) + "px)" },
+            { opacity: 1, transform: "none" },
+        ], { duration: 170, easing: "cubic-bezier(.2,.8,.25,1)" });
+    }, [view]);
+    /* Am Rechner die Zifferntasten - aber nur, wenn gerade nichts
+       getippt wird und kein Blatt offen ist. */
+    useEffect(() => {
+        if (typeof window === "undefined")
+            return;
+        const taste = (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey)
+                return;
+            const a = document.activeElement;
+            if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable))
+                return;
+            if (document.querySelector(".pl-sheet"))
+                return;
+            const nr = Number(e.key);
+            if (nr >= 1 && nr <= BEREICHS_FOLGE.length) {
+                e.preventDefault();
+                goView(BEREICHS_FOLGE[nr - 1]);
+            }
+        };
+        window.addEventListener("keydown", taste);
+        return () => window.removeEventListener("keydown", taste);
+    });
     const toggleStudyTask = (k) => persist((prev) => ({
         ...prev,
         studyDone: { ...(prev.studyDone || {}), [k]: !(prev.studyDone || {})[k] },
@@ -4968,7 +5064,7 @@ function PlannerApp() {
         setPendingTodo(null);
         setDetailId(null);
         setManualPick({ ...item, est: item.est || 60 });
-        setView("woche");
+        goView("woche");
     };
     /* ── Training ───────────────────────────────────────── */
     const trainingNow = state.training || initTraining();
@@ -5286,6 +5382,12 @@ function PlannerApp() {
         .pl-card{background:var(--card);border:1px solid var(--line-soft);
           box-shadow:var(--schein);}
         .pl-hair{border-color:var(--line-soft);}
+        /* Das Raster ist eine Flaeche, keine Karte: kein Schlagschatten,
+           keine abgesetzte Fuellung, nur eine Haarlinie aussen herum.
+           Als Karte sah der Kalender aus wie ein Zettel auf dem Tisch -
+           gemeint ist aber der Tisch selbst. */
+        .pl-raster{background:var(--card);border:1px solid var(--line-soft);
+          overflow:hidden;}
         .pl-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);
           transition:background .2s var(--weich),border-color .2s var(--weich),
             box-shadow .2s var(--weich),transform .2s var(--weich);}
@@ -5387,16 +5489,20 @@ function PlannerApp() {
         /* Am Rechner steht das Brett links und alles andere rechts
            daneben. Untereinander war das Brett so klein, weil senkrecht
            kein Platz mehr war - waagrecht ist auf einem PC dagegen
-           reichlich davon. Deshalb richtet sich die Groesse jetzt nach
-           der FENSTERHOEHE: 72vh, der Rest zieht nach rechts.
-           Fuenf feste Zeilen, damit das Brett sie ueberspannen kann,
-           ohne dass leere Zwischenzeilen entstehen. */
+           reichlich davon.
+
+           Die Groesse ist ABZIEHEND gerechnet, nicht anteilig: alles an
+           Hoehe, was nicht Kopfleiste, Umschalter, Figurenreihen und
+           Fussleiste braucht, gehoert dem Brett. Anteilig (72vh) liess
+           auf einem grossen Schirm immer denselben Bruchteil ungenutzt -
+           und je groesser der Schirm, desto mehr Leerraum. Die 250px
+           sind die Summe des Drumherums, gemessen, nicht geschaetzt. */
         @media(min-width:768px){
-          .pl-brett{max-width:min(72vh, 720px);}
-          .pl-schach{max-width:min(calc(72vh + 360px), 1120px);margin:0 auto;}
+          .pl-brett{max-width:min(calc(100vh - 250px), 1000px);}
+          .pl-schach{max-width:min(calc(100vh - 250px + 440px), 1620px);margin:0 auto;}
           .pl-schach-raster{
             display:grid;
-            grid-template-columns:min(72vh, 720px) minmax(230px, 320px);
+            grid-template-columns:min(calc(100vh - 250px), 1000px) minmax(260px, 400px);
             /* Die sechste Zeile ist leer und nimmt die uebrige Hoehe auf -
                sonst zoege das hohe Brett die rechte Spalte auseinander
                und die Knoepfe stuenden einsam ganz unten. */
@@ -5423,6 +5529,14 @@ function PlannerApp() {
         /* Beschriftungen, die nur am großen Schirm Platz haben */
         .pl-nur-breit{display:none;}
         @media(min-width:768px){.pl-nur-breit{display:inline;}}
+        /* Dieselben Knöpfe, zwei Plätze: oben in der Kopfzeile, wenn
+           dort Platz ist - sonst in einer eigenen schmalen Zeile. */
+        .pl-nur-breit-flex{display:none;}
+        .pl-nur-schmal{display:flex;align-items:center;gap:8px;}
+        @media(min-width:768px){
+          .pl-nur-breit-flex{display:flex;align-items:center;gap:8px;margin-left:4px;}
+          .pl-nur-schmal{display:none;}
+        }
         /* Die untere Leiste: am Handy am Rand festgeklebt, am großen
            Schirm freischwebend - über die volle Breite sähe sie dort
            aus wie ein abgeschnittener Fuß. */
@@ -5442,7 +5556,7 @@ function PlannerApp() {
             onAssi: () => setAssiOffen(true),
             onAbgleich: () => syncCloud(false),
         }),
-        React.createElement("div", { className: "pl-unterrand" },
+        React.createElement("div", { className: "pl-unterrand", ref: inhaltRef },
             view === "heute" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" },
                 React.createElement(TodayView, { dayK: selectedDay, blocks: blocksFor(selectedDay), now: now, isToday: selectedDay === todayKey, routines: state.routines, checks: state.checks, onToggleCheck: toggleCheck, onBlock: (b) => setDetailId(b.id), onStatus: setBlockStatus, onAdd: addTerminHere, onSlot: handleSlotClick, onMove: moveBlock, ppm: ppm, todos: state.todos, todoPlan: todoPlan, onAddTodo: addTodo, onToggleTodo: toggleTodo, onRemoveTodo: removeTodo, onPlanTodo: startPlacing, onOpenBlock: (id) => setDetailId(id), pendingPick: manualPick, onImportTodoist: importTodoist, onShiftDay: (dir) => {
                         const nd = addDays(new Date(selectedDay + "T00:00:00"), dir);
@@ -5464,12 +5578,22 @@ function PlannerApp() {
                                standen untereinander und machten den Kopf
                                unnötig hoch. */
                             React.createElement("div", { className: "flex items-baseline gap-2 min-w-0" },
-                                React.createElement("span", { className: "mono text-sm font-medium" }, weekLabel),
+                                React.createElement("span", { className: "mono text-sm font-medium", style: { whiteSpace: "nowrap" } }, weekLabel),
                                 React.createElement("span", { className: "mono text-xs pl-muted shrink-0" },
                                     "KW " + isoWeek(weekStart))),
                             React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, 7)), className: "pl-btn p-2 rounded", "aria-label": "Woche vor" },
-                                React.createElement(ChevronRight, { size: 16 }))),
+                                React.createElement(ChevronRight, { size: 16 })),
+                            /* Ansicht und Rasterhöhe stehen am großen Schirm
+                               hier oben statt in einer eigenen Zeile über dem
+                               Raster - eine Leiste weniger heißt dreißig Pixel
+                               mehr Kalender. Am Handy ist dafür kein Platz;
+                               dort steht dasselbe weiter unten in einer
+                               schmalen Zeile. */
+                            React.createElement("div", { className: "pl-nur-breit-flex" }, rasterWerkzeuge)),
                         React.createElement("div", { className: "flex items-center gap-2" },
+                            React.createElement("button", { onClick: addTerminHere, className: "px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } },
+                                React.createElement(Plus, { size: 13 }),
+                                " Termin"),
                             /* Auf dem Handy nur die Sinnbilder: mit Beschriftung
                                brach die Zeile um und der Kopf wurde doppelt
                                so hoch. Am großen Schirm steht der Text dabei. */
@@ -5492,31 +5616,42 @@ function PlannerApp() {
                                         : {} }, m >= 60 ? `${m / 60}h` : `${m}m`));
                             })),
                         React.createElement("span", { className: "mono text-xs pl-muted" }, "Tippe jetzt die Startzeit im Raster an")))),
-                React.createElement("div", { className: "px-4 md:px-6" },
+                /* Am Handy stehen Ansicht und Rasterhöhe hier, nicht oben */
+                React.createElement("div", { className: "pl-nur-schmal px-4 pb-2" }, rasterWerkzeuge),
+                /* Der Tagesstreifen erscheint nur, wenn das Raster NICHT
+                   schon alle sieben Tage zeigt. In der Wochenansicht stand
+                   dieselbe Woche sonst zweimal untereinander - einmal hier
+                   und einmal als Kopfzeile des Rasters. */
+                cols < 7 && React.createElement("div", { className: "px-4 md:px-6 pb-1" },
                     React.createElement("div", { className: "grid grid-cols-7 gap-1" }, days.map((d, i) => {
                         const k = dayKey(d);
                         const fill = Math.min(100, (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100);
                         const isSel = k === selectedDay;
                         const isToday = k === todayKey;
-                        return (React.createElement("button", { key: k, onClick: () => setSelectedDay(k), className: "pl-tap px-1 py-2 rounded text-center", style: {
+                        /* Flacher als früher: Wochentag und Zahl nebeneinander
+                           statt untereinander. Der Streifen ist eine Auswahl,
+                           kein Schaustück - und jeder Pixel, den er nicht
+                           braucht, gehört dem Raster darunter. */
+                        return (React.createElement("button", { key: k, onClick: () => setSelectedDay(k), className: "pl-tap rounded text-center", style: {
+                                padding: "3px 2px 4px",
                                 background: isSel ? "var(--card)" : "transparent",
                                 border: `1px solid ${isSel ? "var(--ink)" : "transparent"}`,
                             } },
-                            React.createElement("div", { className: "mono text-xs pl-muted" }, DAY_NAMES[i]),
-                            React.createElement("div", { className: "mono text-base font-medium", style: { color: isToday ? "#2B4B8F" : "var(--ink)" } }, d.getDate()),
-                            React.createElement("div", { className: "mt-1 h-1 rounded-full", style: { background: "var(--line)" } },
-                                React.createElement("div", { className: "h-1 rounded-full pl-bar", style: { width: `${fill}%`, background: isToday ? "#2B4B8F" : "var(--muted)" } }))));
+                            React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
+                                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 9 } }, DAY_NAMES[i]),
+                                React.createElement("span", { className: "mono font-medium", style: { fontSize: 13, color: isToday ? lift("#2B4B8F") : "var(--ink)" } }, d.getDate())),
+                            React.createElement("div", { className: "mt-1 rounded-full", style: { height: 2, background: "var(--line)" } },
+                                React.createElement("div", { className: "rounded-full pl-bar", style: { width: `${fill}%`, height: 2, background: isToday ? lift("#2B4B8F") : "var(--muted)" } }))));
                     }))),
-                React.createElement("div", { className: "px-4 md:px-6 py-3 flex flex-col lg:flex-row gap-4" },
+                React.createElement("div", { className: "px-4 md:px-6 pt-1 pb-3 flex flex-col lg:flex-row gap-4" },
                     React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: "flex items-center gap-1 mb-1" },
-                            [[1, "1 Tag"], [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => (React.createElement("button", { key: k, onClick: () => setCols(k), className: "pl-btn px-2 py-1 rounded mono text-xs", style: cols === k ? { background: "var(--ink)", color: "var(--paper)", borderColor: "var(--ink)" } : {} }, lbl))),
-                            React.createElement("button", { onClick: () => setZoom(zoom === "klein" ? "normal" : zoom === "normal" ? "gross" : "klein"), className: "pl-btn px-2 py-1 rounded mono text-xs", title: "Höhe des Rasters umschalten" }, zoom === "klein" ? "eng" : zoom === "normal" ? "normal" : "groß"),
-                            React.createElement("button", { onClick: addTerminHere, className: "ml-auto px-3 py-1 rounded flex items-center gap-1.5 mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } },
-                                React.createElement(Plus, { size: 13 }),
-                                " Termin")),
-                        React.createElement("div", { className: `pl-card rounded ${manualPick ? "pl-arm" : ""}` },
-                            React.createElement(Grid, { visibleDays: visibleDays, todayKey: todayKey, now: now, blocksFor: blocksFor, onSlot: handleSlotClick, onBlock: (b) => setDetailId(b.id), onMove: moveBlock, gridRef: gridRef, ppm: ppm, maxH: gridMaxH }))),
+                        React.createElement("div", { className: `pl-raster rounded ${manualPick ? "pl-arm" : ""}` },
+                            React.createElement(Grid, { visibleDays: visibleDays, todayKey: todayKey, now: now, blocksFor: blocksFor, onSlot: handleSlotClick, onBlock: (b) => setDetailId(b.id), onMove: moveBlock, gridRef: gridRef, ppm: ppm, maxH: gridMaxH,
+                                selectedDay: selectedDay, onSelectDay: setSelectedDay,
+                                tagesLast: (k) => (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100,
+                                /* Unter dem Raster kommt am großen Schirm nichts
+                                   mehr - also darf es die restliche Höhe nehmen. */
+                                fuellen: true }))),
                     React.createElement("aside", { className: "lg:w-80 shrink-0 flex flex-col gap-3" },
                         React.createElement("div", { className: "flex gap-1" },
                             React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
@@ -5681,6 +5816,10 @@ const MEHR_BEREICHE = [
     ["rezepte", "Rezepte", Topf],
     ["bibel", "Bibel", Buch],
 ];
+/* Die Reihenfolge, in der die Bereiche nebeneinander liegen. Sie sagt
+   beim Wechsel, von welcher Seite der neue hereinkommt, und bestimmt
+   die Zifferntasten am Rechner. */
+const BEREICHS_FOLGE = [...HAUPT_BEREICHE, ...MEHR_BEREICHE].map((b) => b[0]);
 
 function LeistenKnopf({ aktiv, icon: Icon, label, hinweis, onClick }) {
     return (React.createElement("button", {
@@ -7794,6 +7933,22 @@ function spaltenLegen(blocks) {
 }
 /* Sichtfenster des Rasters: 7 bis 22 Uhr, erweitert um alles, was davor
    oder danach liegt. Leere Randstunden kosten nur Scrollweg. */
+/* Welche Tage der Woche das Raster zeigt.
+
+   Das Fenster bleibt IN der angezeigten Woche. Vorher lief es vom
+   gewählten Tag einfach weiter: Am Freitag stand der Tagesstreifen auf
+   Mo-So und das Raster darunter auf Fr-Di - zwei verschiedene Wochen
+   gleichzeitig, und die Pfeile schoben die eine, nicht die andere.
+   Reicht das Fenster über den Sonntag hinaus, rutscht es zurück, bis
+   es hineinpasst; der gewählte Tag bleibt dabei immer darin. */
+function tagesFenster(days, cols, selectedDay) {
+    if (cols >= days.length)
+        return days;
+    const idx = Math.max(0, days.findIndex((d) => dayKey(d) === selectedDay));
+    const start = Math.min(idx, Math.max(0, days.length - cols));
+    return days.slice(start, start + cols);
+}
+
 function sichtFenster(visibleDays, blocksFor) {
     let von = 7, bis = 22;
     for (const d of visibleDays) {
@@ -7935,7 +8090,7 @@ function SearchSheet({ state, onClose, onZiel }) {
             treffer.length >= SUCHE_MAX && (React.createElement("p", { className: "mono text-xs pl-muted text-center" }, "Nur die ersten " + SUCHE_MAX + " Treffer — such genauer.")))));
 }
 /* ════════════════ Raster ════════════════ */
-function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm, maxH }) {
+function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm, maxH, selectedDay, onSelectDay, tagesLast, fuellen }) {
     const fenster = sichtFenster(visibleDays, blocksFor);
     const von = fenster[0];
     const bis = fenster[1];
@@ -7964,7 +8119,50 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
     }, [ppm, von, bis, scrollRef]);
     const n = visibleDays.length;
     const compact = n >= 5;
-    const tpl = `${compact ? 26 : 38}px repeat(${n},1fr)`;
+    const tpl = `${compact ? 32 : 40}px repeat(${n},1fr)`;
+    /* Der Ton für "heute" an einer Stelle, damit Kopfzeile, Lastbalken
+       und Jetzt-Linie nicht auseinanderlaufen. */
+    const heuteTon = lift("#2B4B8F");
+    /* ── Wie hoch darf das Raster sein? ────────────────────────
+       Gemessen, nicht geschätzt - aber nur dort, wo unter dem Raster
+       nichts mehr kommt (fuellen). In der Tagesansicht stehen darunter
+       noch Gewohnheiten und To-dos; die dürfen nicht aus dem Bild
+       geschoben werden.
+
+       Gerechnet wird mit dem Abstand im DOKUMENT, nicht im Fenster -
+       sonst wüchse das Raster beim Scrollen weiter, machte die Seite
+       länger und jagte sich selbst hinterher. */
+    const [platz, setPlatz] = useState(maxH);
+    useEffect(() => {
+        if (!fuellen || typeof window === "undefined")
+            return;
+        const messen = () => {
+            if (!scrollRef.current)
+                return;
+            /* Nur wo To-dos und Projekte NEBEN dem Raster stehen. Darunter
+               liegen sie, und ein bildschirmhohes Raster schöbe sie weg. */
+            if (window.innerWidth < 1024) {
+                setPlatz(maxH);
+                return;
+            }
+            const oben = scrollRef.current.getBoundingClientRect().top + (window.scrollY || 0);
+            /* Was unten stehen bleibt: die schwebende Leiste plus Luft */
+            setPlatz(Math.max(260, Math.round(window.innerHeight - oben - 104)));
+        };
+        /* Zwei Bilder warten: im ersten steht das Raster noch nicht an
+           seinem Platz, wenn sich darüber gerade etwas geändert hat. */
+        let zweiter = 0;
+        const erster = window.requestAnimationFrame(() => {
+            messen();
+            zweiter = window.requestAnimationFrame(messen);
+        });
+        window.addEventListener("resize", messen);
+        return () => {
+            window.cancelAnimationFrame(erster);
+            window.cancelAnimationFrame(zweiter);
+            window.removeEventListener("resize", messen);
+        };
+    }, [scrollRef, visibleDays, maxH, fuellen, von, bis]);
     /* Ziehen zum Verschieben: erst ab 4px Bewegung, sonst gilt es als Tippen */
     const dragRef = useRef(null);
     const areaRef = useRef(null);
@@ -7988,7 +8186,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
         const rect = areaRef.current && areaRef.current.getBoundingClientRect();
         if (!rect)
             return;
-        const railW = compact ? 26 : 38;
+        const railW = compact ? 32 : 40;
         const colW = (rect.width - railW) / n;
         const colShift = colW > 0 ? Math.round(dx / colW) : 0;
         const idx = visibleDays.findIndex((x) => dayKey(x) === d.day);
@@ -8048,14 +8246,45 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
     }, [visibleDays, blocksFor]);
     const allDayRows = ganztags.zeilen;
     return (React.createElement("div", null,
+        /* Die Tageszeile des Rasters ist jetzt die EINZIGE Tageszeile:
+           Darüber stand bisher noch ein zweiter Streifen mit denselben
+           sieben Tagen. Zwei Zeilen, dieselbe Auskunft, fünfundsechzig
+           Pixel Raster weniger. Also trägt diese hier auch, was nur der
+           Streifen hatte: den Tag auswählen und den Lastbalken. */
         n > 1 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
             React.createElement("div", null),
             visibleDays.map((d) => {
                 const k = dayKey(d);
                 const isToday = k === todayKey;
-                return (React.createElement("div", { key: k, className: "px-1 py-1.5 border-l pl-hair text-center" },
-                    React.createElement("div", { className: "mono text-xs pl-muted" }, DAY_NAMES[(d.getDay() + 6) % 7]),
-                    React.createElement("div", { className: "mono text-sm font-medium", style: { color: isToday ? "#2B4B8F" : "var(--ink)" } }, d.getDate())));
+                const isSel = !!onSelectDay && k === selectedDay;
+                const last = tagesLast ? Math.min(100, tagesLast(k)) : null;
+                return (React.createElement("button", { key: k,
+                    onClick: onSelectDay ? () => onSelectDay(k) : undefined,
+                    className: "px-1 pt-1.5 pb-1 border-l pl-hair text-center",
+                    style: {
+                        cursor: onSelectDay ? "pointer" : "default",
+                        background: isSel ? hexA(surf("#191D1A", "#FFFFFF"), .06) : "transparent",
+                    } },
+                    React.createElement("div", { className: "mono", style: {
+                            fontSize: 10, letterSpacing: ".06em",
+                            color: isToday ? heuteTon : "var(--muted)",
+                        } }, DAY_NAMES[(d.getDay() + 6) % 7]),
+                    /* Der heutige Tag steckt in einem gefüllten Kreis - so
+                       findet ihn das Auge, ohne die Zahlen zu lesen. */
+                    React.createElement("div", { className: "mono font-medium", style: {
+                            fontSize: 14, lineHeight: "24px",
+                            width: 24, height: 24, margin: "1px auto 0",
+                            borderRadius: "50%",
+                            background: isToday ? heuteTon : "transparent",
+                            color: isToday ? "var(--paper)" : "var(--ink)",
+                        } }, d.getDate()),
+                    /* Wie voll der Tag ist. Ohne Spur darunter: eine leere
+                       graue Rinne an sieben Tagen wäre nur Gitter. */
+                    last !== null && React.createElement("div", { style: { height: 2, marginTop: 3, borderRadius: 999 } },
+                        React.createElement("div", { className: "pl-bar", style: {
+                                width: last + "%", height: 2, borderRadius: 999,
+                                background: isToday ? heuteTon : "var(--line)",
+                            } }))));
             }))),
         allDayRows > 0 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
             React.createElement("div", { className: "mono pl-muted flex items-center justify-end pr-1 overflow-hidden", style: { fontSize: 9, gridColumn: 1, gridRow: `1 / span ${allDayRows}` } }, compact ? "" : "ganztags"),
@@ -8090,7 +8319,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                     /* Läuft er von links herein, zeigt ein Pfeil das an */
                     (beginntHier ? "" : "‹ ") + (b.title || "Ohne Titel") + (endetHier ? "" : " ›")));
             }))),
-        React.createElement("div", { ref: scrollRef, className: "pl-scroll overflow-y-auto", style: { maxHeight: maxH } },
+        React.createElement("div", { ref: scrollRef, className: "pl-scroll overflow-y-auto", style: { maxHeight: fuellen ? platz : maxH } },
             React.createElement("div", { className: "grid", ref: areaRef, style: { gridTemplateColumns: tpl, touchAction: "pan-y" }, onPointerMove: onAreaMove, onPointerUp: endDrag, onPointerLeave: endDrag },
                 React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: compact, von: von, bis: bis }),
                 visibleDays.map((d) => {
@@ -8106,7 +8335,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                                 blocks = [...blocks, { ...orig, day: k, start: drag.start }];
                         }
                     }
-                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", style: { height } },
+                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", style: { height, background: k === todayKey ? hexA(lift("#2B4B8F"), .05) : "transparent" } },
                         React.createElement("div", { className: "pl-slot absolute inset-0 cursor-copy", onClick: (e) => handleClick(e, k) }),
                         hours.map((h) => (React.createElement(React.Fragment, { key: h },
                             React.createElement("div", { className: "absolute left-0 right-0 border-t pl-hair pointer-events-none", style: { top: (h - von) * 60 * ppm } }),
@@ -8179,8 +8408,16 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                             React.createElement("div", { style: { height: 1.5, background: "#C2410C" } })))));
                 })))));
 }
+/* Die Stundenleiste links. Die Zahl sitzt ÜBER ihrer Linie, nicht
+   mittig auf ihr: so gehört sie sichtbar zu der Stunde, die unter ihr
+   anfängt - genauso hält es jeder gewohnte Kalender. Die erste Zahl
+   bliebe dabei halb außerhalb und bekommt deshalb keinen Versatz. */
 function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis = DAY_END }) {
-    return (React.createElement("div", { className: "relative", style: { height: (bis - von) * 60 * ppm } }, hours.map((h, i) => (i % every === 0 ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: { right: compact ? 3 : 6, top: (h - von) * 60 * ppm - 6, fontSize: compact ? 9 : 11 } }, compact ? h : pad(h))) : null))));
+    return (React.createElement("div", { className: "relative", style: { height: (bis - von) * 60 * ppm } }, hours.map((h, i) => (i % every === 0 ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: {
+            right: compact ? 5 : 7,
+            top: Math.max(1, (h - von) * 60 * ppm - 13),
+            fontSize: compact ? 10 : 11, lineHeight: "12px",
+        } }, compact ? h : pad(h))) : null))));
 }
 function TodayView({ dayK, blocks, now, isToday, routines, checks, onToggleCheck, onBlock, onStatus, onAdd, onShiftDay, onBackToToday, onSlot, onMove, ppm, todos, todoPlan, onAddTodo, onToggleTodo, onRemoveTodo, onPlanTodo, onOpenBlock, pendingPick, onImportTodoist, vorgemerkt, vorsatz, abendFaellig, onAbend, neueMails = [], onMailsGelesen }) {
     var _a, _b;

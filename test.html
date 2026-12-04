@@ -236,6 +236,52 @@ window.PLANER_CLIENT_ID = "";
   gleich("datumLang", datumLang("2026-08-31"), "Montag, 31. August 2026");
   gleich("addDays über den Monat", dayKey(addDays(new Date(2026, 7, 31), 1)), "2026-09-01");
 
+  /* ── Welche Tage das Raster zeigt ──
+     Das Fenster muss in der angezeigten Woche bleiben. Lief es über den
+     Sonntag hinaus, zeigte der Streifen oben Mo-So und das Raster
+     darunter Fr-Di: zwei Wochen gleichzeitig auf einem Schirm. */
+  gruppe("Raster — sichtbare Tage");
+  var woche = [];
+  for (var wi = 0; wi < 7; wi++) woche.push(addDays(new Date(2026, 10, 30), wi));
+  var schluessel = (liste) => liste.map(dayKey).join(" ");
+
+  gleich("sieben Spalten zeigen die ganze Woche",
+    schluessel(tagesFenster(woche, 7, "2026-12-04")), schluessel(woche));
+  gleich("eine Spalte zeigt genau den gewählten Tag",
+    schluessel(tagesFenster(woche, 1, "2026-12-02")), "2026-12-02");
+  gleich("fünf Spalten ab Montag beginnen am Montag",
+    schluessel(tagesFenster(woche, 5, "2026-11-30")),
+    "2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04");
+  gleich("am Freitag rutscht das Fenster zurück statt über den Sonntag hinaus",
+    schluessel(tagesFenster(woche, 5, "2026-12-04")),
+    "2026-12-02 2026-12-03 2026-12-04 2026-12-05 2026-12-06");
+  gleich("am Sonntag ebenso - das Fenster endet am Sonntag",
+    schluessel(tagesFenster(woche, 5, "2026-12-06")),
+    "2026-12-02 2026-12-03 2026-12-04 2026-12-05 2026-12-06");
+  pruefe("der gewählte Tag ist immer im Fenster",
+    [1, 5, 7].every((c) => woche.every((d) =>
+      tagesFenster(woche, c, dayKey(d)).some((x) => dayKey(x) === dayKey(d)))));
+  gleich("ein Tag aus einer anderen Woche fängt vorne an",
+    schluessel(tagesFenster(woche, 5, "2027-03-01")),
+    "2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04");
+  pruefe("das Fenster ist nie länger als die Woche",
+    tagesFenster(woche, 9, "2026-12-04").length === 7);
+
+  /* ── Reihenfolge der Bereiche ──
+     Sie entscheidet, von welcher Seite ein Bereich hereinkommt und
+     welche Zifferntaste ihn holt. Verrutscht sie, zeigt die Bewegung
+     in die falsche Richtung - und das merkt man nur im Gebrauch. */
+  gruppe("Bereiche — Reihenfolge");
+  pruefe("die drei Hauptbereiche stehen vorne",
+    BEREICHS_FOLGE.slice(0, 3).join(" ") === "woche heute schach",
+    "bekommen: " + BEREICHS_FOLGE.slice(0, 3).join(" "));
+  pruefe("jeder Bereich kommt genau einmal vor",
+    new Set(BEREICHS_FOLGE).size === BEREICHS_FOLGE.length);
+  pruefe("die Folge deckt Haupt- und Mehr-Bereiche ab",
+    BEREICHS_FOLGE.length === HAUPT_BEREICHE.length + MEHR_BEREICHE.length);
+  pruefe("keine Ziffer bleibt ohne Bereich",
+    BEREICHS_FOLGE.length <= 9, "sonst gibt es Tasten, die nichts tun");
+
   /* ── Stände zusammenführen ──
      Der heikelste Teil der App: hier kann echter Datenverlust entstehen.
      Deshalb wird jeder Fall geprüft, der schon einmal schiefging. */
