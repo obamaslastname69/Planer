@@ -4986,7 +4986,7 @@ function PlannerApp() {
             }
             const neu = {
                 id: uid(), date: datum, typeId: typeId,
-                dur: ty && /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75,
+                dur: ty && (ty.routine === "Bouldern" ? 90 : /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75),
                 rpe: 3, note: "", done: [], kg: vorher,
             };
             /* Passende Routine gleich mit abhaken */
@@ -5531,7 +5531,7 @@ function PlannerApp() {
                     onPlan: (ty) => startPlacing({
                         title: ty.name,
                         cat: Object.keys(CATS).find((k) => CATS[k].label === "Training") || "training",
-                        est: /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75,
+                        est: (ty.routine === "Bouldern" ? 90 : /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75),
                     }),
                 }))),
             view === "lernen" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" },
@@ -9828,42 +9828,47 @@ function Confetti({ trigger }) {
 "use strict";
 "use strict";
 /* ════════════════ Training ════════════════ */
-const TRAINING_VERSION = 3;
+const TRAINING_VERSION = 4;
+/* Boulderplan seit Dezember 2026: zwei Pflichttage und ein lockerer,
+   freiwilliger Tag. Jeder Tag hat genau ein Ziel. Wegen des Knies
+   vorerst keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. */
+function boulderTypen() {
+    return [
+        {
+            id: "d1", name: "Tag A · Kraft", color: lift("#A03A5E"), target: 1, routine: "Bouldern",
+            ziel: "hart ziehen, Körperspannung halten",
+            exercises: [
+                { id: "a1", name: "Aufwärmen", note: "15 min · Boulder stetig schwerer" },
+                { id: "a2", name: "Max Hangs", note: "3 × 10 s · 20 mm, halb aufgestellt, ~3 s Reserve, 3 min Pause" },
+                { id: "a3", name: "Limit-Bouldern im Steilen", note: "40 min · 2–3 Projekte, 3–4 min Pause, Toe-Pressure statt Heel Hooks" },
+                { id: "a4", name: "Core", note: "10 min · Hollow Body, Fußgriffe an der Wand" },
+            ],
+        },
+        {
+            id: "d2", name: "Tag B · Füße & Slab", color: lift("#2B4B8F"), target: 1, routine: "Bouldern",
+            ziel: "präzise steigen, Gewicht über die Füße",
+            exercises: [
+                { id: "b1", name: "Aufwärmen mit Silent Feet", note: "15 min · jeden Tritt lautlos setzen" },
+                { id: "b2", name: "Slab & Senkrechtes", note: "40 min · knapp unter Limit, jeden Boulder 2–3×, bis er ruhig ist" },
+                { id: "b3", name: "Beine", note: "kein Knie-Training direkt davor" },
+            ],
+        },
+        {
+            id: "d3", name: "Tag C · Locker (optional)", color: lift("#1E6E5A"), target: 0, routine: "Bouldern",
+            ziel: "Technik und Spaß, ohne harte Finger",
+            exercises: [
+                { id: "c1", name: "Technik & Slab", note: "locker, nur wenn du frisch bist" },
+                { id: "c2", name: "Keine harten Finger", note: "kein Max Hang, kein Limit" },
+            ],
+        },
+    ];
+}
 function initTraining() {
     return {
         v: TRAINING_VERSION,
-        hinweis: "Crimp-Sperre: keine kleinen Leisten aufstellen. Nur Open-Hand, Sloper oder Henkel. Bei Schmerz sofort abbrechen.",
-        types: [
-            {
-                id: "d1", name: "Tag 1 · Kraft & Limit", color: lift("#A03A5E"), target: 1, routine: "Bouldern",
-                exercises: [
-                    { id: "d1e1", name: "Limit-Bouldern (7a-Bereich)", note: "volle Pausen zwischen den Versuchen" },
-                    { id: "d1e2", name: "Weighted Pull-ups", note: "Finisher · saubere Form, kein Crimp", kg: true },
-                    { id: "d1e3", name: "Weighted Dips", note: "Finisher · Gegenspieler zum Ziehen", kg: true },
-                ],
-            },
-            {
-                id: "d2", name: "Tag 2 · OAP & Beine", color: lift("#2B4B8F"), target: 1, routine: "Krafttraining",
-                exercises: [
-                    { id: "d2e1", name: "Sub-Limit-Bouldern", note: "Flow & Präzision" },
-                    { id: "d2e2", name: "Scapula-Shrugs", note: "" },
-                    { id: "d2e3", name: "Archer Pull-ups", note: "" },
-                    { id: "d2e4", name: "Lock-offs", note: "" },
-                    { id: "d2e5", name: "Pistol Squats", note: "Progression" },
-                ],
-            },
-            {
-                id: "d3", name: "Tag 3 · Capacity & Flow", color: lift("#1E6E5A"), target: 1, routine: "Bouldern",
-                exercises: [
-                    { id: "d3e1", name: "Perfect 4×4", note: "4 Boulder, 4× wiederholen" },
-                    { id: "d3e2", name: "Silent Feet", note: "kein Nachgreifen, Fußpräzision" },
-                    { id: "d3e3", name: "Front Lever Progression", note: "Holy Trinity" },
-                    { id: "d3e4", name: "Back Lever Progression", note: "Holy Trinity" },
-                    { id: "d3e5", name: "Windshield Wipers", note: "Holy Trinity · Rotationsstabilität" },
-                ],
-            },
-        ],
-        goal: { windowDays: 10, idealDays: 7 },
+        hinweis: "Knie: keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. Toe Hooks nur locker. Bei Schmerz sofort abbrechen.",
+        types: boulderTypen(),
+        goal: { windowDays: 7, idealDays: 7 },
         milestones: [
             { id: "m1", name: "One-Arm Pull-up", ziel: "saubere volle Ausführung", wert: 0, einheit: "", erreicht: false },
             { id: "m2", name: "Front Lever", ziel: "5 s waagerecht halten", wert: 0, einheit: "s", erreicht: false },
@@ -9880,6 +9885,23 @@ function migrateTraining(alt) {
     if (!alt)
         return initTraining();
     const std = initTraining();
+    /* Umstieg auf den neuen Boulderplan (Version 4): die alten Tage
+       werden durch Tag A, B und C ersetzt. Einheiten bleiben, die alten
+       Tage liegen unter "alteTypen", falls man sie noch braucht. */
+    if ((alt.v || 0) < 4) {
+        return {
+            ...std,
+            ...alt,
+            v: TRAINING_VERSION,
+            types: std.types,
+            alteTypen: alt.types || [],
+            goal: std.goal,
+            hinweis: std.hinweis,
+            milestones: alt.milestones || std.milestones,
+            sessions: alt.sessions || [],
+            checks: alt.checks || {},
+        };
+    }
     const typen = [...(alt.types || [])];
     for (const sTy of std.types) {
         const vorhanden = typen.find((x) => x.id === sTy.id);
@@ -9984,7 +10006,7 @@ function bereitschaft(st) {
     if (finger === 2)
         return { farbe: "#8A4E1C", text: "Finger gereizt — nur Open-Hand und Sloper" };
     if (haut >= 3)
-        return { farbe: "#8A4E1C", text: "Haut offen — heute Tag 2 statt Boulderlimit" };
+        return { farbe: "#8A4E1C", text: "Haut offen — heute Tag B statt Limit" };
     if (sore >= 3)
         return { farbe: "#8A4E1C", text: "Starker Muskelkater — locker oder Pause" };
     if (st.sprung && st.sprung > 1.5)
@@ -10154,6 +10176,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                         p.n,
                         "/",
                         p.target)),
+                ty.ziel ? (React.createElement("div", { className: "text-xs mb-2", style: { color: lift(ty.color) } }, "Ziel: " + ty.ziel)) : null,
                 React.createElement("div", { className: "flex flex-col gap-0.5 mb-3" }, (ty.exercises || []).map((ex) => (React.createElement("div", { key: ex.id, className: "flex items-baseline gap-2" },
                     React.createElement("span", { className: "pl-muted shrink-0", style: { fontSize: 11 } }, "\u00B7"),
                     React.createElement("span", { className: "text-sm flex-1" }, ex.name),
