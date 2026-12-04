@@ -1218,6 +1218,54 @@ window.PLANER_CLIENT_ID = "";
   gleich("der bedrohte König wird gefunden",
     schachFeldVon(new Chess("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3")), "e1");
 
+  /* ── Schach: geschlagene Figuren und Bewertungsbalken ──
+     Beides hängt an der Richtung: wer hat was geschlagen, und steht
+     die Bewertung aus Sicht von Weiß oder aus Sicht der Seite am Zug.
+     Genau dort ist in diesem Teil schon mehrfach ein Vorzeichen
+     verrutscht, deshalb hier festgenagelt. */
+  gruppe("Schach — Geschlagene Figuren");
+  var gStart = geschlagen(START);
+  gleich("in der Startstellung hat Weiß nichts geschlagen", gStart.w.length, 0);
+  gleich("in der Startstellung hat Schwarz nichts geschlagen", gStart.b.length, 0);
+  gleich("und niemand liegt vorn", gStart.vorsprung, 0);
+
+  var gOhneSchwarzeDame = geschlagen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+  gleich("fehlt die schwarze Dame, steht sie auf Weiß' Seite",
+    gOhneSchwarzeDame.w.join(""), "q");
+  gleich("Schwarz hat dann nichts geschlagen", gOhneSchwarzeDame.b.length, 0);
+  gleich("der Vorsprung steht in Bauern, nicht in Hundertsteln",
+    gOhneSchwarzeDame.vorsprung, 9);
+
+  var gOhneWeisseDame = geschlagen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR w KQkq - 0 1");
+  gleich("fehlt die weiße Dame, steht sie auf Schwarz' Seite",
+    gOhneWeisseDame.b.join(""), "q");
+  gleich("und der Vorsprung dreht das Vorzeichen um",
+    gOhneWeisseDame.vorsprung, -9);
+
+  var gOhneTurm = geschlagen("1nbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQk - 0 1");
+  gleich("ein fehlender Turm wird als Turm gezählt", gOhneTurm.w.join(""), "r");
+  gleich("ein Turm sind fünf Bauern", gOhneTurm.vorsprung, 5);
+
+  var gKaputt = geschlagen("so nicht");
+  gleich("eine unlesbare Stellung stürzt nicht ab, sondern liefert leer",
+    gKaputt.w.length + gKaputt.b.length + gKaputt.vorsprung, 0);
+
+  gruppe("Schach — Bewertung aus Sicht von Weiß");
+  pruefe("die Startstellung ist ungefähr ausgeglichen",
+    Math.abs(weissVorteil(new Chess(START))) < 60,
+    "bekommen: " + weissVorteil(new Chess(START)));
+  pruefe("eine Dame mehr ist für Weiß ein Plus, wenn Weiß am Zug ist",
+    weissVorteil(new Chess("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")) > 500);
+  pruefe("und bleibt ein Plus, wenn Schwarz am Zug ist",
+    weissVorteil(new Chess("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1")) > 500);
+  pruefe("ein Turm mehr für Schwarz ist ein Minus für Weiß",
+    weissVorteil(new Chess("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/1NBQKBNR w Kkq - 0 1")) < -300);
+  gleich("ohne Stellung kommt null heraus", weissVorteil(null), 0);
+  pruefe("der Balken füllt sich bei Ausgleich zur Hälfte",
+    Math.abs(gewinnAussicht(0) - 50) < 0.001);
+  pruefe("ein großer Vorsprung füllt ihn fast, aber nie ganz",
+    gewinnAussicht(2000) > 90 && gewinnAussicht(2000) < 100);
+
   /* ── Schach: Wertung ── */
   gruppe("Schach — Wertung");
   pruefe("gleich starke Aufgabe gelöst bringt Punkte",

@@ -5361,6 +5361,15 @@ function PlannerApp() {
            der zerschnitte die schmale Zeile. */
         .pl-zugliste{scrollbar-width:none;-ms-overflow-style:none;scroll-behavior:smooth;}
         .pl-zugliste::-webkit-scrollbar{display:none;}
+        /* Partiezeilen ruecken beim Zeigen ein Stueck heraus. Nur dort,
+           wo es einen Mauszeiger gibt - am Handy gaebe es kein Zeigen,
+           nur ein haengenbleibendes Hervorheben nach dem Tippen. */
+        .pl-partie{transition:transform .16s cubic-bezier(.2,.8,.25,1), filter .16s linear;}
+        @media(hover:hover){.pl-partie:hover{transform:translateX(3px);filter:brightness(1.07);}}
+        .pl-partie:active{transform:scale(.993);}
+        /* Der Bewertungsbalken waechst mit dem Brett mit */
+        .pl-balken{width:10px;}
+        @media(min-width:768px){.pl-balken{width:16px;}}
         /* Jede neue Aufgabe blendet auf, statt hart umzuspringen */
         @keyframes pl-brett-auf{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
         .pl-brett-auf{animation:pl-brett-auf .32s cubic-bezier(.2,.8,.25,1);}
@@ -5831,6 +5840,131 @@ function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
    deshalb können sie beim Ziehen gleiten: Es ist dieselbe Figur, die
    sich bewegt, nicht eine, die hier verschwindet und dort auftaucht. */
 
+/* ── Geschlagene Figuren und Materialstand ──────────────────
+   Was vom Brett ist, steht über und unter dem Brett. Das ist nicht nur
+   hübsch: Man sieht auf einen Blick, wer wie viel Holz hat, ohne
+   nachzuzählen.
+
+   Eine Ungenauigkeit nehmen wir in Kauf: Nach einer Umwandlung steht
+   eine Dame zu viel auf dem Brett, dann sieht es aus, als wäre eine
+   weniger geschlagen worden. Das machen andere Schachseiten genauso -
+   die Alternative wäre, die ganze Zugfolge mitzuschleppen. */
+const START_BESTAND = { q: 1, r: 2, b: 2, n: 2, p: 8 };
+
+function geschlagen(fen) {
+    let s;
+    try { s = new Chess(fen); }
+    catch (e) { return { w: [], b: [], vorsprung: 0 }; }
+    const da = { w: {}, b: {} };
+    const koenige = { w: 0, b: 0 };
+    for (const reihe of s.board())
+        for (const f of reihe)
+            if (f && f.type === "k")
+                koenige[f.color]++;
+            else if (f)
+                da[f.color][f.type] = (da[f.color][f.type] || 0) + 1;
+    /* chess.js wirft bei einer unlesbaren Stellung nicht, es räumt
+       nur das Brett leer - und dann sähe es hier so aus, als wären
+       beide Seiten vollständig geschlagen worden. Zwei Könige hat
+       dagegen jede echte Stellung. */
+    if (!koenige.w || !koenige.b)
+        return { w: [], b: [], vorsprung: 0 };
+    const fehlt = (farbe) => {
+        const aus = [];
+        for (const art of ["q", "r", "b", "n", "p"])
+            for (let i = (START_BESTAND[art] || 0) - (da[farbe][art] || 0); i > 0; i--)
+                aus.push(art);
+        return aus;
+    };
+    const wert = (arten) => arten.reduce((n, a) => n + (BOT_WERT[a] || 0), 0);
+    const vonWeiss = fehlt("b"), vonSchwarz = fehlt("w");
+    return {
+        w: vonWeiss, b: vonSchwarz,
+        vorsprung: Math.round((wert(vonWeiss) - wert(vonSchwarz)) / 100),
+    };
+}
+
+/* Die Reihe kleiner Figuren über bzw. unter dem Brett */
+function GeschlagenReihe({ arten, farbe, vorsprung }) {
+    if (!arten.length && !vorsprung)
+        return React.createElement("div", { style: { height: 18 } });
+    return (React.createElement("div", { className: "flex items-center", style: { height: 18, gap: 1 } },
+        arten.map((a, i) => React.createElement("span", {
+            key: i,
+            style: { width: 15, height: 15, marginLeft: i === 0 ? 0 : -4, opacity: .72 },
+        }, React.createElement("svg", {
+            viewBox: "0 0 45 45",
+            style: { display: "block", width: "100%", height: "100%" },
+            /* farbe ist die Farbe der gezeichneten Figuren: Großbuchstaben
+               sind in FIGUREN_SVG die weißen. */
+            dangerouslySetInnerHTML: { __html: FIGUREN_SVG[farbe === "w" ? a.toUpperCase() : a] || "" },
+        }))),
+        vorsprung > 0 && React.createElement("span", { className: "mono", style: {
+                fontSize: 10, marginLeft: 5, color: "var(--muted)",
+            } }, "+" + vorsprung)));
+}
+
+/* ── Bewertungsbalken ───────────────────────────────────────
+   Der schmale Streifen neben dem Brett, wie man ihn von Schachseiten
+   kennt: Wie viel Brett einer Seite gehört, so gut steht sie. Gerechnet
+   wird in Gewinnaussicht, nicht in Hundertstelbauern - sonst wäre der
+   Balken bei großem Vorsprung sofort ganz voll und sagte nichts mehr. */
+function BewertungsBalken({ cp, unten, sichtbar }) {
+    /* Bei einer Aufgabe verrät der Balken die Lösung - also weg damit.
+       Nicht etwa auf die Hälfte stellen: Ein halbvoller Balken behauptet
+       „ausgeglichen", und das stimmt in einer Taktikaufgabe so gut wie
+       nie. Lieber nichts sagen als etwas Falsches. */
+    if (!sichtbar)
+        return null;
+    const anteil = gewinnAussicht(cp);
+    /* Unten steht immer die eigene Farbe - der Balken dreht sich mit. */
+    const weissUnten = unten === "w";
+    /* Die Breite steckt im Stylesheet, nicht hier: Neben einem Brett von
+       sechshundert Pixeln ist ein Streifen von zehn ein Strich. */
+    return (React.createElement("div", { className: "pl-balken", style: {
+            borderRadius: 999, overflow: "hidden", flexShrink: 0,
+            background: weissUnten ? "#2A2E2A" : BRETT_HELL,
+            border: "1px solid " + BRETT_RAND,
+            display: "flex", flexDirection: "column", justifyContent: "flex-end",
+        }, title: "Wer steht besser" },
+        React.createElement("div", { style: {
+                height: (weissUnten ? anteil : 100 - anteil) + "%",
+                background: weissUnten ? BRETT_HELL : "#2A2E2A",
+                transition: "height .35s cubic-bezier(.2,.8,.25,1)",
+            } })));
+}
+
+/* Bewertung immer aus Sicht von Weiß - der Balken kennt keine Seiten,
+   er zeigt nur, wem wie viel Brett gehört. botBewerten rechnet dagegen
+   aus Sicht der Seite am Zug. */
+function weissVorteil(spiel) {
+    if (!spiel)
+        return 0;
+    const w = botBewerten(spiel);
+    return spiel.turn() === "w" ? w : -w;
+}
+
+/* Brett mit allem drumherum: geschlagene Figuren oben und unten, der
+   Bewertungsbalken daneben. Als eigener Baustein, damit Aufgaben,
+   Spiel und Analyse dasselbe benutzen. */
+function BrettMitRand({ fen, unten, cp, zeigeBalken, brett }) {
+    const g = geschlagen(fen);
+    const gegen = unten === "w" ? "b" : "w";
+    /* Mein Materialvorsprung in Bauern, aus meiner Sicht */
+    const meinPlus = unten === "w" ? g.vorsprung : -g.vorsprung;
+    return (React.createElement("div", { className: "flex flex-col", style: { gap: 4 } },
+        /* Oben sitzt der Gegner: was ER geschlagen hat, sind meine Figuren */
+        React.createElement(GeschlagenReihe, {
+            arten: g[gegen], farbe: unten, vorsprung: Math.max(0, -meinPlus),
+        }),
+        React.createElement("div", { className: "flex", style: { gap: 7, alignItems: "stretch" } },
+            React.createElement(BewertungsBalken, { cp: cp || 0, unten: unten, sichtbar: !!zeigeBalken }),
+            React.createElement("div", { style: { flex: 1, minWidth: 0 } }, brett)),
+        React.createElement(GeschlagenReihe, {
+            arten: g[unten], farbe: gegen, vorsprung: Math.max(0, meinPlus),
+        })));
+}
+
 function feldHintergrund({ hell, marke, zielLeer, zielBesetzt, imSchach, fehler }) {
     const schichten = [];
     if (zielLeer)
@@ -6165,19 +6299,29 @@ function partieKopf(partie, nutzer) {
    Aufgaben anfangen. */
 function SchachBereich(eigenschaften) {
     const [teil, setTeil] = useState("aufgaben");
+    /* Eine Segmentleiste statt zweier Knöpfe über die volle Breite: Das
+       ist eine Umschaltung zwischen zwei Hälften, keine Handlung - und
+       sie darf nicht aussehen wie der wichtigste Knopf der Seite. */
     const knopf = (k, text) => React.createElement("button", {
         key: k, onClick: () => setTeil(k),
-        className: "flex-1 py-2 rounded mono text-xs",
+        className: "mono",
         style: {
-            cursor: "pointer",
-            border: "1px solid " + (teil === k ? "var(--ink)" : "var(--line)"),
-            background: teil === k ? "var(--ink)" : "transparent",
-            color: teil === k ? "var(--paper)" : "var(--ink)",
+            flex: 1, cursor: "pointer", border: "none", borderRadius: 999,
+            padding: "5px 12px", fontSize: 11,
+            fontWeight: teil === k ? 600 : 400,
+            background: teil === k ? "var(--card)" : "transparent",
+            color: teil === k ? "var(--ink)" : "var(--muted)",
+            boxShadow: teil === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
+            transition: "background .18s ease, color .18s ease",
         },
     }, text);
     return React.createElement(React.Fragment, null,
         React.createElement("div", { className: "px-4 md:px-6 pb-3 pl-schach" },
-            React.createElement("div", { className: "flex gap-1.5" },
+            React.createElement("div", { className: "flex", style: {
+                    gap: 2, padding: 3, borderRadius: 999,
+                    background: hexA(surf("#191D1A", "#000000"), .07),
+                    border: "1px solid var(--line)",
+                } },
                 knopf("aufgaben", "Aufgaben"),
                 knopf("analyse", "Partieanalyse"))),
         teil === "aufgaben"
@@ -6188,9 +6332,9 @@ function SchachBereich(eigenschaften) {
             }));
 }
 
-function NotenPunkt({ note, gross }) {
+function NotenPunkt({ note }) {
     return React.createElement("span", { style: {
-            display: "inline-block", width: gross ? 9 : 7, height: gross ? 9 : 7,
+            display: "inline-block", width: 7, height: 7,
             borderRadius: "50%", background: lift(note.farbe), flexShrink: 0,
         } });
 }
@@ -6269,47 +6413,77 @@ function AnalyseView({ stufe, onStufe }) {
                     className: "pl-btn px-3 py-2 rounded mono text-xs self-start" }, "Nochmal versuchen"))));
 
     /* ── Partie aussuchen ── */
-    if (lage === "liste")
+    /* Dreizehn gleich gebaute Zeilen untereinander liest niemand, man
+       überfliegt sie nur. Deshalb Tagesüberschriften: das Datum steht
+       einmal oben statt dreizehnmal klein in jeder Zeile - und die
+       Zeile trägt dafür die Wertung des Gegners, die beim Durchsehen
+       mehr sagt als die Wiederholung desselben Datums. */
+    if (lage === "liste") {
+        const stufenKnopf = (k) => React.createElement("button", {
+            key: k, onClick: () => onStufe(k),
+            className: "mono",
+            style: {
+                cursor: "pointer", border: "none", borderRadius: 999,
+                padding: "4px 11px", fontSize: 10,
+                fontWeight: stufe === k ? 600 : 400,
+                background: stufe === k ? "var(--card)" : "transparent",
+                color: stufe === k ? "var(--ink)" : "var(--muted)",
+                boxShadow: stufe === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
+                transition: "background .18s ease, color .18s ease",
+            },
+        }, ANALYSE_STUFEN[k].name);
+
+        /* Nach Tagen bündeln; die Reihenfolge der Liste bleibt, wie sie ist */
+        const tage = [];
+        for (const p of partien) {
+            const letzterTag = tage[tage.length - 1];
+            if (letzterTag && letzterTag.datum === p.datum) letzterTag.partien.push(p);
+            else tage.push({ datum: p.datum, partien: [p] });
+        }
+        const ergebnisTon = (e) => e === "gewonnen" ? lift("#1E6E5A")
+            : e === "verloren" ? lift("#A03A5E") : lift("#6F756B");
+
         return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
             React.createElement("div", { className: "flex items-center justify-between gap-2" },
                 React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } },
                     "Deine letzten Partien"),
-                React.createElement("div", { className: "flex gap-1" },
-                    Object.keys(ANALYSE_STUFEN).map((k) => React.createElement("button", {
-                        key: k, onClick: () => onStufe(k),
-                        className: "px-2 py-1 rounded mono",
-                        style: {
-                            fontSize: 10, cursor: "pointer",
-                            border: "1px solid " + (stufe === k ? "var(--ink)" : "var(--line)"),
-                            background: stufe === k ? "var(--ink)" : "transparent",
-                            color: stufe === k ? "var(--paper)" : "var(--ink)",
-                        },
-                    }, ANALYSE_STUFEN[k].name)))),
+                React.createElement("div", { className: "flex", style: {
+                        gap: 2, padding: 2, borderRadius: 999,
+                        background: hexA(surf("#191D1A", "#000000"), .07),
+                        border: "1px solid var(--line)",
+                    } },
+                    Object.keys(ANALYSE_STUFEN).map(stufenKnopf))),
             partien.length === 0
                 ? React.createElement("p", { className: "mono text-xs pl-muted" }, "Keine Partien gefunden.")
-                : React.createElement("div", { className: "flex flex-col gap-1.5" },
-                    partien.map((p, i) => React.createElement("button", {
-                        key: i, onClick: () => analysieren(p),
-                        className: "pl-card rounded px-3 py-2.5 flex items-center gap-3 text-left",
-                        style: { cursor: "pointer" },
-                    },
-                        React.createElement("span", { style: {
-                                width: 10, height: 10, borderRadius: 2, flexShrink: 0,
-                                background: p.farbe === "w" ? "#F4F1E8" : "#1F211D",
-                                border: "1px solid " + (p.farbe === "w" ? "#1F211D" : "#F4F1E8"),
-                            } }),
-                        React.createElement("div", { className: "min-w-0 flex-1" },
-                            React.createElement("div", { className: "text-sm truncate" }, "gegen " + p.gegner),
-                            React.createElement("div", { className: "mono pl-muted", style: { fontSize: 10 } },
-                                datumLesbar(p.datum) + " · " + p.art)),
-                        React.createElement("span", { className: "mono shrink-0", style: {
-                                fontSize: 10, padding: "2px 7px", borderRadius: 999,
-                                border: "1px solid var(--line)",
-                                color: p.ergebnis === "gewonnen" ? lift("#1E6E5A")
-                                    : p.ergebnis === "verloren" ? lift("#A03A5E") : "var(--muted)",
-                            } }, p.ergebnis)))),
+                : React.createElement("div", { className: "flex flex-col gap-3" },
+                    tage.map((tag, ti) => React.createElement("div", { key: ti, className: "flex flex-col gap-1.5" },
+                        React.createElement("div", { className: "mono pl-muted uppercase tracking-widest",
+                            style: { fontSize: 9, paddingLeft: 3 } }, datumLesbar(tag.datum) || "ohne Datum"),
+                        tag.partien.map((p, i) => React.createElement("button", {
+                            key: i, onClick: () => analysieren(p),
+                            className: "pl-card rounded px-3 py-2.5 flex items-center gap-3 text-left pl-partie",
+                            /* Ein schmaler Streifen am linken Rand in der Farbe
+                               des Ausgangs: die Bilanz eines Tages sieht man so,
+                               ohne eine einzige Vokabel zu lesen. */
+                            style: { cursor: "pointer", borderLeft: "3px solid " + ergebnisTon(p.ergebnis) },
+                        },
+                            React.createElement("span", { style: {
+                                    width: 10, height: 10, borderRadius: 2, flexShrink: 0,
+                                    background: p.farbe === "w" ? "#F4F1E8" : "#1F211D",
+                                    border: "1px solid " + (p.farbe === "w" ? "#1F211D" : "#F4F1E8"),
+                                } }),
+                            React.createElement("div", { className: "min-w-0 flex-1" },
+                                React.createElement("div", { className: "text-sm truncate" }, "gegen " + p.gegner),
+                                React.createElement("div", { className: "mono pl-muted", style: { fontSize: 10 } },
+                                    p.art + (p.gegnerWertung ? " · " + p.gegnerWertung : ""))),
+                            React.createElement("span", { className: "mono shrink-0", style: {
+                                    fontSize: 10, padding: "2px 8px", borderRadius: 999,
+                                    background: hexA(ergebnisTon(p.ergebnis), .14),
+                                    color: ergebnisTon(p.ergebnis),
+                                } }, p.ergebnis)))))),
             React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
                 "Eine Partie durchrechnen dauert mit „Schnell\" rund zwanzig Sekunden, mit „Genau\" etwa eine Minute — am Handy länger. Du kannst jederzeit abbrechen.")));
+    }
 
     /* ── Rechnen und Ergebnis ── */
     const fen = blick === 0
@@ -6338,7 +6512,19 @@ function AnalyseView({ stufe, onStufe }) {
                     "Deine Genauigkeit"),
                 React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05 } },
                     genauIch === null ? "—" : Math.round(genauIch * 10) / 10 + " %"),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } },
+                /* Ein schmaler Balken darunter: Eine Zahl allein sagt nicht,
+                   ob 83 Prozent viel oder wenig sind. Die Füllung trägt
+                   die Wertung, die Spur ist dieselbe Farbe, nur blasser. */
+                genauIch !== null && React.createElement("div", { style: {
+                        height: 4, borderRadius: 999, marginTop: 6,
+                        background: hexA(lift("#1E6E5A"), .16), overflow: "hidden",
+                    } },
+                    React.createElement("div", { style: {
+                            width: Math.max(2, Math.min(100, genauIch)) + "%", height: "100%",
+                            background: lift(genauIch >= 80 ? "#1E6E5A" : genauIch >= 60 ? "#A8761A" : "#C2410C"),
+                            transition: "width .4s cubic-bezier(.2,.8,.25,1)",
+                        } })),
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10, marginTop: 4 } },
                     "gegen " + (gewaehlt ? gewaehlt.gegner : "")
                         + (genauGegner === null ? "" : " · " + Math.round(genauGegner) + " %"))),
             React.createElement("button", { onClick: () => { abbruch.current = true; setLage("liste"); },
@@ -6362,20 +6548,41 @@ function AnalyseView({ stufe, onStufe }) {
                             ? " · noch etwa " + Math.max(1, Math.round(
                                 ((botJetzt() - begonnen) / gerechnet) * (gesamt - gerechnet) / 1000)) + " s"
                             : "")))
+            /* Die Note des angesehenen Zuges ist in dieser Ansicht die
+               Hauptaussage - sie hat ein farbiges Schild verdient und
+               nicht eine Zeile Fließtext mit Gedankenstrich. Der Zug
+               selbst steht in der Schreibmaschinenschrift daneben, so
+               wie er auch in der Zugliste steht. */
             : React.createElement("div", { className: "pl-k-amzug flex items-center justify-between gap-2" },
                 React.createElement("div", { className: "flex items-center gap-2 min-w-0" },
-                    note && React.createElement(NotenPunkt, { note: note.note, gross: true }),
-                    React.createElement("span", { className: "text-sm font-medium truncate" },
-                        note ? note.san + " — " + note.note.name : "Anfangsstellung")),
+                    note
+                        ? React.createElement(React.Fragment, null,
+                            React.createElement("span", { className: "mono shrink-0",
+                                style: { fontSize: 13, fontWeight: 600 } }, note.san),
+                            React.createElement("span", { className: "mono truncate", style: {
+                                    fontSize: 10, padding: "3px 9px", borderRadius: 999, fontWeight: 600,
+                                    background: hexA(lift(note.note.farbe), .16),
+                                    color: lift(note.note.farbe),
+                                } }, note.note.name))
+                        : React.createElement("span", { className: "text-sm font-medium truncate" },
+                            "Anfangsstellung")),
                 note && note.note.schluessel !== "bester" && React.createElement("span", {
                     className: "mono pl-muted shrink-0", style: { fontSize: 10 } },
                     "besser: " + note.besterSan)),
 
         React.createElement("div", { className: "pl-k-brett" },
-            React.createElement(Brett, {
-                figuren: figuren, unten: meineFarbe, gewaehlt: null, ziele: [],
-                letzter: letzter, imSchach: schachFeldVon(new Chess(fen)),
-                fehlerFeld: null, ruhig: false, ziehbar: null, onFeld: () => { },
+            React.createElement(BrettMitRand, {
+                fen: fen, unten: meineFarbe,
+                /* In der Analyse ist der Balken kein Spoiler, sondern der
+                   eigentliche Gewinn: Man sieht, wo die Partie gekippt ist.
+                   Solange noch gerechnet wird, steht er still in der Mitte. */
+                cp: note ? (note.farbe === "w" ? note.wert : -note.wert) : weissVorteil(new Chess(fen)),
+                zeigeBalken: lage === "fertig" || gerechnet > 0,
+                brett: React.createElement(Brett, {
+                    figuren: figuren, unten: meineFarbe, gewaehlt: null, ziele: [],
+                    letzter: letzter, imSchach: schachFeldVon(new Chess(fen)),
+                    fehlerFeld: null, ruhig: false, ziehbar: null, onFeld: () => { },
+                }),
             })),
 
         /* Die Züge brechen um, statt waagrecht zu scrollen. In der
@@ -6414,15 +6621,20 @@ function AnalyseView({ stufe, onStufe }) {
                 }))),
 
         React.createElement("div", { className: "pl-k-status flex flex-wrap gap-1.5" },
+            /* Jede Note trägt ihre eigene Farbe - als Wand gleich grauer
+               Pillen sagt die Verteilung auf einen Blick gar nichts. */
             [NOTE_BESTER, ...ZUG_NOTEN].map((n) => (zaehlung[n.schluessel] || 0) === 0 ? null
                 : React.createElement("span", {
                     key: n.schluessel, className: "mono flex items-center gap-1.5",
                     style: {
-                        fontSize: 10, padding: "2px 8px", borderRadius: 999,
-                        border: "1px solid var(--line)", color: "var(--muted)",
+                        fontSize: 10, padding: "3px 9px", borderRadius: 999,
+                        border: "1px solid " + hexA(lift(n.farbe), .45),
+                        background: hexA(lift(n.farbe), .12),
+                        color: "var(--ink)",
                     } },
                     React.createElement(NotenPunkt, { note: n }),
-                    n.name + " " + zaehlung[n.schluessel]))),
+                    n.name,
+                    React.createElement("span", { style: { fontWeight: 600 } }, zaehlung[n.schluessel])))),
 
         React.createElement("div", { className: "pl-k-knoepfe flex flex-col gap-2" },
             gewaehlt && gewaehlt.adresse && React.createElement("a", {
@@ -6492,13 +6704,13 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
         const figs = figurenAusFen(a.fen);
         setNr(a.nr); setAufgabe(a); setSpiel(sp);
         setFiguren(figs);
-        setVerlauf([{ san: null, figuren: figs, letzter: null, imSchach: schachFeldVon(sp) }]);
+        setVerlauf([{ san: null, figuren: figs, letzter: null, imSchach: schachFeldVon(sp), fen: a.fen }]);
         setLage("laeuft");
     }, []);
 
     /* Einen gespielten Zug in den Verlauf aufnehmen */
     const merken = (s, figs, z) => setVerlauf((v) => [...v,
-        { san: z.san, wer: z.color, figuren: figs, letzter: { from: z.from, to: z.to }, imSchach: schachFeldVon(s) }]);
+        { san: z.san, wer: z.color, figuren: figs, letzter: { from: z.from, to: z.to }, imSchach: schachFeldVon(s), fen: s.fen() }]);
 
     useEffect(() => { if (schachMoeglich()) laden(); }, [laden]);
 
@@ -6811,7 +7023,15 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                                 size: 13, style: { opacity: tonAn ? 1 : .55 } })))),
 
                 React.createElement("div", { key: "brett-" + nr, className: "pl-brett-auf pl-k-brett" },
-                React.createElement(Brett, {
+                React.createElement(BrettMitRand, {
+                    fen: schau ? schau.fen : (spiel ? spiel.fen() : aufgabe.fen),
+                    unten: meineFarbe,
+                    /* Im Spielmodus zeigt der Balken, wer besser steht.
+                       Bei einer Aufgabe wäre er ein Spoiler - er verriete
+                       sofort, ob der gesuchte Zug etwas einbringt. */
+                    cp: weissVorteil(schau ? new Chess(schau.fen) : spiel),
+                    zeigeBalken: modus === "spiel",
+                    brett: React.createElement(Brett, {
                     figuren: schau ? schau.figuren : figuren,
                     unten: meineFarbe,
                     gewaehlt: schau ? null : gewaehlt,
@@ -6822,7 +7042,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                     ruhig: !schau && lage === "geloest" && !patzer,
                     ziehbar: darfZiehen,
                     onFeld: feldTippen,
-                })),
+                }) })),
 
                 /* Die Zugliste. Erst wenn wirklich etwas gezogen wurde -
                    eine leere Zeile ueber dem Brett waere nur Rauschen. */
@@ -6856,8 +7076,16 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                         "aria-label": "einen Zug vor",
                     }, React.createElement(ChevronRight, { size: 13 }))),
 
-                React.createElement("div", { className: "flex items-center justify-between gap-2 pl-k-status", style: { minHeight: 20 } },
-                    React.createElement("span", { className: "mono", style: { fontSize: 12, color: meldung.farbe } }, meldung.text),
+                React.createElement("div", { className: "flex items-center justify-between gap-2 pl-k-status", style: { minHeight: 26 } },
+                    /* Die Rückmeldung als getönte Fläche statt als blasse
+                       Zeile: Ob der Zug saß, soll man sehen, ohne zu lesen. */
+                    React.createElement("span", { className: "mono", style: {
+                            fontSize: 12, color: meldung.farbe,
+                            padding: meldung.farbe === "var(--muted)" ? "0" : "3px 9px",
+                            borderRadius: 999,
+                            background: meldung.farbe === "var(--muted)" ? "transparent" : hexA(meldung.farbe, .14),
+                            transition: "background .2s ease",
+                        } }, meldung.text),
                     themen.length > 0 && lage === "geloest" && React.createElement("div", { className: "flex gap-1 flex-wrap justify-end items-center" },
                         themen.map((t) => React.createElement("span", {
                             key: t, className: "mono", style: {
