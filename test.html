@@ -267,6 +267,63 @@ window.PLANER_CLIENT_ID = "";
   pruefe("das Fenster ist nie länger als die Woche",
     tagesFenster(woche, 9, "2026-12-04").length === 7);
 
+  /* ── Maßstab nach Platz ──
+     Statt einen festen Maßstab zu scrollen, wird der Tag so hoch
+     gezeichnet, wie Platz ist. Zwei Fehler wären teuer: ein halber
+     Pixel Überhang (dann erscheint doch ein Balken) und ein zu kleiner
+     Maßstab (dann sehen eine Viertel- und eine halbe Stunde gleich
+     aus - genau daran scheiterte der frühere gequetschte Tag). */
+  gruppe("Raster — Maßstab nach Platz");
+  gleich("810 Pixel für 15 Stunden sind 0,9 je Minute",
+    passenderMassstab(810, 15 * 60), 0.9);
+  pruefe("der Tag passt genau hinein, nie knapp darüber",
+    [[810, 900], [533, 900], [722, 1020], [999, 1260], [640, 960]]
+      .every(([p, m]) => passenderMassstab(p, m) * m <= p),
+    "sonst erscheint ein Balken für wenige Pixel");
+  gleich("bei wenig Platz bleibt es beim kleinsten lesbaren Maßstab",
+    passenderMassstab(300, 21 * 60), 0.55);
+  pruefe("dann scrollt es lieber, statt unlesbar zu quetschen",
+    passenderMassstab(300, 21 * 60) * 21 * 60 > 300);
+  gleich("ein sehr hoher Schirm dehnt nicht endlos",
+    passenderMassstab(4000, 900), 1.8);
+  gleich("ohne gemessenen Platz bleibt der gewohnte Maßstab",
+    passenderMassstab(0, 900), 0.9);
+  gleich("ohne Zeitfenster ebenso", passenderMassstab(810, 0), 0.9);
+
+  /* ── Welche Einheit steckt im Termin? ──
+     Am Boulder-Termin soll sich direkt eintragen lassen, wie es lief.
+     Ein falsch zugeordneter Trainingstag verfälscht den ganzen Zyklus,
+     deshalb wird im Zweifel gefragt (null) statt geraten. */
+  gruppe("Training am Termin");
+  var tTrain = {
+    types: [
+      { id: "d1", name: "Power · Limit & Ziehen", color: "#A03A5E", exercises: [] },
+      { id: "d2", name: "Präzision · Füße & Slab", color: "#2B4B8F", exercises: [] },
+    ],
+    sessions: [],
+  };
+  var tBlock = (zusatz) => Object.assign({ day: "2026-12-05", start: 600, dur: 90, cat: "training", title: "" }, zusatz);
+  gleich("die Kennung am Termin entscheidet",
+    (trainingTypFuerBlock(tTrain, tBlock({ trainId: "d2", title: "Irgendwas" })) || {}).id, "d2");
+  gleich("sonst der genaue Titel",
+    (trainingTypFuerBlock(tTrain, tBlock({ title: "Power · Limit & Ziehen" })) || {}).id, "d1");
+  gleich("auch der Teil vor dem Mittelpunkt genügt",
+    (trainingTypFuerBlock(tTrain, tBlock({ title: "Präzision" })) || {}).id, "d2");
+  gleich("eine unbekannte Kennung fällt auf den Titel zurück",
+    (trainingTypFuerBlock(tTrain, tBlock({ trainId: "weg", title: "Power" })) || {}).id, "d1");
+  gleich("ein schlichtes \"Bouldern\" wird nicht geraten",
+    trainingTypFuerBlock(tTrain, tBlock({ title: "Bouldern" })), null);
+  gleich("ohne Titel ebenso nicht",
+    trainingTypFuerBlock(tTrain, tBlock({})), null);
+  pruefe("ein Trainingstermin bietet das Eintragen an",
+    istTrainingsBlock(tBlock({ title: "Bouldern" }), tTrain));
+  pruefe("ein Uni-Termin nicht",
+    !istTrainingsBlock(tBlock({ cat: "uni", title: "Vorlesung" }), tTrain));
+  pruefe("ein ganztägiger Eintrag nicht - er hat keine Einheit",
+    !istTrainingsBlock(tBlock({ allDay: true, title: "Bouldern" }), tTrain));
+  pruefe("ein Termin mit Kennung auch außerhalb der Kategorie",
+    istTrainingsBlock(tBlock({ cat: "privat", trainId: "d1", title: "Halle" }), tTrain));
+
   /* ── Reihenfolge der Bereiche ──
      Sie entscheidet, von welcher Seite ein Bereich hereinkommt und
      welche Zifferntaste ihn holt. Verrutscht sie, zeigt die Bewegung

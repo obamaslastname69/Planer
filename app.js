@@ -4611,6 +4611,9 @@ function PlannerApp() {
             todoId: patch.todoId || null,
             projectId: patch.projectId || null,
             studyKey: patch.studyKey || null,
+            /* Welcher Trainingstag hier steht. Dadurch lässt sich beim
+               Antippen des Termins gleich eintragen, wie er lief. */
+            trainId: patch.trainId || null,
             status: null,
             synced: false,
         };
@@ -4789,6 +4792,7 @@ function PlannerApp() {
             addBlock(day, minutes, {
                 title: t.title, cat: t.cat, dur: t.est,
                 todoId: t.todoId || null, projectId: t.projectId || null, studyKey: t.studyKey || null,
+                trainId: t.trainId || null,
             });
             setManualPick(null);
             buzz(10);
@@ -5419,7 +5423,46 @@ function PlannerApp() {
           .pl-block:hover{filter:brightness(.97);box-shadow:var(--schein-hoch);}
         }
         .pl-ext{background-image:repeating-linear-gradient(135deg,transparent 0 5px,var(--stripe) 5px 6px);}
-        .pl-scroll{scrollbar-width:thin;}
+        /* ── Scrollbalken ───────────────────────────────────────
+           Eine graue Rinne mit Daumen ist ein Fenstergriff aus den
+           Neunzigern: sie nimmt Breite weg, steht immer da und sagt
+           nur, was der Inhalt selbst schon zeigt. Hier bleibt sie
+           unsichtbar, bis die Maus im Feld ist - dann ein schmaler
+           Strich ohne Rinne, ohne Rahmen, ohne Pfeile. Am Fingergerät
+           gar nichts, dort schiebt man den Inhalt ohnehin direkt. */
+        .pl-scroll{scrollbar-width:thin;scrollbar-color:transparent transparent;}
+        .pl-scroll:hover,.pl-scroll:focus-within{scrollbar-color:var(--line) transparent;}
+        .pl-scroll::-webkit-scrollbar{width:7px;height:7px;}
+        .pl-scroll::-webkit-scrollbar-track{background:transparent;}
+        .pl-scroll::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;
+          transition:background .2s linear;}
+        .pl-scroll:hover::-webkit-scrollbar-thumb,
+        .pl-scroll:focus-within::-webkit-scrollbar-thumb{background:var(--line);}
+        .pl-scroll::-webkit-scrollbar-thumb:hover{background:var(--muted);}
+        @media(hover:none){
+          .pl-scroll{scrollbar-width:none;}
+          .pl-scroll::-webkit-scrollbar{display:none;}
+        }
+        /* Auch der Balken der ganzen Seite: dünn und ohne Rinne, damit
+           er nicht als grauer Streifen neben dem Papier steht. */
+        html{scrollbar-width:thin;scrollbar-color:var(--line) transparent;}
+        body::-webkit-scrollbar{width:9px;}
+        body::-webkit-scrollbar-track{background:transparent;}
+        body::-webkit-scrollbar-thumb{background:var(--line);border-radius:999px;}
+        body::-webkit-scrollbar-thumb:hover{background:var(--muted);}
+        /* Im Raster gar kein Balken: welche Stunde oben steht, sagt die
+           Stundenleiste links viel genauer als ein Daumen - und die
+           sieben Pixel Rinne schnitten die Sonntagsspalte an. Dass es
+           weitergeht, zeigt stattdessen eine weiche Kante. */
+        .pl-tagscroll{scrollbar-width:none;-ms-overflow-style:none;}
+        .pl-tagscroll::-webkit-scrollbar{display:none;}
+        .pl-kante{position:absolute;left:0;right:0;height:26px;pointer-events:none;
+          opacity:0;transition:opacity .2s linear;z-index:12;}
+        .pl-kante.an{opacity:1;}
+        .pl-kante-oben{top:0;
+          background:linear-gradient(to bottom,var(--card) 10%,transparent);}
+        .pl-kante-unten{bottom:0;
+          background:linear-gradient(to top,var(--card) 10%,transparent);}
         .pl-input{background:var(--card);border:1px solid var(--line);color:var(--ink);width:100%;
           transition:border-color .2s var(--weich),box-shadow .2s var(--weich);}
         .pl-input:focus{outline:2px solid #2B4B8F;outline-offset:-1px;}
@@ -5651,7 +5694,11 @@ function PlannerApp() {
                                 tagesLast: (k) => (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100,
                                 /* Unter dem Raster kommt am großen Schirm nichts
                                    mehr - also darf es die restliche Höhe nehmen. */
-                                fuellen: true }))),
+                                fuellen: true,
+                                /* Und solange niemand einen Maßstab erzwungen hat,
+                                   richtet sich der Tag nach dieser Höhe, statt
+                                   darin zu scrollen. */
+                                anpassen: zoom === "normal" }))),
                     React.createElement("aside", { className: "lg:w-80 shrink-0 flex flex-col gap-3" },
                         React.createElement("div", { className: "flex gap-1" },
                             React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
@@ -5671,6 +5718,9 @@ function PlannerApp() {
                     onMilestone: setMilestone, onAddMilestone: addMilestone, onRemoveMilestone: removeMilestone, onHinweis: setHinweis,
                     onPlan: (ty) => startPlacing({
                         title: ty.name,
+                        /* Der Tag bleibt am Termin hängen - im Wochenplan
+                           weiß er damit, welche Einheit gemeint ist. */
+                        trainId: ty.id,
                         cat: Object.keys(CATS).find((k) => CATS[k].label === "Training") || "training",
                         est: (ty.routine === "Bouldern" ? 90 : /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75),
                     }),
@@ -5735,7 +5785,20 @@ function PlannerApp() {
                 React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest mb-1" }, "geschafft"),
                 React.createElement("div", { className: "text-4xl font-semibold", style: { color: lift(celebration.color) } }, celebration.title),
                 React.createElement("div", { className: "text-sm pl-muted mt-1" }, celebration.sub)))),
-        detailBlock && (React.createElement(BlockDetail, { block: detailBlock, now: now, projects: state.projects || [], onClose: () => setDetailId(null), onEdit: () => { setEditor(detailBlock); setDetailId(null); }, onStatus: (st) => setBlockStatus(detailBlock.id, st), onSave: (patch) => updateBlock(detailBlock.id, patch), onKurs: kursSetzen, onFocus: (b) => { startFocus(b); setDetailId(null); }, onMakeTodo: blockZuTodo, todo: detailBlock && detailBlock.todoId ? state.todos.find((t) => t.id === detailBlock.todoId) : null, onDelete: () => { removeBlockAndCalendar(detailBlock.id); setDetailId(null); }, onSync: () => syncBlock(detailBlock), syncing: sync.status === "loading" })),
+        detailBlock && (React.createElement(BlockDetail, { block: detailBlock, now: now, projects: state.projects || [],
+            /* Training direkt am Termin: eintragen, abhaken, Gewicht
+               stellen - ohne den Bereich zu wechseln. */
+            training: trainingNow,
+            onLogTraining: (typeId, tag) => {
+                logSession(typeId, tag);
+                /* Wer einträgt, war dort - dann soll der Termin nicht
+                   weiter als offen danebenstehen. */
+                if (detailBlock.status !== "done")
+                    setBlockStatus(detailBlock.id, "done");
+            },
+            onToggleEx: toggleExercise, onWeight: setWeight,
+            onEditSession: editSession, onRemoveSession: removeSession,
+            onClose: () => setDetailId(null), onEdit: () => { setEditor(detailBlock); setDetailId(null); }, onStatus: (st) => setBlockStatus(detailBlock.id, st), onSave: (patch) => updateBlock(detailBlock.id, patch), onKurs: kursSetzen, onFocus: (b) => { startFocus(b); setDetailId(null); }, onMakeTodo: blockZuTodo, todo: detailBlock && detailBlock.todoId ? state.todos.find((t) => t.id === detailBlock.todoId) : null, onDelete: () => { removeBlockAndCalendar(detailBlock.id); setDetailId(null); }, onSync: () => syncBlock(detailBlock), syncing: sync.status === "loading" })),
         editor && (React.createElement(BlockEditor, { block: editor, onClose: () => setEditor(null), onSave: (patch) => { updateBlock(editor.id, patch); setEditor((e) => ({ ...e, ...(typeof patch === "function" ? patch(e) : patch) })); }, onDelete: () => { removeBlock(editor.id); setEditor(null); }, onSync: () => syncBlock(editor), onRepeat: toggleRepeat, projects: state.projects || [], syncing: sync.status === "loading" })),
         offenesRezept && (React.createElement(RecipeView, {
             recipe: offenesRezept, onClose: () => setRecipeOpen(null),
@@ -7962,6 +8025,23 @@ function sichtFenster(visibleDays, blocksFor) {
     von = Math.max(0, von);
     return [von, Math.min(24, Math.max(bis, von + 6))];
 }
+/* ── Maßstab nach Platz ─────────────────────────────────────
+   Unter 0,55 px je Minute (33 px je Stunde) sehen eine Viertel- und
+   eine halbe Stunde gleich aus - genau daran scheiterte der früher
+   gequetschte "ganzer Tag auf einen Blick". Darum ist das die
+   Untergrenze: passt der Tag darunter nicht mehr, scrollt er lieber.
+   Nach oben hin wird aus einer leeren Stunde irgendwann Landschaft,
+   deshalb auch eine Obergrenze. */
+const PPM_MIN = 0.55;
+const PPM_MAX = 1.8;
+function passenderMassstab(platz, totalMin) {
+    if (!platz || !totalMin)
+        return 0.9;
+    /* Abgerundet: bei einem halben Pixel Überhang erschiene sonst doch
+       wieder ein Balken für nichts. */
+    const passt = Math.floor((platz / totalMin) * 100) / 100;
+    return Math.max(PPM_MIN, Math.min(PPM_MAX, passt));
+}
 /* ── Suche über alles ───────────────────────────────────────
    Sieben Tabs sind zu viele, um sich zu merken, wo etwas liegt. Gesucht
    wird in allem, was Text trägt - und zusätzlich im ganzen Buch der
@@ -8090,33 +8170,16 @@ function SearchSheet({ state, onClose, onZiel }) {
             treffer.length >= SUCHE_MAX && (React.createElement("p", { className: "mono text-xs pl-muted text-center" }, "Nur die ersten " + SUCHE_MAX + " Treffer — such genauer.")))));
 }
 /* ════════════════ Raster ════════════════ */
-function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm, maxH, selectedDay, onSelectDay, tagesLast, fuellen }) {
+function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, tagesLast, fuellen, anpassen }) {
     const fenster = sichtFenster(visibleDays, blocksFor);
     const von = fenster[0];
     const bis = fenster[1];
     const totalMin = (bis - von) * 60;
-    const height = totalMin * ppm;
     const hours = Array.from({ length: bis - von + 1 }, (_, i) => von + i);
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const showNow = nowMin >= von * 60 && nowMin <= bis * 60;
-    const labelEvery = ppm < 0.42 ? 2 : 1;
-    /* Halbe Stunden nur andeuten, wenn dafür Platz ist */
-    const halbe = ppm >= 0.7;
-    /* Das Raster scrollt jetzt, also muss es von selbst dorthin springen,
-       wo der Tag gerade steht - sonst schaut man morgens auf leere
-       Stunden und muss erst suchen. Ein Drittel Vorlauf nach oben, damit
-       das eben Gewesene noch zu sehen ist. */
     const eigenerRef = useRef(null);
     const scrollRef = gridRef || eigenerRef;
-    useEffect(() => {
-        const el = scrollRef.current;
-        if (!el)
-            return;
-        const zielMin = (showNow ? nowMin : von * 60 + 120) - von * 60;
-        el.scrollTop = Math.max(0, zielMin * ppm - el.clientHeight / 3);
-        /* nowMin bleibt bewusst draußen: sonst risse es die Ansicht jede
-           Minute zurück, während man scrollt */
-    }, [ppm, von, bis, scrollRef]);
     const n = visibleDays.length;
     const compact = n >= 5;
     const tpl = `${compact ? 32 : 40}px repeat(${n},1fr)`;
@@ -8133,7 +8196,11 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
        sonst wüchse das Raster beim Scrollen weiter, machte die Seite
        länger und jagte sich selbst hinterher. */
     const [platz, setPlatz] = useState(maxH);
-    useEffect(() => {
+    const [breit, setBreit] = useState(false);
+    /* Vor dem Zeichnen messen, nicht danach: der Maßstab hängt jetzt an
+       dieser Zahl, und ein Nachmessen im nächsten Bild hieße, dass der
+       Tag beim Öffnen einmal zusammenschnappt. */
+    useLayoutEffect(() => {
         if (!fuellen || typeof window === "undefined")
             return;
         const messen = () => {
@@ -8142,15 +8209,19 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
             /* Nur wo To-dos und Projekte NEBEN dem Raster stehen. Darunter
                liegen sie, und ein bildschirmhohes Raster schöbe sie weg. */
             if (window.innerWidth < 1024) {
+                setBreit(false);
                 setPlatz(maxH);
                 return;
             }
             const oben = scrollRef.current.getBoundingClientRect().top + (window.scrollY || 0);
             /* Was unten stehen bleibt: die schwebende Leiste plus Luft */
+            setBreit(true);
             setPlatz(Math.max(260, Math.round(window.innerHeight - oben - 104)));
         };
-        /* Zwei Bilder warten: im ersten steht das Raster noch nicht an
-           seinem Platz, wenn sich darüber gerade etwas geändert hat. */
+        messen();
+        /* Danach noch zwei Bilder nachmessen: im ersten steht das Raster
+           noch nicht an seinem Platz, wenn sich darüber gerade etwas
+           geändert hat. */
         let zweiter = 0;
         const erster = window.requestAnimationFrame(() => {
             messen();
@@ -8163,6 +8234,55 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
             window.removeEventListener("resize", messen);
         };
     }, [scrollRef, visibleDays, maxH, fuellen, von, bis]);
+    /* ── Der Maßstab folgt dem Platz ───────────────────────────
+       Statt einen festen Maßstab zu scrollen, wird der Tag so hoch
+       gezeichnet, wie Platz ist: dann gibt es nichts zu scrollen. Nur
+       wenn selbst der kleinste lesbare Maßstab nicht mehr hineinpasst,
+       scrollt es noch - und wer absichtlich "groß" gewählt hat, bekommt
+       groß, auch wenn das heißt, dass er schiebt. */
+    const passend = !!(anpassen && fuellen && breit);
+    /* Zwei Pixel bleiben frei: die letzte Stundenlinie liegt genau auf
+       der Unterkante und zählt mit ihrer Haarlinie als Inhalt. Ohne die
+       Luft erschiene ein Balken für genau ein Pixel. */
+    const ppm = passend ? passenderMassstab(platz - 2, totalMin) : ppmRoh;
+    /* Ein Pixel mehr als der Zeitraum: die Linie der letzten Stunde
+       liegt genau auf der Unterkante und hängt ohne dieses Pixel
+       hinaus - was ein Raster, das sonst genau passt, doch wieder
+       scrollen ließe. */
+    const height = totalMin * ppm + 1;
+    const labelEvery = ppm < 0.42 ? 2 : 1;
+    /* Halbe Stunden nur andeuten, wenn dafür Platz ist */
+    const halbe = ppm >= 0.7;
+    /* Scrollt es doch, muss es von selbst dorthin springen, wo der Tag
+       gerade steht - sonst schaut man morgens auf leere Stunden und muss
+       erst suchen. Ein Drittel Vorlauf nach oben, damit das eben
+       Gewesene noch zu sehen ist. */
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el)
+            return;
+        const zielMin = (showNow ? nowMin : von * 60 + 120) - von * 60;
+        el.scrollTop = Math.max(0, zielMin * ppm - el.clientHeight / 3);
+        /* nowMin bleibt bewusst draußen: sonst risse es die Ansicht jede
+           Minute zurück, während man scrollt */
+    }, [ppm, von, bis, scrollRef]);
+    /* ── Weiche Kante statt Balken ─────────────────────────────
+       Sie liegt nur an der Seite, an der wirklich noch etwas kommt, und
+       sagt damit genau das, was ein Daumen auch sagt - ohne Breite zu
+       nehmen. WO man im Tag ist, steht ohnehin links in der
+       Stundenleiste, viel genauer als jeder Balken. */
+    const [rand, setRand] = useState({ oben: false, unten: false });
+    const randPruefen = useCallback(() => {
+        const el = scrollRef.current;
+        if (!el)
+            return;
+        const o = el.scrollTop > 4;
+        const u = el.scrollTop + el.clientHeight < el.scrollHeight - 4;
+        setRand((alt) => (alt.oben === o && alt.unten === u ? alt : { oben: o, unten: u }));
+    }, [scrollRef]);
+    useEffect(() => {
+        randPruefen();
+    }, [randPruefen, platz, ppm, von, bis, visibleDays]);
     /* Ziehen zum Verschieben: erst ab 4px Bewegung, sonst gilt es als Tippen */
     const dragRef = useRef(null);
     const areaRef = useRef(null);
@@ -8319,9 +8439,12 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                     /* Läuft er von links herein, zeigt ein Pfeil das an */
                     (beginntHier ? "" : "‹ ") + (b.title || "Ohne Titel") + (endetHier ? "" : " ›")));
             }))),
-        React.createElement("div", { ref: scrollRef, className: "pl-scroll overflow-y-auto", style: { maxHeight: fuellen ? platz : maxH } },
+        React.createElement("div", { className: "relative" },
+        React.createElement("div", { className: "pl-kante pl-kante-oben" + (rand.oben ? " an" : ""), "aria-hidden": "true" }),
+        React.createElement("div", { className: "pl-kante pl-kante-unten" + (rand.unten ? " an" : ""), "aria-hidden": "true" }),
+        React.createElement("div", { ref: scrollRef, className: "pl-tagscroll overflow-y-auto", onScroll: randPruefen, style: { maxHeight: fuellen ? platz : maxH } },
             React.createElement("div", { className: "grid", ref: areaRef, style: { gridTemplateColumns: tpl, touchAction: "pan-y" }, onPointerMove: onAreaMove, onPointerUp: endDrag, onPointerLeave: endDrag },
-                React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: compact, von: von, bis: bis }),
+                React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: compact, von: von, bis: bis, hoehe: height }),
                 visibleDays.map((d) => {
                     const k = dayKey(d);
                     let blocks = blocksFor(k).filter((b) => !b.allDay);
@@ -8406,14 +8529,14 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                                Jetzt-Linie auch in einer vollen Spalte */
                             React.createElement("div", { style: { position: "absolute", left: -3, top: -3, width: 7, height: 7, borderRadius: "50%", background: "#C2410C" } }),
                             React.createElement("div", { style: { height: 1.5, background: "#C2410C" } })))));
-                })))));
+                }))))));
 }
 /* Die Stundenleiste links. Die Zahl sitzt ÜBER ihrer Linie, nicht
    mittig auf ihr: so gehört sie sichtbar zu der Stunde, die unter ihr
    anfängt - genauso hält es jeder gewohnte Kalender. Die erste Zahl
    bliebe dabei halb außerhalb und bekommt deshalb keinen Versatz. */
-function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis = DAY_END }) {
-    return (React.createElement("div", { className: "relative", style: { height: (bis - von) * 60 * ppm } }, hours.map((h, i) => (i % every === 0 ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: {
+function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis = DAY_END, hoehe }) {
+    return (React.createElement("div", { className: "relative", style: { height: hoehe || (bis - von) * 60 * ppm } }, hours.map((h, i) => (i % every === 0 ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: {
             right: compact ? 5 : 7,
             top: Math.max(1, (h - von) * 60 * ppm - 13),
             fontSize: compact ? 10 : 11, lineHeight: "12px",
@@ -9682,7 +9805,57 @@ function BlockZusatz({ block, farbe, onSave, onKurs }) {
             "Gilt für alle Termine mit dem Namen „", block.title, "\" — Kalendertermine werden bei jedem Abgleich neu geholt, deshalb merkt sich der Planer das am Namen.")));
 }
 
-function BlockDetail({ block, now, projects, todo, onClose, onEdit, onStatus, onDelete, onSync, onSave, onKurs, onFocus, onMakeTodo, syncing }) {
+/* ── Die Einheit direkt am Termin eintragen ─────────────────
+   Nach dem Bouldern steht man mit dem Handy in der Hand da und will
+   zwei Dinge festhalten: wie es lief und was auf der Stange lag. Bisher
+   hieß das: Bereich wechseln, Tag suchen, eintragen - drei Schritte,
+   von denen keiner etwas mit dem Termin zu tun hat, den man gerade
+   angetippt hat. Also hängt das Protokoll jetzt am Termin selbst.
+
+   Welche Einheit gemeint ist, weiß der Termin meist selbst (trainId).
+   Weiß er es nicht - etwa bei einem Termin, der schlicht "Bouldern"
+   heißt -, wird gefragt statt geraten: ein falsch zugeordneter Tag
+   verfälscht den ganzen Zyklus. */
+function BlockTraining({ block, training, onLog, onToggleEx, onWeight, onEditSession, onRemoveSession }) {
+    const t = training || initTraining();
+    const typen = t.types || [];
+    const ty = trainingTypFuerBlock(t, block);
+    const amTag = (t.sessions || []).filter((s) => s.date === block.day);
+    /* Zum Termin gehört die Einheit desselben Tages. Ist der Tag am
+       Termin bekannt, muss sie auch von diesem Typ sein - sonst würde
+       ein Krafttag die Einheit eines Boulderabends übernehmen. */
+    const s = ty ? amTag.find((x) => x.typeId === ty.id) || null : (amTag[0] || null);
+    const sTy = s ? typen.find((x) => x.id === s.typeId) || null : null;
+    const kurz = (name) => String(name || "").split("·")[0].trim();
+    if (s && sTy) {
+        return (React.createElement("div", { className: "rounded px-3 pt-2.5 pb-0.5 flex flex-col gap-1", style: {
+                background: hexA(sTy.color, 0.1), border: "1px solid " + hexA(sTy.color, 0.32),
+            } },
+            React.createElement("div", { className: "flex items-baseline gap-2" },
+                React.createElement("span", { className: "mono text-xs flex-1 truncate", style: { color: lift(sTy.color) } }, "Eingetragen · " + kurz(sTy.name)),
+                React.createElement("span", { className: "mono text-xs", style: { color: lift(sTy.color) } },
+                    "RPE ",
+                    s.rpe || 3)),
+            React.createElement(EinheitProtokoll, {
+                t: t, s: s, ty: sTy,
+                onToggleEx: onToggleEx, onWeight: onWeight,
+                onEditSession: onEditSession, onRemoveSession: onRemoveSession,
+            })));
+    }
+    if (ty) {
+        return (React.createElement("button", { onClick: () => onLog(ty.id, block.day), className: "px-3 py-2.5 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: ty.color, color: "#FFF" } },
+            React.createElement(Plus, { size: 13 }),
+            "eintragen, wie's lief"));
+    }
+    if (!typen.length)
+        return null;
+    return (React.createElement("div", { className: "flex flex-col gap-1.5" },
+        React.createElement("div", { className: "mono text-xs pl-muted" }, "Welche Einheit war das?"),
+        React.createElement("div", { className: "flex flex-wrap gap-1.5" }, typen.map((x) => (React.createElement("button", { key: x.id, onClick: () => onLog(x.id, block.day), className: "px-3 py-2 rounded mono text-xs flex items-center gap-1.5", style: { background: hexA(x.color, 0.16), color: lift(x.color), border: "1px solid " + hexA(x.color, 0.4) } },
+            React.createElement(Plus, { size: 12 }),
+            kurz(x.name)))))));
+}
+function BlockDetail({ block, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onEdit, onStatus, onDelete, onSync, onSave, onKurs, onFocus, onMakeTodo, syncing }) {
     var _a, _b, _c;
     const [confirmDel, setConfirmDel] = useState(false);
     const c = blockColor(block);
@@ -9750,6 +9923,13 @@ function BlockDetail({ block, now, projects, todo, onClose, onEdit, onStatus, on
                     rel.label)),
             React.createElement("div", { className: "p-5 flex flex-col gap-4" },
                 React.createElement(BlockZusatz, { block: block, farbe: c, onSave: onSave, onKurs: onKurs }),
+                /* Bei einem Trainingstermin steht das Protokoll ganz oben:
+                   wer ihn antippt, kommt zu neunzig Prozent deswegen. */
+                !block.external && onLogTraining && istTrainingsBlock(block, training) && (React.createElement(BlockTraining, {
+                    block: block, training: training, onLog: onLogTraining,
+                    onToggleEx: onToggleEx, onWeight: onWeight,
+                    onEditSession: onEditSession, onRemoveSession: onRemoveSession,
+                })),
                 (project || block.tplId || block.synced || block.external || todo) && (React.createElement("div", { className: "flex flex-wrap gap-1.5" },
                     project && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${(_b = CATS[project.cat]) === null || _b === void 0 ? void 0 : _b.color}`, color: (_c = CATS[project.cat]) === null || _c === void 0 ? void 0 : _c.color } }, project.title)),
                     todo && (React.createElement("span", {
@@ -9766,7 +9946,10 @@ function BlockDetail({ block, now, projects, todo, onClose, onEdit, onStatus, on
                     React.createElement("div", null,
                         React.createElement("div", { className: "mono text-xs pl-muted mb-1.5" }, "Wie ist es gelaufen?"),
                         React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => onStatus(s) })),
-                    React.createElement("div", { className: "flex items-center gap-2 pt-1" },
+                    /* Umbrechend: am Handy standen hier fünf Knöpfe in einer
+                       Reihe, die 52 Pixel breiter war als der Schirm - der
+                       Papierkorb lag halb draußen. */
+                    React.createElement("div", { className: "flex flex-wrap items-center gap-2 pt-1" },
                         !todo && onMakeTodo && (React.createElement("button", {
                         onClick: () => onMakeTodo(block),
                         className: "pl-btn px-3 py-2.5 rounded flex items-center gap-1.5 mono text-xs",
@@ -10208,6 +10391,41 @@ function letztesGewicht(t, exId) {
     }
     return null;
 }
+/* ── Welcher Trainingstag steckt in einem Termin? ───────────
+   Am sichersten sagt es die Kennung, die beim Einplanen mitgeht. Ältere
+   Termine und solche aus der Wochenvorlage haben die nicht - für die
+   entscheidet der Titel. Genau gleich zuerst, dann der Teil vor dem
+   Mittelpunkt ("Power" aus "Power · Limit & Ziehen"), denn im Raster
+   steht oft nur der. Findet sich nichts, ist es null: dann fragt der
+   Termin eben nach, welcher Tag es war. */
+function trainingTypFuerBlock(training, block) {
+    if (!block)
+        return null;
+    const typen = (training && training.types) || [];
+    if (block.trainId) {
+        const treffer = typen.find((x) => x.id === block.trainId);
+        if (treffer)
+            return treffer;
+    }
+    const titel = String(block.title || "").trim().toLowerCase();
+    if (!titel)
+        return null;
+    const kurz = (s) => String(s || "").split("·")[0].trim().toLowerCase();
+    return typen.find((x) => String(x.name).trim().toLowerCase() === titel)
+        || typen.find((x) => kurz(x.name) && kurz(x.name) === kurz(titel))
+        || null;
+}
+/* Trägt dieser Termin überhaupt eine Trainingseinheit? Die Kategorie
+   allein genügt: "Training" heißt bei diesem Plan Bouldern, und wenn
+   der Tag unklar ist, wird gefragt statt geraten. */
+function istTrainingsBlock(block, training) {
+    if (!block || block.allDay)
+        return false;
+    if (block.trainId || trainingTypFuerBlock(training, block))
+        return true;
+    const kat = CATS[block.cat];
+    return !!(kat && kat.label === "Training");
+}
 function trainingStats(training, heuteKey) {
     const t = training || initTraining();
     const win = (t.goal && t.goal.windowDays) || 10;
@@ -10502,39 +10720,11 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                         React.createElement("span", { className: "mono text-xs", style: { color: lift(ty.color) } },
                             "RPE ",
                             s.rpe || 3)),
-                    auf && (React.createElement("div", { className: "pl-rise pb-3 flex flex-col gap-2" },
-                        (ty.exercises || []).map((ex) => {
-                            const an = (s.done || []).includes(ex.id);
-                            const w = (s.kg || {})[ex.id];
-                            const wert = w !== undefined && w !== null ? w : (letztesGewicht(t, ex.id) || 0);
-                            return (React.createElement("div", { key: ex.id, className: "flex items-center gap-2" },
-                                React.createElement("button", { onClick: () => onToggleEx(s.id, ex.id), className: "flex items-center gap-2 flex-1 min-w-0 text-left" },
-                                    React.createElement("span", { className: `w-4 h-4 rounded-sm shrink-0 flex items-center justify-center ${an ? "pl-pop" : ""}`, style: {
-                                            background: an ? ty.color : "transparent",
-                                            border: `1.5px solid ${an ? ty.color : "var(--line)"}`,
-                                        } }, an && React.createElement(Check, { size: 11, color: "#FFF" })),
-                                    React.createElement("span", { className: "text-sm flex-1 truncate", style: { textDecoration: an ? "line-through" : "none", opacity: an ? 0.6 : 1 } }, ex.name)),
-                                ex.kg ? (React.createElement("div", { className: "flex items-center shrink-0" },
-                                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.max(-30, wert - 2.5)), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
-                                    React.createElement("span", { className: "mono text-xs px-1.5 py-1 border-t border-b", style: {
-                                            borderColor: "var(--line)", minWidth: 54, textAlign: "center",
-                                            color: w === undefined ? "var(--muted)" : ty.color,
-                                        } },
-                                        wert,
-                                        " kg"),
-                                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.min(100, wert + 2.5)), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"))) : null));
-                        }),
-                        React.createElement("div", { className: "flex items-center gap-2 pt-1" },
-                            React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 46 } }, "Dauer"),
-                            React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.max(15, (s.dur || 60) - 15) }), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
-                            React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", minWidth: 56, textAlign: "center" } }, durLabel(s.dur || 60)),
-                            React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.min(300, (s.dur || 60) + 15) }), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"),
-                            React.createElement("button", { onClick: () => onRemoveSession(s.id), className: "pl-btn ml-auto px-2 py-1 rounded", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" }, "aria-label": "L\u00F6schen" },
-                                React.createElement(Trash2, { size: 12 }))),
-                        React.createElement("div", { className: "flex items-center gap-2" },
-                            React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 46 } }, "Wie hart"),
-                            React.createElement("div", { className: "flex gap-1 flex-1" }, [1, 2, 3, 4, 5].map((r) => (React.createElement("button", { key: r, onClick: () => onEditSession(s.id, { rpe: r }), className: "pl-btn flex-1 py-1 rounded mono text-xs", style: (s.rpe || 3) === r ? { background: ty.color, color: "#FFF", borderColor: ty.color } : {} }, r))))),
-                        React.createElement("input", { value: s.note || "", placeholder: "Notiz \u2014 Projekte, S\u00E4tze, Finger", onChange: (e) => onEditSession(s.id, { note: e.target.value }), className: "pl-input px-2 py-1.5 rounded text-sm" })))));
+                    auf && React.createElement(EinheitProtokoll, {
+                        t: t, s: s, ty: ty,
+                        onToggleEx: onToggleEx, onWeight: onWeight,
+                        onEditSession: onEditSession, onRemoveSession: onRemoveSession,
+                    })));
             })))),
         React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-2" },
             React.createElement("div", { className: "flex items-center gap-1" },
@@ -10595,6 +10785,46 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                 React.createElement("input", { value: m.ziel || "", placeholder: "Woran erkennst du, dass es erreicht ist?", onChange: (e) => onMilestone(m.id, { ziel: e.target.value }), className: "pl-input px-2 py-1 rounded mono text-xs" })))),
             React.createElement("button", { onClick: onAddMilestone, className: "pl-btn px-3 py-1.5 rounded mono text-xs self-start" }, "+ Ziel"),
             React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Ein Ziel mit Einheit (kg, s, Wdh.) bekommt oben Plus- und Minuskn\u00F6pfe zum Mitz\u00E4hlen. Ohne Einheit ist es nur abhakbar. Tr\u00E4gt ein Trainingstag denselben Namen wie eine Routine, wird sie beim Eintragen automatisch mit abgehakt.")))));
+}
+/* ── Eintragen, wie eine Einheit lief ──────────────────────
+   Einmal geschrieben, zweimal gebraucht: im Trainingsbereich unter der
+   Liste der Einheiten und im Wochenplan direkt am Termin. Wer nach dem
+   Bouldern das Handy in die Hand nimmt, soll nicht erst in einen
+   anderen Bereich wandern müssen, um das Gewicht festzuhalten. */
+function EinheitProtokoll({ t, s, ty, onToggleEx, onWeight, onEditSession, onRemoveSession }) {
+    return (React.createElement("div", { className: "pl-rise pb-3 flex flex-col gap-2" },
+        (ty.exercises || []).map((ex) => {
+            const an = (s.done || []).includes(ex.id);
+            const w = (s.kg || {})[ex.id];
+            const wert = w !== undefined && w !== null ? w : (letztesGewicht(t, ex.id) || 0);
+            return (React.createElement("div", { key: ex.id, className: "flex items-center gap-2" },
+                React.createElement("button", { onClick: () => onToggleEx(s.id, ex.id), className: "flex items-center gap-2 flex-1 min-w-0 text-left" },
+                    React.createElement("span", { className: `w-4 h-4 rounded-sm shrink-0 flex items-center justify-center ${an ? "pl-pop" : ""}`, style: {
+                            background: an ? ty.color : "transparent",
+                            border: `1.5px solid ${an ? ty.color : "var(--line)"}`,
+                        } }, an && React.createElement(Check, { size: 11, color: "#FFF" })),
+                    React.createElement("span", { className: "text-sm flex-1 truncate", style: { textDecoration: an ? "line-through" : "none", opacity: an ? 0.6 : 1 } }, ex.name)),
+                ex.kg ? (React.createElement("div", { className: "flex items-center shrink-0" },
+                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.max(-30, wert - 2.5)), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
+                    React.createElement("span", { className: "mono text-xs px-1.5 py-1 border-t border-b", style: {
+                            borderColor: "var(--line)", minWidth: 54, textAlign: "center",
+                            color: w === undefined ? "var(--muted)" : ty.color,
+                        } },
+                        wert,
+                        " kg"),
+                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.min(100, wert + 2.5)), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"))) : null));
+        }),
+        React.createElement("div", { className: "flex items-center gap-2 pt-1" },
+            React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 54, whiteSpace: "nowrap" } }, "Dauer"),
+            React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.max(15, (s.dur || 60) - 15) }), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
+            React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", minWidth: 56, textAlign: "center" } }, durLabel(s.dur || 60)),
+            React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.min(300, (s.dur || 60) + 15) }), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"),
+            React.createElement("button", { onClick: () => onRemoveSession(s.id), className: "pl-btn ml-auto px-2 py-1 rounded", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" }, "aria-label": "L\u00F6schen" },
+                React.createElement(Trash2, { size: 12 }))),
+        React.createElement("div", { className: "flex items-center gap-2" },
+            React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 54, whiteSpace: "nowrap" } }, "Wie hart"),
+            React.createElement("div", { className: "flex gap-1 flex-1" }, [1, 2, 3, 4, 5].map((r) => (React.createElement("button", { key: r, onClick: () => onEditSession(s.id, { rpe: r }), className: "pl-btn flex-1 py-1 rounded mono text-xs", style: (s.rpe || 3) === r ? { background: ty.color, color: "#FFF", borderColor: ty.color } : {} }, r))))),
+        React.createElement("input", { value: s.note || "", placeholder: "Notiz \u2014 Projekte, S\u00E4tze, Finger", onChange: (e) => onEditSession(s.id, { note: e.target.value }), className: "pl-input px-2 py-1.5 rounded text-sm" })));
 }
 function TrainingSummary({ training, heuteKey, onOpen }) {
     const t = training || initTraining();
