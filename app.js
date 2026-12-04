@@ -1149,7 +1149,129 @@ function gcBrauchtWeiterleitung() {
         return false;
     }
 }
-function gcStarteWeiterleitung(absicht) {
+/* ── Stille Verlängerung ────────────────────────────────────
+   Googles Zugang gilt genau eine Stunde. Wer die App am nächsten Tag
+   aufmachte, stand deshalb jedes Mal vor "Abgleich schläft — zum
+   Anmelden antippen". Dabei würde Google den Zugang ohne jede
+   Rückfrage erneuern: Die Erlaubnis liegt vor, das Konto ist bekannt,
+   die Google-Sitzung im Gerät besteht weiter. Genau dafür gibt es
+   prompt=none — die Seite geht zu Google und ist mit einem frischen
+   Zugang zurück, ohne dass jemand etwas antippt.
+
+   Geht es NICHT still (Google-Sitzung abgelaufen, Erlaubnis
+   zurückgezogen), antwortet Google mit einem Fehler statt mit einer
+   Anmeldemaske. Das wird vermerkt und eine Weile nicht wieder
+   versucht: Sonst flöge die App bei jedem Öffnen zu Google und
+   zurück, ohne dass es je gelänge. */
+const GC_STILL_KEY = "planer:gcstillfehler";
+const GC_STILL_PAUSE = 6 * 3600 * 1000;
+function gcStillFehler() {
+    try {
+        return Number(localStorage.getItem(GC_STILL_KEY)) || 0;
+    }
+    catch (e) {
+        return 0;
+    }
+}
+function gcStillFehlerMerken() {
+    try {
+        localStorage.setItem(GC_STILL_KEY, String(Date.now()));
+    }
+    catch (e) { }
+}
+function gcStillFehlerLoeschen() {
+    try {
+        localStorage.removeItem(GC_STILL_KEY);
+    }
+    catch (e) { }
+}
+/* Darf jetzt still verlängert werden? Bewusst ohne Zugriff auf
+   Browser-Zustand, damit sich die Regel prüfen lässt. */
+function gcDarfStill(lage) {
+    const l = lage || {};
+    /* Wer noch nie angemeldet war, wird nicht ungefragt zu Google
+       geschickt - da gäbe es nichts stillschweigend zu erneuern. */
+    if (!l.konto)
+        return false;
+    if (l.tokenDa)
+        return false;
+    /* Nicht aus dem Hintergrund heraus wegspringen */
+    if (!l.sichtbar)
+        return false;
+    /* Die Verlängerung lädt die Seite neu: ein offenes Fenster oder ein
+       halb getippter Satz wäre damit weg. */
+    if (l.imWeg)
+        return false;
+    if (!l.letzterFehler)
+        return true;
+    return (l.jetzt || 0) - l.letzterFehler > GC_STILL_PAUSE;
+}
+/* Was Google im Adresszusatz zurückgeschickt hat */
+function gcAntwortLesen(hash) {
+    const roh = String(hash || "").replace(/^#/, "");
+    if (!roh)
+        return { art: "nichts" };
+    let f;
+    try {
+        f = new URLSearchParams(roh);
+    }
+    catch (e) {
+        return { art: "nichts" };
+    }
+    const token = f.get("access_token");
+    const fehler = f.get("error");
+    if (!token && !fehler)
+        return { art: "nichts" };
+    return {
+        art: token ? "token" : "fehler",
+        token: token || "",
+        fehler: fehler || "",
+        state: f.get("state") || "",
+        gueltigSek: Number(f.get("expires_in")) || 3600,
+        roh: roh,
+    };
+}
+/* Steht gerade etwas im Weg, das ein Neuladen zerstören würde? */
+function gcEtwasImWeg() {
+    try {
+        if (document.querySelector(".pl-sheet"))
+            return true;
+        const a = document.activeElement;
+        if (!a)
+            return false;
+        const t = (a.tagName || "").toLowerCase();
+        return t === "input" || t === "textarea" || !!a.isContentEditable;
+    }
+    catch (e) {
+        return false;
+    }
+}
+/* Versucht die stille Verlängerung. Gibt true zurück, wenn die Seite
+   gleich zu Google geht - dann braucht der Aufrufer nichts mehr zu tun. */
+function gcStilleVerlaengerung() {
+    if (!gcConfigured() || gcHasToken())
+        return false;
+    /* Nur dort, wo die Weiterleitung ohnehin der Weg ist. Am Rechner
+       läuft die Anmeldung über ein Fenster, das ohne Zutun gar nicht
+       aufgehen darf; in der eigenen Android-App führt der Weg nach
+       draußen in den Browser, und von selbst die App zu verlassen wäre
+       eine Zumutung. */
+    if (!gcBrauchtWeiterleitung() || inPlanerApp())
+        return false;
+    if (!gcDarfStill({
+        konto: gcKonto(),
+        letzterFehler: gcStillFehler(),
+        jetzt: Date.now(),
+        sichtbar: typeof document === "undefined" || document.visibilityState === "visible",
+        imWeg: gcEtwasImWeg(),
+        tokenDa: false,
+    }))
+        return false;
+    protokoll("stille Verlängerung");
+    gcStarteWeiterleitung("still", true);
+    return true;
+}
+function gcStarteWeiterleitung(absicht, still) {
     const nonce = uid() + uid();
     /* Bewusst im dauerhaften Speicher, nicht im Sitzungsspeicher: Waehrend
        der Anmeldung steht der Browser vorne, und Android raeumt die App im
@@ -1159,14 +1281,23 @@ function gcStarteWeiterleitung(absicht) {
        Die Zeit begrenzt, wie lange der Merker gilt. */
     try {
         localStorage.setItem(GC_REDIRECT_KEY, JSON.stringify({
-            nonce: nonce, absicht: absicht || "", zeit: Date.now(),
+            nonce: nonce, absicht: absicht || "", zeit: Date.now(), still: !!still,
         }));
     }
     catch (e) { }
     protokoll("gehe zu Google", { zieladresse: gcRedirectUri(), kennung: nonce.slice(0, 6) });
+    location.href = gcAuthAdresse({
+        kennung: GOOGLE_CLIENT_ID, ziel: gcRedirectUri(),
+        nonce: nonce, konto: gcKonto(), still: still,
+    });
+}
+/* Baut die Adresse, an die wir Google schicken. Eigene Funktion mit allem
+   als Übergabe, weil sich die Adresse so prüfen lässt, ohne die Seite
+   tatsächlich zu verlassen. */
+function gcAuthAdresse({ kennung, ziel, nonce, konto, still }) {
     const p = new URLSearchParams({
-        client_id: GOOGLE_CLIENT_ID,
-        redirect_uri: gcRedirectUri(),
+        client_id: kennung,
+        redirect_uri: ziel,
         response_type: "token",
         scope: GC_SCOPE,
         state: nonce,
@@ -1174,12 +1305,16 @@ function gcStarteWeiterleitung(absicht) {
     });
     /* Ist das Konto bekannt, geht es ohne Auswahl durch — Google zeigt dann
        höchstens kurz einen Zwischenschritt. Nur beim ersten Mal fragen. */
-    const konto = gcKonto();
     if (konto)
         p.set("login_hint", konto);
-    else
+    /* Still heißt: keine Maske, keine Auswahl, keine Zwischenseite.
+       Entweder Google kann es ohne Frage, oder es antwortet mit einem
+       Fehler - und dann bleibt alles, wie es war. */
+    if (still)
+        p.set("prompt", "none");
+    else if (!konto)
         p.set("prompt", "select_account");
-    location.href = "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString();
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString();
 }
 /* Was die App nach der Rückkehr noch erledigen soll */
 let gcAbsichtNachRueckkehr = "";
@@ -1196,6 +1331,40 @@ let gcWunschNachRueckkehr = "";
             alsApp: inPlanerApp(),
             tokenInAdresse: location.hash.indexOf("access_token") > -1,
         });
+        /* Google kann statt eines Zugangs auch einen Fehler zurückschicken -
+           bei einer stillen Verlängerung ist das sogar der normale
+           Ausgang, wenn die Google-Sitzung im Gerät abgelaufen ist.
+           Früher fiel das hier durch: keine Meldung, kein Vermerk, und
+           der Merker blieb liegen. */
+        const antwort = gcAntwortLesen(location.hash);
+        if (antwort.art === "fehler") {
+            let fehlMerk = null;
+            try {
+                fehlMerk = JSON.parse(localStorage.getItem(GC_REDIRECT_KEY)
+                    || sessionStorage.getItem(GC_REDIRECT_KEY) || "null");
+            }
+            catch (e) { }
+            try {
+                history.replaceState(null, "", location.pathname + location.search);
+            }
+            catch (e) { }
+            try {
+                localStorage.removeItem(GC_REDIRECT_KEY);
+                sessionStorage.removeItem(GC_REDIRECT_KEY);
+            }
+            catch (e) { }
+            const warStill = !!(fehlMerk && fehlMerk.still);
+            protokoll("Google meldet Fehler", { fehler: antwort.fehler, still: warStill });
+            if (warStill) {
+                /* Still ging nicht. Das ist kein Fehler für den Nutzer - er
+                   hat nichts angestoßen. Also nur vermerken, eine Weile
+                   nicht wieder versuchen und ganz normal das Band zeigen. */
+                gcStillFehlerMerken();
+                return;
+            }
+            gcRueckkehrHinweis = "Google hat die Anmeldung abgelehnt (" + antwort.fehler + ")";
+            return;
+        }
         if (!location.hash || location.hash.indexOf("access_token") === -1)
             return;
         const rohHash = location.hash.slice(1);
@@ -1264,6 +1433,9 @@ let gcWunschNachRueckkehr = "";
 function gcStoreToken(token, expiresIn) {
     gcToken = token;
     gcExpiry = Date.now() + (expiresIn || 3600) * 1000;
+    /* Es ging ja doch - also darf die stille Verlängerung beim nächsten
+       Mal sofort wieder versuchen. */
+    gcStillFehlerLoeschen();
     try {
         localStorage.setItem(GC_TOKEN_KEY, JSON.stringify({ token: gcToken, expiry: gcExpiry }));
     }
@@ -5006,11 +5178,18 @@ function PlannerApp() {
             return;
         }
         if (!gcHasToken()) {
-            /* Der Google-Zugang gilt nur eine Stunde. Danach wurde früher
-               stillschweigend nichts mehr hochgeladen - alles Eingetragene
-               blieb unbemerkt auf dem Gerät liegen. Von selbst anmelden geht
-               nicht: als installierte App verlässt das die Seite. Also sagen
-               wir es wenigstens deutlich. */
+            /* Der Google-Zugang gilt nur eine Stunde. Zuerst der stille
+               Versuch: Meist lässt Google ihn ohne jede Rückfrage
+               erneuern, und dann ist von der ganzen Anmelderei nichts zu
+               sehen. Die Seite geht dabei kurz zu Google - danach ist sie
+               wieder hier und gleicht ab. */
+            if (gcStilleVerlaengerung()) {
+                setCloud({ state: "busy", msg: "Abgleich wird aufgeweckt …" });
+                return;
+            }
+            /* Ging es nicht still, bleibt es beim deutlichen Hinweis:
+               Stillschweigend nichts mehr hochzuladen hieße, dass alles
+               Eingetragene unbemerkt auf dem Gerät liegen bleibt. */
             setCloud({ state: "schlaeft", msg: "Abgleich schläft — zum Anmelden antippen" });
             return;
         }
@@ -5030,10 +5209,19 @@ function PlannerApp() {
         if (!loaded || !gcConfigured())
             return;
         const MINDESTABSTAND = 45000;
-        const versuch = () => {
+        const versuch = (gradeZurueck) => {
             if (document.visibilityState !== "visible")
                 return;
             if (!gcHasToken()) {
+                /* Kommt die App gerade nach vorne, erst still verlängern
+                   versuchen - eine App, die tagelang im Speicher liegt,
+                   lädt sonst nie neu und bliebe ewig im Schlafzustand.
+                   Nur in diesem Moment, nicht aus dem Takt heraus: Ein
+                   Neuladen mitten im Lesen wäre ein Übergriff. */
+                if (gradeZurueck === true && gcStilleVerlaengerung()) {
+                    setCloud({ state: "busy", msg: "Abgleich wird aufgeweckt …" });
+                    return;
+                }
                 /* Zugang abgelaufen: nichts mehr hochladen (das würde die App
                    zur Google-Anmeldung verlassen), aber sichtbar machen. */
                 cloudRef.current.armed = false;
@@ -5054,13 +5242,14 @@ function PlannerApp() {
             syncCloud(true);
         };
         const beiRueckkehr = () => { if (document.visibilityState === "visible")
-            versuch(); };
+            versuch(true); };
+        const beiFokus = () => versuch(true);
         document.addEventListener("visibilitychange", beiRueckkehr);
-        window.addEventListener("focus", versuch);
-        const takt = setInterval(versuch, 4 * 60000);
+        window.addEventListener("focus", beiFokus);
+        const takt = setInterval(() => versuch(false), 4 * 60000);
         return () => {
             document.removeEventListener("visibilitychange", beiRueckkehr);
-            window.removeEventListener("focus", versuch);
+            window.removeEventListener("focus", beiFokus);
             clearInterval(takt);
         };
     }, [loaded, syncCloud]);

@@ -267,6 +267,88 @@ window.PLANER_CLIENT_ID = "";
   pruefe("das Fenster ist nie länger als die Woche",
     tagesFenster(woche, 9, "2026-12-04").length === 7);
 
+  /* ── Stille Verlängerung der Google-Anmeldung ──
+     Der Zugang gilt eine Stunde; danach stand bei jedem Öffnen "zum
+     Anmelden antippen". Still verlängern heißt: kurz zu Google und
+     zurück, ohne Frage. Die Regel darunter ist heikel — wer sie zu
+     großzügig fasst, schickt jemanden ungefragt im Kreis zu Google. */
+  gruppe("Google — stille Verlängerung");
+  var lage = (zusatz) => Object.assign({
+    konto: "wer@example.com", tokenDa: false, sichtbar: true,
+    imWeg: false, letzterFehler: 0, jetzt: 1000000000,
+  }, zusatz);
+
+  pruefe("mit bekanntem Konto und abgelaufenem Zugang: ja",
+    gcDarfStill(lage()));
+  pruefe("ohne bekanntes Konto nicht — da gäbe es nichts zu erneuern",
+    !gcDarfStill(lage({ konto: "" })));
+  pruefe("mit gültigem Zugang nicht",
+    !gcDarfStill(lage({ tokenDa: true })));
+  pruefe("im Hintergrund nicht — die Seite spränge unsichtbar weg",
+    !gcDarfStill(lage({ sichtbar: false })));
+  pruefe("nicht, solange ein Fenster offen ist oder jemand tippt",
+    !gcDarfStill(lage({ imWeg: true })));
+  pruefe("nach einem stillen Fehlversuch erst einmal nicht wieder",
+    !gcDarfStill(lage({ letzterFehler: 1000000000 - 60000 })));
+  pruefe("Stunden später darf es wieder",
+    gcDarfStill(lage({ letzterFehler: 1000000000 - 7 * 3600 * 1000 })));
+  pruefe("ohne Angaben niemals", !gcDarfStill());
+
+  /* Was Google zurückschickt */
+  gleich("ein Zugang wird erkannt",
+    gcAntwortLesen("#access_token=abc&expires_in=3599&state=xy").art, "token");
+  gleich("samt Gültigkeit",
+    gcAntwortLesen("#access_token=abc&expires_in=3599&state=xy").gueltigSek, 3599);
+  gleich("ohne Angabe gilt die Stunde",
+    gcAntwortLesen("#access_token=abc&state=xy").gueltigSek, 3600);
+  gleich("ein Fehler wird als Fehler erkannt",
+    gcAntwortLesen("#error=login_required&state=xy").art, "fehler");
+  gleich("und benannt",
+    gcAntwortLesen("#error=login_required&state=xy").fehler, "login_required");
+  gleich("die Kennung kommt mit",
+    gcAntwortLesen("#error=login_required&state=xy").state, "xy");
+  gleich("ein leerer Adresszusatz ist nichts", gcAntwortLesen("").art, "nichts");
+  gleich("die blosse Raute auch", gcAntwortLesen("#").art, "nichts");
+  gleich("ein fremder Adresszusatz ebenso",
+    gcAntwortLesen("#bereich=woche").art, "nichts");
+
+  /* Was wir Google schicken. Hier hängt alles an einem einzigen Wort:
+     ohne prompt=none zeigt Google die Maske, und aus der stillen
+     Verlängerung würde genau das, was wir abschaffen wollen. */
+  var adr = (zusatz) => new URL(gcAuthAdresse(Object.assign({
+    kennung: "123-abc.apps.googleusercontent.com",
+    ziel: "https://beispiel.test/", nonce: "n123", konto: "wer@example.com",
+    still: true,
+  }, zusatz)));
+  var frage = (zusatz) => adr(zusatz).searchParams;
+
+  gleich("die Anfrage geht an Google", adr().origin, "https://accounts.google.com");
+  gleich("auf den Anmeldeweg", adr().pathname, "/o/oauth2/v2/auth");
+  gleich("still heißt: Google darf nichts fragen",
+    frage().get("prompt"), "none");
+  gleich("das bekannte Konto kommt mit, damit nichts zu wählen bleibt",
+    frage().get("login_hint"), "wer@example.com");
+  gleich("die Rückadresse stimmt",
+    frage().get("redirect_uri"), "https://beispiel.test/");
+  gleich("die Kennung geht mit und kommt zurück",
+    frage().get("state"), "n123");
+  gleich("ein Zugang, kein Code — anderes kann die Seite nicht einlösen",
+    frage().get("response_type"), "token");
+  pruefe("der Kalenderzugriff ist dabei",
+    (frage().get("scope") || "").includes("calendar"));
+  gleich("die Kennung der App geht mit",
+    frage().get("client_id"), "123-abc.apps.googleusercontent.com");
+  gleich("laut heißt: ohne prompt=none, sonst käme nie eine Maske",
+    frage({ still: false }).get("prompt"), null);
+  gleich("laut und ohne Konto: einmal auswählen lassen",
+    frage({ still: false, konto: "" }).get("prompt"), "select_account");
+  pruefe("ohne Konto wird auch kein Konto verraten",
+    !frage({ still: false, konto: "" }).get("login_hint"));
+  pruefe("still ohne bekanntes Konto gäbe es nicht — und wäre auch sinnlos",
+    frage({ konto: "" }).get("prompt") === "none"
+      && !gcDarfStill(lage({ konto: "" })),
+    "die Adresse bliebe still, aber gcDarfStill lässt es gar nicht erst zu");
+
   /* ── Wie viele Spalten passen nebeneinander? ──
      Am Handy sind fünf Spalten 62 Pixel breit — da steht in keinem
      Termin mehr etwas Lesbares. Drei sind es deshalb dort. */
