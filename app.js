@@ -3480,6 +3480,7 @@ const DEFAULT_STATE = {
         { id: "r2", title: "Krafttraining", cat: "training" },
         { id: "r3", title: "Lernblock", cat: "fokus" },
         { id: "r4", title: "Lesen", cat: "privat" },
+        { id: "r-huefte", title: "Hüfte dehnen (3 min)", cat: "training", taeglich: true },
     ],
     checks: {},
     template: [],
@@ -3624,6 +3625,11 @@ function PlannerApp() {
                     if (!loaded.training || loaded.training.v !== TRAINING_VERSION) {
                         loaded.training = migrateTraining(loaded.training);
                         trainErneuert = true;
+                    }
+                    /* Physio: 3 Minuten Hüfte, jeden Tag */
+                    if (trainErneuert && !(loaded.routines || []).some((r) => /h(ü|ue)fte/i.test(r.title || ""))) {
+                        loaded.routines = [...(loaded.routines || []),
+                            { id: "r-huefte", title: "Hüfte dehnen (3 min)", cat: "training", taeglich: true }];
                     }
                     if (!loaded.study || loaded.study.v !== STUDY_PLAN_VERSION) {
                         loaded.study = initStudy();
@@ -9828,37 +9834,45 @@ function Confetti({ trigger }) {
 "use strict";
 "use strict";
 /* ════════════════ Training ════════════════ */
-const TRAINING_VERSION = 4;
+const TRAINING_VERSION = 5;
 /* Boulderplan seit Dezember 2026: zwei Pflichttage und ein lockerer,
-   freiwilliger Tag. Jeder Tag hat genau ein Ziel. Wegen des Knies
+   freiwilliger Tag. Jeder Tag hat genau ein Ziel. Reihenfolge: Finger
+   frisch, dann Bouldern, dann Kraft als Finisher. Wegen des Knies
    vorerst keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. */
 function boulderTypen() {
     return [
         {
-            id: "d1", name: "Tag A · Kraft", color: lift("#A03A5E"), target: 1, routine: "Bouldern",
-            ziel: "hart ziehen, Körperspannung halten",
+            id: "d1", name: "Power · Limit & Ziehen", color: lift("#A03A5E"), target: 1, routine: "Bouldern",
+            ziel: "hart ziehen, Körperspannung halten", tag: "Samstag",
             exercises: [
-                { id: "a1", name: "Aufwärmen", note: "15 min · Boulder stetig schwerer" },
-                { id: "a2", name: "Max Hangs", note: "3 × 10 s · 20 mm, halb aufgestellt, ~3 s Reserve, 3 min Pause" },
-                { id: "a3", name: "Limit-Bouldern im Steilen", note: "40 min · 2–3 Projekte, 3–4 min Pause, Toe-Pressure statt Heel Hooks" },
-                { id: "a4", name: "Core", note: "10 min · Hollow Body, Fußgriffe an der Wand" },
+                { id: "p1", name: "Emil-Hangboard + Dehnen + Hüfte", note: "15 min" },
+                { id: "p2", name: "Aufwärmen an Bouldern", note: "10 min · stetig schwerer" },
+                { id: "p3", name: "Max Hangs", note: "3 × 10 s · 20 mm, ~3 s Reserve, 3 min Pause" },
+                { id: "p4", name: "Limit-Bouldern im Steilen", note: "35 min · 2–3 Projekte, Toe-Pressure statt Heel Hooks" },
+                { id: "p5", name: "Weighted Pull-ups", note: "Progression", kg: true },
+                { id: "p6", name: "Weighted Dips", note: "", kg: true },
+                { id: "p7", name: "Core", note: "5 min · Hollow Body" },
             ],
         },
         {
-            id: "d2", name: "Tag B · Füße & Slab", color: lift("#2B4B8F"), target: 1, routine: "Bouldern",
-            ziel: "präzise steigen, Gewicht über die Füße",
+            id: "d2", name: "Präzision · Füße & Slab", color: lift("#2B4B8F"), target: 1, routine: "Bouldern",
+            ziel: "präzise steigen, Gewicht über die Füße", tag: "Dienstag",
             exercises: [
-                { id: "b1", name: "Aufwärmen mit Silent Feet", note: "15 min · jeden Tritt lautlos setzen" },
-                { id: "b2", name: "Slab & Senkrechtes", note: "40 min · knapp unter Limit, jeden Boulder 2–3×, bis er ruhig ist" },
-                { id: "b3", name: "Beine", note: "kein Knie-Training direkt davor" },
+                { id: "q1", name: "Emil-Hangboard + Dehnen + Hüfte", note: "15 min" },
+                { id: "q2", name: "Aufwärmen mit Silent Feet", note: "10 min · jeden Tritt lautlos" },
+                { id: "q3", name: "Slab & Senkrechtes", note: "35 min · knapp unter Limit, jeden 2–3×" },
+                { id: "q4", name: "One-Arm-Pull-up-Training", note: "15 min" },
+                { id: "q5", name: "Weighted Dips", note: "", kg: true },
+                { id: "q6", name: "Push-ups", note: "5 min" },
             ],
         },
         {
-            id: "d3", name: "Tag C · Locker (optional)", color: lift("#1E6E5A"), target: 0, routine: "Bouldern",
-            ziel: "Technik und Spaß, ohne harte Finger",
+            id: "d3", name: "Flow · locker, optional", color: lift("#1E6E5A"), target: 0, routine: "Bouldern",
+            ziel: "Technik und Spaß, ohne harte Finger", tag: "nur wenn du frisch bist",
             exercises: [
-                { id: "c1", name: "Technik & Slab", note: "locker, nur wenn du frisch bist" },
-                { id: "c2", name: "Keine harten Finger", note: "kein Max Hang, kein Limit" },
+                { id: "f1", name: "Hüfte im Aufwärmen", note: "3 min" },
+                { id: "f2", name: "Technik & Slab", note: "locker" },
+                { id: "f3", name: "Kein Hangboard, keine Kraft", note: "" },
             ],
         },
     ];
@@ -9888,13 +9902,13 @@ function migrateTraining(alt) {
     /* Umstieg auf den neuen Boulderplan (Version 4): die alten Tage
        werden durch Tag A, B und C ersetzt. Einheiten bleiben, die alten
        Tage liegen unter "alteTypen", falls man sie noch braucht. */
-    if ((alt.v || 0) < 4) {
+    if ((alt.v || 0) < 5) {
         return {
             ...std,
             ...alt,
             v: TRAINING_VERSION,
             types: std.types,
-            alteTypen: alt.types || [],
+            alteTypen: (alt.v || 0) < 4 ? (alt.types || []) : (alt.alteTypen || []),
             goal: std.goal,
             hinweis: std.hinweis,
             milestones: alt.milestones || std.milestones,
@@ -10006,7 +10020,7 @@ function bereitschaft(st) {
     if (finger === 2)
         return { farbe: "#8A4E1C", text: "Finger gereizt — nur Open-Hand und Sloper" };
     if (haut >= 3)
-        return { farbe: "#8A4E1C", text: "Haut offen — heute Tag B statt Limit" };
+        return { farbe: "#8A4E1C", text: "Haut offen — heute Präzision statt Limit" };
     if (sore >= 3)
         return { farbe: "#8A4E1C", text: "Starker Muskelkater — locker oder Pause" };
     if (st.sprung && st.sprung > 1.5)
@@ -10176,7 +10190,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                         p.n,
                         "/",
                         p.target)),
-                ty.ziel ? (React.createElement("div", { className: "text-xs mb-2", style: { color: lift(ty.color) } }, "Ziel: " + ty.ziel)) : null,
+                ty.ziel ? (React.createElement("div", { className: "text-xs mb-2", style: { color: lift(ty.color) } }, "Ziel: " + ty.ziel + (ty.tag ? " · " + ty.tag : ""))) : null,
                 React.createElement("div", { className: "flex flex-col gap-0.5 mb-3" }, (ty.exercises || []).map((ex) => (React.createElement("div", { key: ex.id, className: "flex items-baseline gap-2" },
                     React.createElement("span", { className: "pl-muted shrink-0", style: { fontSize: 11 } }, "\u00B7"),
                     React.createElement("span", { className: "text-sm flex-1" }, ex.name),
