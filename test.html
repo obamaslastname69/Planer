@@ -267,6 +267,20 @@ window.PLANER_CLIENT_ID = "";
   pruefe("das Fenster ist nie länger als die Woche",
     tagesFenster(woche, 9, "2026-12-04").length === 7);
 
+  /* ── Wie viele Spalten passen nebeneinander? ──
+     Am Handy sind fünf Spalten 62 Pixel breit — da steht in keinem
+     Termin mehr etwas Lesbares. Drei sind es deshalb dort. */
+  gruppe("Raster — Spalten nach Breite");
+  gleich("am Handy drei Tage", spaltenFuerBreite(375), 3);
+  gleich("knapp darüber noch drei", spaltenFuerBreite(599), 3);
+  gleich("am Tablet fünf", spaltenFuerBreite(768), 5);
+  gleich("am großen Schirm die ganze Woche", spaltenFuerBreite(1440), 7);
+  pruefe("nie mehr Spalten als die Woche Tage hat",
+    [0, 320, 375, 600, 900, 1920, 3840].every((w) => spaltenFuerBreite(w) <= 7));
+  pruefe("und nie weniger als drei",
+    [0, 100, 320, 3840].every((w) => spaltenFuerBreite(w) >= 3),
+    "eine einzelne Spalte gibt es nur, wenn man sie wählt");
+
   /* ── Maßstab nach Platz ──
      Statt einen festen Maßstab zu scrollen, wird der Tag so hoch
      gezeichnet, wie Platz ist. Zwei Fehler wären teuer: ein halber

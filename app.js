@@ -3571,8 +3571,13 @@ function PlannerApp() {
     });
     const [beat, setBeat] = useState(0);
     const [zoom, setZoom] = useState("normal");
-    const [cols, setCols] = useState(() => (typeof window !== "undefined" && window.innerWidth >= 900 ? 7 : 5));
+    /* Am Handy drei Tage statt fünf: Bei 375 Pixeln Breite blieben für
+       eine Spalte 62 Pixel - zwei überschneidende Termine also 27, und
+       jeder Titel endete nach vier Buchstaben. Drei Tage geben gut 100
+       Pixel je Spalte, und damit steht wieder etwas Lesbares darin. */
+    const [cols, setCols] = useState(() => spaltenFuerBreite(typeof window !== "undefined" ? window.innerWidth : 1200));
     const [viewH, setViewH] = useState(() => (typeof window !== "undefined" ? window.innerHeight : 800));
+    const [viewW, setViewW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1200));
     const [now, setNow] = useState(new Date());
     const gridRef = useRef(null);
     const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
@@ -3594,7 +3599,7 @@ function PlannerApp() {
     }, []);
     /* Bildschirmhöhe für die Maßstabsberechnung */
     useEffect(() => {
-        const on = () => setViewH(window.innerHeight);
+        const on = () => { setViewH(window.innerHeight); setViewW(window.innerWidth); };
         window.addEventListener("resize", on);
         return () => window.removeEventListener("resize", on);
     }, []);
@@ -3621,7 +3626,7 @@ function PlannerApp() {
                 background: hexA(surf("#191D1A", "#000000"), .07),
                 border: "1px solid var(--line)",
             } },
-            [[1, "Tag"], [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => React.createElement("button", {
+            [[1, "Tag"], viewW < 600 ? [3, "3 Tage"] : [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => React.createElement("button", {
                 key: k, onClick: () => setCols(k), className: "mono",
                 style: {
                     cursor: "pointer", border: "none", borderRadius: 999,
@@ -5391,7 +5396,7 @@ function PlannerApp() {
            Als Karte sah der Kalender aus wie ein Zettel auf dem Tisch -
            gemeint ist aber der Tisch selbst. */
         .pl-raster{background:var(--card);border:1px solid var(--line-soft);
-          overflow:hidden;}
+          overflow:clip;}
         .pl-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);
           transition:background .2s var(--weich),border-color .2s var(--weich),
             box-shadow .2s var(--weich),transform .2s var(--weich);}
@@ -5463,6 +5468,14 @@ function PlannerApp() {
           background:linear-gradient(to bottom,var(--card) 10%,transparent);}
         .pl-kante-unten{bottom:0;
           background:linear-gradient(to top,var(--card) 10%,transparent);}
+        /* Am Handy scrollt die Seite statt des Rasters - dann soll
+           wenigstens die Tageszeile oben stehen bleiben, sonst weiß man
+           am Abend nicht mehr, welche Spalte welcher Tag ist. Deshalb
+           auch clip statt hidden am Rahmen: hidden macht aus ihm ein
+           eigenes Scrollfeld, und darin klebt nichts mehr. */
+        @media(max-width:1023px){
+          .pl-tagkopf{position:sticky;top:0;z-index:14;background:var(--card);}
+        }
         .pl-input{background:var(--card);border:1px solid var(--line);color:var(--ink);width:100%;
           transition:border-color .2s var(--weich),box-shadow .2s var(--weich);}
         .pl-input:focus{outline:2px solid #2B4B8F;outline-offset:-1px;}
@@ -5671,6 +5684,13 @@ function PlannerApp() {
                         const fill = Math.min(100, (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100);
                         const isSel = k === selectedDay;
                         const isToday = k === todayKey;
+                        /* Welche Tage das Raster darunter gerade zeigt: Bei
+                           drei Spalten und sieben Tagen im Streifen muss man
+                           sonst raten, welcher Ausschnitt unten steht. Die
+                           übrigen treten zurück, statt dass die drei sich
+                           aufdrängen - ein Streifen voller Hervorhebungen
+                           hebt nichts mehr hervor. */
+                        const imFenster = visibleDays.some((x) => dayKey(x) === k);
                         /* Flacher als früher: Wochentag und Zahl nebeneinander
                            statt untereinander. Der Streifen ist eine Auswahl,
                            kein Schaustück - und jeder Pixel, den er nicht
@@ -5679,6 +5699,8 @@ function PlannerApp() {
                                 padding: "3px 2px 4px",
                                 background: isSel ? "var(--card)" : "transparent",
                                 border: `1px solid ${isSel ? "var(--ink)" : "transparent"}`,
+                                opacity: imFenster ? 1 : 0.45,
+                                transition: "opacity .18s linear",
                             } },
                             React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
                                 React.createElement("span", { className: "mono pl-muted", style: { fontSize: 9 } }, DAY_NAMES[i]),
@@ -8004,6 +8026,14 @@ function spaltenLegen(blocks) {
    gleichzeitig, und die Pfeile schoben die eine, nicht die andere.
    Reicht das Fenster über den Sonntag hinaus, rutscht es zurück, bis
    es hineinpasst; der gewählte Tag bleibt dabei immer darin. */
+/* Wie viele Tage nebeneinander Platz haben. Am Handy drei: Bei 375
+   Pixeln Breite blieben für eine von fünf Spalten 62 Pixel - zwei
+   überschneidende Termine also 27, und jeder Titel endete nach vier
+   Buchstaben. Drei Tage geben gut 100 Pixel je Spalte. */
+function spaltenFuerBreite(breite) {
+    const w = Number(breite) || 0;
+    return w >= 900 ? 7 : w >= 600 ? 5 : 3;
+}
 function tagesFenster(days, cols, selectedDay) {
     if (cols >= days.length)
         return days;
@@ -8186,6 +8216,22 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
     /* Der Ton für "heute" an einer Stelle, damit Kopfzeile, Lastbalken
        und Jetzt-Linie nicht auseinanderlaufen. */
     const heuteTon = lift("#2B4B8F");
+    /* Schmaler Schirm: dort gelten andere Regeln als am großen - kein
+       eigenes Scrollfenster, flachere Kopfzeile. */
+    const [schmal, setSchmal] = useState(false);
+    useLayoutEffect(() => {
+        if (typeof window === "undefined" || !window.matchMedia)
+            return;
+        const mq = window.matchMedia("(max-width: 1023px)");
+        const an = () => setSchmal(mq.matches);
+        an();
+        if (mq.addEventListener) {
+            mq.addEventListener("change", an);
+            return () => mq.removeEventListener("change", an);
+        }
+        mq.addListener(an);
+        return () => mq.removeListener(an);
+    }, []);
     /* ── Wie hoch darf das Raster sein? ────────────────────────
        Gemessen, nicht geschätzt - aber nur dort, wo unter dem Raster
        nichts mehr kommt (fuellen). In der Tagesansicht stehen darunter
@@ -8196,7 +8242,6 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
        sonst wüchse das Raster beim Scrollen weiter, machte die Seite
        länger und jagte sich selbst hinterher. */
     const [platz, setPlatz] = useState(maxH);
-    const [breit, setBreit] = useState(false);
     /* Vor dem Zeichnen messen, nicht danach: der Maßstab hängt jetzt an
        dieser Zahl, und ein Nachmessen im nächsten Bild hieße, dass der
        Tag beim Öffnen einmal zusammenschnappt. */
@@ -8209,13 +8254,11 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
             /* Nur wo To-dos und Projekte NEBEN dem Raster stehen. Darunter
                liegen sie, und ein bildschirmhohes Raster schöbe sie weg. */
             if (window.innerWidth < 1024) {
-                setBreit(false);
                 setPlatz(maxH);
                 return;
             }
             const oben = scrollRef.current.getBoundingClientRect().top + (window.scrollY || 0);
             /* Was unten stehen bleibt: die schwebende Leiste plus Luft */
-            setBreit(true);
             setPlatz(Math.max(260, Math.round(window.innerHeight - oben - 104)));
         };
         messen();
@@ -8240,7 +8283,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
        wenn selbst der kleinste lesbare Maßstab nicht mehr hineinpasst,
        scrollt es noch - und wer absichtlich "groß" gewählt hat, bekommt
        groß, auch wenn das heißt, dass er schiebt. */
-    const passend = !!(anpassen && fuellen && breit);
+    const passend = !!(anpassen && fuellen && !schmal);
     /* Zwei Pixel bleiben frei: die letzte Stundenlinie liegt genau auf
        der Unterkante und zählt mit ihrer Haarlinie als Inhalt. Ohne die
        Luft erschiene ein Balken für genau ein Pixel. */
@@ -8371,7 +8414,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
            sieben Tagen. Zwei Zeilen, dieselbe Auskunft, fünfundsechzig
            Pixel Raster weniger. Also trägt diese hier auch, was nur der
            Streifen hatte: den Tag auswählen und den Lastbalken. */
-        n > 1 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
+        n > 1 && (React.createElement("div", { className: "pl-tagkopf grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
             React.createElement("div", null),
             visibleDays.map((d) => {
                 const k = dayKey(d);
@@ -8380,31 +8423,45 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                 const last = tagesLast ? Math.min(100, tagesLast(k)) : null;
                 return (React.createElement("button", { key: k,
                     onClick: onSelectDay ? () => onSelectDay(k) : undefined,
-                    className: "px-1 pt-1.5 pb-1 border-l pl-hair text-center",
+                    className: (schmal ? "px-1 py-1" : "px-1 pt-1.5 pb-1") + " border-l pl-hair text-center",
                     style: {
                         cursor: onSelectDay ? "pointer" : "default",
                         background: isSel ? hexA(surf("#191D1A", "#FFFFFF"), .06) : "transparent",
                     } },
-                    React.createElement("div", { className: "mono", style: {
-                            fontSize: 10, letterSpacing: ".06em",
-                            color: isToday ? heuteTon : "var(--muted)",
-                        } }, DAY_NAMES[(d.getDay() + 6) % 7]),
-                    /* Der heutige Tag steckt in einem gefüllten Kreis - so
-                       findet ihn das Auge, ohne die Zahlen zu lesen. */
-                    React.createElement("div", { className: "mono font-medium", style: {
-                            fontSize: 14, lineHeight: "24px",
-                            width: 24, height: 24, margin: "1px auto 0",
-                            borderRadius: "50%",
-                            background: isToday ? heuteTon : "transparent",
-                            color: isToday ? "var(--paper)" : "var(--ink)",
-                        } }, d.getDate()),
-                    /* Wie voll der Tag ist. Ohne Spur darunter: eine leere
-                       graue Rinne an sieben Tagen wäre nur Gitter. */
-                    last !== null && React.createElement("div", { style: { height: 2, marginTop: 3, borderRadius: 999 } },
-                        React.createElement("div", { className: "pl-bar", style: {
-                                width: last + "%", height: 2, borderRadius: 999,
-                                background: isToday ? heuteTon : "var(--line)",
-                            } }))));
+                    /* Am Handy flach: Wochentag und Zahl nebeneinander, kein
+                       Kreis, kein Lastbalken. Beides steht schon im Streifen
+                       darüber, der dort die ganze Woche zeigt - und
+                       sechsundzwanzig Pixel gehören lieber dem Tag. */
+                    schmal
+                        ? React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
+                            React.createElement("span", { className: "mono", style: {
+                                    fontSize: 9, letterSpacing: ".06em",
+                                    color: isToday ? heuteTon : "var(--muted)",
+                                } }, DAY_NAMES[(d.getDay() + 6) % 7]),
+                            React.createElement("span", { className: "mono font-medium", style: {
+                                    fontSize: 13, color: isToday ? heuteTon : "var(--ink)",
+                                } }, d.getDate()))
+                        : React.createElement(React.Fragment, null,
+                            React.createElement("div", { className: "mono", style: {
+                                    fontSize: 10, letterSpacing: ".06em",
+                                    color: isToday ? heuteTon : "var(--muted)",
+                                } }, DAY_NAMES[(d.getDay() + 6) % 7]),
+                            /* Der heutige Tag steckt in einem gefüllten Kreis -
+                               so findet ihn das Auge, ohne die Zahlen zu lesen. */
+                            React.createElement("div", { className: "mono font-medium", style: {
+                                    fontSize: 14, lineHeight: "24px",
+                                    width: 24, height: 24, margin: "1px auto 0",
+                                    borderRadius: "50%",
+                                    background: isToday ? heuteTon : "transparent",
+                                    color: isToday ? "var(--paper)" : "var(--ink)",
+                                } }, d.getDate()),
+                            /* Wie voll der Tag ist. Ohne Spur darunter: eine
+                               leere graue Rinne an sieben Tagen wäre nur Gitter. */
+                            last !== null && React.createElement("div", { style: { height: 2, marginTop: 3, borderRadius: 999 } },
+                                React.createElement("div", { className: "pl-bar", style: {
+                                        width: last + "%", height: 2, borderRadius: 999,
+                                        background: isToday ? heuteTon : "var(--line)",
+                                    } })))));
             }))),
         allDayRows > 0 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
             React.createElement("div", { className: "mono pl-muted flex items-center justify-end pr-1 overflow-hidden", style: { fontSize: 9, gridColumn: 1, gridRow: `1 / span ${allDayRows}` } }, compact ? "" : "ganztags"),
@@ -8442,7 +8499,12 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
         React.createElement("div", { className: "relative" },
         React.createElement("div", { className: "pl-kante pl-kante-oben" + (rand.oben ? " an" : ""), "aria-hidden": "true" }),
         React.createElement("div", { className: "pl-kante pl-kante-unten" + (rand.unten ? " an" : ""), "aria-hidden": "true" }),
-        React.createElement("div", { ref: scrollRef, className: "pl-tagscroll overflow-y-auto", onScroll: randPruefen, style: { maxHeight: fuellen ? platz : maxH } },
+        /* Am Handy bekommt das Raster gar kein eigenes Fenster mehr: Der
+           Tag steht in voller Höhe da und die Seite scrollt. Ein
+           Kästchen von 585 Pixeln, das in einer Seite scrollt, die
+           selbst scrollt, war genau das Eingequetschte daran - zwei
+           Ebenen, von denen keine den Tag ganz zeigte. */
+        React.createElement("div", { ref: scrollRef, className: "pl-tagscroll overflow-y-auto", onScroll: randPruefen, style: { maxHeight: fuellen && schmal ? "none" : fuellen ? platz : maxH } },
             React.createElement("div", { className: "grid", ref: areaRef, style: { gridTemplateColumns: tpl, touchAction: "pan-y" }, onPointerMove: onAreaMove, onPointerUp: endDrag, onPointerLeave: endDrag },
                 React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: compact, von: von, bis: bis, hoehe: height }),
                 visibleDays.map((d) => {
