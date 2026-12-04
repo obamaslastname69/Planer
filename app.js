@@ -1251,6 +1251,10 @@ function gcEtwasImWeg() {
 function gcStilleVerlaengerung() {
     if (!gcConfigured() || gcHasToken())
         return false;
+    /* Dauerhaft angemeldet gibt es nichts still zu verlängern - der
+       eigene Dienst holt den Zugang, ohne die Seite zu verlassen. */
+    if (gcDauerhaft())
+        return false;
     /* Nur dort, wo die Weiterleitung ohnehin der Weg ist. Am Rechner
        läuft die Anmeldung über ein Fenster, das ohne Zutun gar nicht
        aufgehen darf; in der eigenen Android-App führt der Weg nach
@@ -1316,6 +1320,255 @@ function gcAuthAdresse({ kennung, ziel, nonce, konto, still }) {
         p.set("prompt", "select_account");
     return "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString();
 }
+/* ── Dauerhafte Anmeldung ───────────────────────────────────
+   Die stille Verlängerung oben nimmt dem Antippen die Häufigkeit, nicht
+   den Grund: Googles Zugang gilt eine Stunde, und wenn die
+   Google-Sitzung im Gerät abläuft, steht man wieder davor.
+
+   Dauerhaft wird es nur mit einem Erneuerungsschlüssel ("refresh
+   token"). Den gibt Google aber nur gegen das Client-Geheimnis heraus,
+   und das darf nicht in diese Datei: Sie liegt offen im Netz, jeder
+   könnte es auslesen. Deshalb übernimmt der eigene Cloudflare-Dienst
+   diesen Teil - er ist der einzige Ort, an dem das Geheimnis liegt, und
+   gibt der App nur den stundenweisen Zugang heraus.
+
+   Hier bleibt also: einmal bei Google anmelden, den Code an den eigenen
+   Dienst geben, von ihm einen Geräteschlüssel bekommen. Danach holt die
+   App Zugänge ohne Fenster, ohne Weiterleitung, ohne Antippen - und das
+   auf jedem Gerät gleich, auch am Rechner und in der Android-App.
+
+   Solange in config.js keine Dienstadresse steht, bleibt alles beim
+   Alten. Dann greift bloß die stille Verlängerung. */
+const GC_GERAET_KEY = "planer:gcgeraet";
+const GC_VERIFIER_KEY = "planer:gcpruefwort";
+/* Der eigene Dienst. Bewusst eine EIGENE Einstellung und nicht die
+   Push-Adresse mitbenutzt, obwohl dort derselbe Worker läuft: Sonst
+   schaltete dieses Update den neuen Weg sofort überall ein - auch dort,
+   wo der Worker noch die alte Fassung ohne /kalender/... ausliefert, und
+   dann ginge die Anmeldung gar nicht mehr. So bleibt alles beim Alten,
+   bis die Adresse in config.js eingetragen ist. */
+function gcDienst() {
+    try {
+        const a = (typeof window !== "undefined" && window.PLANER_AUTH_URL) || "";
+        return String(a).replace(/\/+$/, "");
+    }
+    catch (e) {
+        return "";
+    }
+}
+function gcGeraet() {
+    try {
+        return localStorage.getItem(GC_GERAET_KEY) || "";
+    }
+    catch (e) {
+        return "";
+    }
+}
+function gcGeraetMerken(schluessel) {
+    try {
+        localStorage.setItem(GC_GERAET_KEY, String(schluessel));
+    }
+    catch (e) { }
+}
+function gcGeraetVergessen() {
+    try {
+        localStorage.removeItem(GC_GERAET_KEY);
+    }
+    catch (e) { }
+}
+/* Ist dieses Gerät dauerhaft angemeldet? Dann braucht es nie wieder ein
+   Fenster - nur noch einen Anruf beim eigenen Dienst. */
+const gcDauerhaft = () => !!gcGeraet() && !!gcDienst();
+/* Lohnt der dauerhafte Weg überhaupt? Ohne Dienst nicht. */
+const gcDauerhaftMoeglich = () => !!gcDienst() && gcConfigured();
+function gcB64url(bytes) {
+    const a = new Uint8Array(bytes);
+    let s = "";
+    for (let i = 0; i < a.length; i++)
+        s += String.fromCharCode(a[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+/* PKCE: Die Seite denkt sich ein Geheimwort aus, schickt nur dessen
+   Abdruck zu Google und das Wort selbst an den eigenen Dienst. Der Code
+   von Google steht danach in der Adresszeile - fängt ihn jemand dort ab
+   (Verlauf, Serverprotokoll, Blick über die Schulter), kann er ohne das
+   Geheimwort nichts damit anfangen. */
+function gcVerifierNeu() {
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    return gcB64url(b);
+}
+async function gcPruefwert(verifier) {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(verifier)));
+    return gcB64url(hash);
+}
+/* Die Adresse für die einmalige Anmeldung auf dem dauerhaften Weg */
+function gcCodeAdresse({ kennung, ziel, nonce, konto, pruefwert }) {
+    const p = new URLSearchParams({
+        client_id: kennung,
+        redirect_uri: ziel,
+        response_type: "code",
+        scope: GC_SCOPE,
+        state: nonce,
+        /* Ohne offline schickt Google keinen Erneuerungsschlüssel mit */
+        access_type: "offline",
+        /* Und ohne consent auch nicht: Google gibt ihn nur heraus, wenn
+           die Erlaubnis in diesem Moment erteilt wird. Gilt sie schon,
+           kommt stillschweigend bloß ein stündlicher Zugang zurück - die
+           Dauerhaftigkeit wäre still dahin, ohne Fehlermeldung. Einmal
+           bestätigen, dafür nie wieder. */
+        prompt: "consent",
+        code_challenge: pruefwert,
+        code_challenge_method: "S256",
+        include_granted_scopes: "true",
+    });
+    if (konto)
+        p.set("login_hint", konto);
+    return "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString();
+}
+/* Was in der Adresse steckt, wenn Google mit einem Code zurückkommt.
+   Beim Code-Weg steht er in der Abfrage (?code=...); über die
+   Android-App kommt er im Adresszusatz (#code=...) an, weil der Umweg
+   durch den Browser nur den mitnehmen kann. Beides also ansehen. */
+function gcCodeLesen(search, hash) {
+    const teile = [
+        String(search || "").replace(/^\?/, ""),
+        String(hash || "").replace(/^#/, ""),
+    ];
+    for (const roh of teile) {
+        if (!roh)
+            continue;
+        let f;
+        try {
+            f = new URLSearchParams(roh);
+        }
+        catch (e) {
+            continue;
+        }
+        const code = f.get("code");
+        if (code)
+            return { art: "code", code: code, state: f.get("state") || "" };
+        const fehler = f.get("error");
+        if (fehler)
+            return { art: "fehler", fehler: fehler, state: f.get("state") || "" };
+    }
+    return { art: "nichts" };
+}
+/* Die einmalige Anmeldung auf dem dauerhaften Weg. Verlässt die Seite,
+   deshalb gibt es danach nichts mehr zu tun. */
+async function gcStarteDauerhaft(absicht) {
+    const nonce = uid() + uid();
+    const verifier = gcVerifierNeu();
+    let pruefwert;
+    try {
+        pruefwert = await gcPruefwert(verifier);
+    }
+    catch (e) {
+        /* Ohne crypto.subtle (sehr alter Browser, unverschlüsselte
+           Verbindung) geht der dauerhafte Weg nicht. Dann lieber den
+           alten nehmen als gar keinen. */
+        protokoll("dauerhaft nicht möglich", { grund: String((e && e.message) || e) });
+        gcStarteWeiterleitung(absicht);
+        return;
+    }
+    /* Das Geheimwort muss das Verlassen der Seite überdauern - erst nach
+       der Rückkehr wird es gebraucht. */
+    try {
+        localStorage.setItem(GC_REDIRECT_KEY, JSON.stringify({
+            nonce: nonce, absicht: absicht || "", zeit: Date.now(),
+            still: false, dauerhaft: true,
+        }));
+        localStorage.setItem(GC_VERIFIER_KEY, verifier);
+    }
+    catch (e) { }
+    protokoll("gehe zu Google (dauerhaft)", { zieladresse: gcRedirectUri(), kennung: nonce.slice(0, 6) });
+    location.href = gcCodeAdresse({
+        kennung: GOOGLE_CLIENT_ID, ziel: gcRedirectUri(),
+        nonce: nonce, konto: gcKonto(), pruefwert: pruefwert,
+    });
+}
+/* Den Code bei Google gegen einen Dauerzugang tauschen - über den
+   eigenen Dienst, denn nur dort liegt das Client-Geheimnis. */
+async function gcCodeEinloesen(code, verifier, ziel) {
+    const antwort = await fetch(gcDienst() + "/kalender/tausch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: code, verifier: verifier, ziel: ziel }),
+    });
+    const daten = await antwort.json().catch(() => ({}));
+    if (!antwort.ok || !daten.ok || !daten.geraet || !daten.token) {
+        const grund = daten.grund || ("Status " + antwort.status);
+        protokoll("Dauerzugang gescheitert", { grund: grund });
+        throw new Error(gcDauerGrund(grund));
+    }
+    gcGeraetMerken(daten.geraet);
+    gcStoreToken(daten.token, daten.gueltig);
+    protokoll("Dauerzugang eingerichtet");
+    return gcToken;
+}
+/* Frischen stündlichen Zugang holen. Das ist der Schritt, der das
+   Antippen ersetzt - kein Fenster, keine Weiterleitung, nur ein Anruf. */
+async function gcFrischesToken() {
+    const antwort = await fetch(gcDienst() + "/kalender/frisch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ geraet: gcGeraet() }),
+    });
+    const daten = await antwort.json().catch(() => ({}));
+    if (antwort.status === 401 || daten.grund === "neu_anmelden") {
+        /* Der Erneuerungsschlüssel gilt nicht mehr. Ihn hier zu
+           vergessen ist wichtig: Sonst versucht die App es bei jedem
+           Abgleich weiter und käme nie zur gewöhnlichen Anmeldung. */
+        gcGeraetVergessen();
+        protokoll("Dauerzugang abgelaufen");
+        throw new Error("Dauerzugang abgelaufen — einmal neu anmelden");
+    }
+    if (!antwort.ok || !daten.ok || !daten.token) {
+        const grund = daten.grund || ("Status " + antwort.status);
+        protokoll("Dauerzugang stockt", { grund: grund });
+        throw new Error(gcDauerGrund(grund));
+    }
+    gcStoreToken(daten.token, daten.gueltig);
+    return gcToken;
+}
+/* Aus dem knappen Wort des Dienstes einen Satz machen, mit dem sich
+   etwas anfangen lässt. */
+function gcDauerGrund(grund) {
+    const g = String(grund || "");
+    if (g === "kein_geheimnis")
+        return "Im eigenen Dienst fehlt das Google-Client-Geheimnis — siehe push-worker/ANLEITUNG.md";
+    if (g === "kein_dauerzugang")
+        return "Google gab keinen Dauerzugang heraus — Erlaubnis einmal unter myaccount.google.com entziehen und neu anmelden";
+    if (g === "ziel_unzulaessig")
+        return "Der eigene Dienst hat die Rückadresse abgelehnt";
+    if (g === "invalid_grant")
+        return "Google hat den Code abgelehnt — bitte noch einmal anmelden";
+    if (g === "google_nicht_erreichbar")
+        return "Der eigene Dienst erreicht Google nicht";
+    return "Dauerzugang: " + g;
+}
+/* Den Dauerzugang hergeben: hier vergessen und bei Google widerrufen.
+   Läuft absichtlich ins Leere, wenn der Dienst nicht antwortet - das
+   Vergessen auf dem Gerät darf davon nicht abhängen. */
+function gcDauerzugangAufgeben() {
+    const geraet = gcGeraet();
+    gcGeraetVergessen();
+    if (!geraet || !gcDienst())
+        return;
+    try {
+        fetch(gcDienst() + "/kalender/abmelden", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ geraet: geraet }),
+            keepalive: true,
+        }).catch(() => { });
+    }
+    catch (e) { }
+    protokoll("Dauerzugang aufgegeben");
+}
+/* Läuft gerade ein Tausch? Dann warten alle Anfragen darauf, statt eine
+   zweite Anmeldung anzustoßen. */
+let gcTauschLaeuft = null;
 /* Was die App nach der Rückkehr noch erledigen soll */
 let gcAbsichtNachRueckkehr = "";
 /* Was gerade läuft, wenn eine Anmeldung nötig wird — wird über die
@@ -1331,6 +1584,80 @@ let gcWunschNachRueckkehr = "";
             alsApp: inPlanerApp(),
             tokenInAdresse: location.hash.indexOf("access_token") > -1,
         });
+        /* ── Rückkehr vom dauerhaften Weg ──────────────────
+           Google schickt hier keinen Zugang, sondern einen Code. Der ist
+           allein nichts wert; erst der eigene Dienst macht daraus einen
+           Dauerzugang, weil nur dort das Client-Geheimnis liegt. */
+        const codeAntwort = gcCodeLesen(location.search, location.hash);
+        if (codeAntwort.art !== "nichts") {
+            let merk = null;
+            try {
+                merk = JSON.parse(localStorage.getItem(GC_REDIRECT_KEY) || "null");
+            }
+            catch (e) { }
+            if (merk && merk.zeit && Date.now() - merk.zeit > 10 * 60000)
+                merk = null;
+            /* Nur das Eigene behandeln. Ein #error= aus dem alten Weg
+               gehört weiter unten hin, sonst nehmen wir ihm die Meldung weg. */
+            if (merk && merk.dauerhaft) {
+                let verifier = "";
+                try {
+                    verifier = localStorage.getItem(GC_VERIFIER_KEY) || "";
+                }
+                catch (e) { }
+                /* Adresse sofort säubern - der Code hat in keinem Verlauf
+                   etwas zu suchen, auch wenn er nur einmal gilt. */
+                try {
+                    history.replaceState(null, "", location.pathname);
+                }
+                catch (e) { }
+                try {
+                    localStorage.removeItem(GC_REDIRECT_KEY);
+                    localStorage.removeItem(GC_VERIFIER_KEY);
+                }
+                catch (e) { }
+                protokoll("Rückkehr (dauerhaft)", {
+                    art: codeAntwort.art,
+                    kennungPasst: merk.nonce === codeAntwort.state,
+                    geheimwortDa: !!verifier,
+                });
+                if (codeAntwort.art === "fehler") {
+                    gcRueckkehrHinweis = "Google hat die dauerhafte Anmeldung abgelehnt ("
+                        + codeAntwort.fehler + ")";
+                    return;
+                }
+                if (merk.nonce !== codeAntwort.state || !verifier) {
+                    gcRueckkehrHinweis = verifier
+                        ? "Anmeldung kam zurück, aber die Kennung passte nicht"
+                        : "Anmeldung kam zurück, aber das Geheimwort dazu fehlte";
+                    protokoll("Code ABGEWIESEN", { grund: gcRueckkehrHinweis });
+                    return;
+                }
+                /* Der Tausch braucht das Netz und damit Zeit. Die Seite
+                   wartet nicht darauf, sondern merkt sich das Versprechen -
+                   gcAuth hängt sich daran, statt eine zweite Anmeldung
+                   anzustoßen. */
+                gcAbsichtNachRueckkehr = merk.absicht || "";
+                gcTauschLaeuft = gcCodeEinloesen(codeAntwort.code, verifier, gcRedirectUri());
+                gcTauschLaeuft.catch((e) => {
+                    gcRueckkehrHinweis = String((e && e.message) || e);
+                });
+                return;
+            }
+            /* Ein Code ohne Merker: Das ist der Umweg durch den Browser,
+               während die Anfrage aus der Android-App kam. Dort liegt der
+               Merker, also muss der Code dorthin. */
+            if (codeAntwort.art === "code" && !merk && !inPlanerApp()) {
+                try {
+                    history.replaceState(null, "", location.pathname);
+                }
+                catch (e) { }
+                protokoll("reiche Code an die App weiter (planer://)");
+                location.href = "planer://auth#code=" + encodeURIComponent(codeAntwort.code)
+                    + "&state=" + encodeURIComponent(codeAntwort.state);
+                return;
+            }
+        }
         /* Google kann statt eines Zugangs auch einen Fehler zurückschicken -
            bei einer stillen Verlängerung ist das sogar der normale
            Ausgang, wenn die Google-Sitzung im Gerät abgelaufen ist.
@@ -1461,6 +1788,28 @@ function gcAuth(silent) {
         return Promise.resolve(gcToken);
     if (gcAuthLaufend)
         return gcAuthLaufend;
+    /* Ein Tausch von der Rückkehr her läuft noch - daran anhängen,
+       statt eine zweite Anmeldung anzustoßen. */
+    if (gcTauschLaeuft) {
+        const laufend = gcTauschLaeuft;
+        gcTauschLaeuft = null;
+        gcAuthLaufend = laufend;
+        const fertig = () => { gcAuthLaufend = null; };
+        laufend.then(fertig, fertig);
+        return laufend;
+    }
+    /* Dauerhaft angemeldet: Der eigene Dienst holt den frischen Zugang.
+       Kein Fenster, keine Weiterleitung, nichts anzutippen - und auf
+       jedem Gerät derselbe Weg. Schlägt es fehl, weil der
+       Erneuerungsschlüssel nicht mehr gilt, hat gcFrischesToken den
+       Geräteschlüssel schon vergessen; dann greift beim nächsten Versuch
+       wieder die gewöhnliche Anmeldung. */
+    if (gcDauerhaft()) {
+        gcAuthLaufend = gcFrischesToken();
+        const fertig = () => { gcAuthLaufend = null; };
+        gcAuthLaufend.then(fertig, fertig);
+        return gcAuthLaufend;
+    }
     gcAuthLaufend = new Promise((resolve, reject) => {
         if (!gcConfigured())
             return reject(new Error("keine Client-ID hinterlegt"));
@@ -1470,9 +1819,21 @@ function gcAuth(silent) {
            käme dort nie zurück. Die Seite verlässt den Planer, das Versprechen
            bleibt also offen; nach der Rückkehr geht es von vorn weiter. */
         protokoll("Anmeldung nötig", {
-            weg: gcBrauchtWeiterleitung() ? "Weiterleitung" : "Popup",
+            weg: gcDauerhaftMoeglich() ? "dauerhaft"
+                : gcBrauchtWeiterleitung() ? "Weiterleitung" : "Popup",
             alsApp: inPlanerApp(), android: istAndroid(),
         });
+        /* Steht ein eigener Dienst bereit, lohnt das Fenster nicht mehr:
+           Diese eine Anmeldung soll die letzte sein. Sie läuft über eine
+           Weiterleitung, auch am Rechner - dafür ist danach nie wieder
+           etwas anzutippen, und das Popup entfällt für immer. */
+        if (gcDauerhaftMoeglich()) {
+            gcStarteDauerhaft(gcWunschNachRueckkehr);
+            if (inPlanerApp()) {
+                setTimeout(() => reject(new Error("Anmeldung im Browser geöffnet — komm danach hierher zurück")), 1500);
+            }
+            return;
+        }
         if (gcBrauchtWeiterleitung()) {
             gcStarteWeiterleitung(gcWunschNachRueckkehr);
             /* Im Browser verlässt die Seite jetzt den Planer - dort bleibt
@@ -5177,12 +5538,15 @@ function PlannerApp() {
             gcRueckkehrHinweis = "";
             return;
         }
-        if (!gcHasToken()) {
+        if (!gcHasToken() && !gcDauerhaft() && !gcTauschLaeuft) {
             /* Der Google-Zugang gilt nur eine Stunde. Zuerst der stille
                Versuch: Meist lässt Google ihn ohne jede Rückfrage
                erneuern, und dann ist von der ganzen Anmelderei nichts zu
                sehen. Die Seite geht dabei kurz zu Google - danach ist sie
-               wieder hier und gleicht ab. */
+               wieder hier und gleicht ab.
+               Ist das Gerät dauerhaft angemeldet, erledigt das ohnehin
+               der eigene Dienst im Abgleich weiter unten - dann ist hier
+               nichts zu melden und nichts anzutippen. */
             if (gcStilleVerlaengerung()) {
                 setCloud({ state: "busy", msg: "Abgleich wird aufgeweckt …" });
                 return;
@@ -5212,12 +5576,14 @@ function PlannerApp() {
         const versuch = (gradeZurueck) => {
             if (document.visibilityState !== "visible")
                 return;
-            if (!gcHasToken()) {
+            if (!gcHasToken() && !gcDauerhaft()) {
                 /* Kommt die App gerade nach vorne, erst still verlängern
                    versuchen - eine App, die tagelang im Speicher liegt,
                    lädt sonst nie neu und bliebe ewig im Schlafzustand.
                    Nur in diesem Moment, nicht aus dem Takt heraus: Ein
-                   Neuladen mitten im Lesen wäre ein Übergriff. */
+                   Neuladen mitten im Lesen wäre ein Übergriff.
+                   Dauerhaft angemeldet braucht es das alles nicht - der
+                   Abgleich holt sich den Zugang selbst. */
                 if (gradeZurueck === true && gcStilleVerlaengerung()) {
                     setCloud({ state: "busy", msg: "Abgleich wird aufgeweckt …" });
                     return;
@@ -6039,6 +6405,11 @@ function PlannerApp() {
             onAbgleich: () => syncCloud(false),
             onLaden: cloudLaden, onSichern: cloudSpeichern,
             onKonto: () => {
+                /* Auch den Dauerzugang weggeben, und zwar bei Google
+                   selbst: Nur hier zu vergessen hieße, dass der
+                   Erneuerungsschlüssel im eigenen Dienst weiterläge und
+                   die Erlaubnis bei Google weiter stünde. */
+                gcDauerzugangAufgeben();
                 gcKontoVergessen(); gcClearToken(); setKontoName("");
                 setCloud({ state: "idle", msg: "Konto vergessen — beim nächsten Abgleich neu wählen" });
             },

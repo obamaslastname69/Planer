@@ -17,5 +17,14 @@ id = "HIER_DIE_ID_EINTRAGEN"
 VAPID_PUBLIC = "BOIKB_JD4m1QY-f_7I8TGkAmJawcnwRxkhhXU5f9v87FbjBpThJZk6qonvJIjl5pmlOnDPdHz4Jhmbxg1H4yRJE"
 VAPID_SUBJECT = "mailto:harrerjonathan49@gmail.com"
 
+# Für die dauerhafte Google-Anmeldung. Die Client-ID ist nicht geheim —
+# sie steht ohnehin in config.js und damit offen im Netz.
+GOOGLE_CLIENT_ID = "746363255529-a67p9oi92lhi73q5e4u4abkucbcj8lcu.apps.googleusercontent.com"
+
 # Der PRIVATE Schlüssel gehört NICHT in diese Datei, sondern als Secret:
 #   npx wrangler secret put VAPID_JWK
+#
+# Und das Client-Geheimnis von Google ebenso. Es ist der Grund, warum es
+# diesen Dienst überhaupt gibt: Mit ihm allein lässt sich ein Dauerzugang
+# zum Kalender erneuern, in einer Webseite wäre es für jeden lesbar.
+#   npx wrangler secret put GOOGLE_CLIENT_SECRET

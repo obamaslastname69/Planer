@@ -349,6 +349,82 @@ window.PLANER_CLIENT_ID = "";
       && !gcDarfStill(lage({ konto: "" })),
     "die Adresse bliebe still, aber gcDarfStill lässt es gar nicht erst zu");
 
+  /* ── Dauerhafte Anmeldung ──
+     Der stille Weg nimmt dem Antippen die Häufigkeit, nicht den Grund.
+     Dauerhaft wird es erst mit einem Erneuerungsschlüssel von Google -
+     und an dieser Adresse hängen zwei Wörter, ohne die Google gar
+     keinen herausgibt: access_type=offline und prompt=consent. Fehlt
+     eines, kommt stillschweigend bloß ein stündlicher Zugang zurück,
+     ohne Fehlermeldung, und die ganze Übung wäre umsonst. */
+  gruppe("Google — dauerhafte Anmeldung");
+  var dauer = (zusatz) => new URL(gcCodeAdresse(Object.assign({
+    kennung: "123-abc.apps.googleusercontent.com",
+    ziel: "https://beispiel.test/", nonce: "n123",
+    konto: "wer@example.com", pruefwert: "abcdef123",
+  }, zusatz)));
+  var dfrage = (zusatz) => dauer(zusatz).searchParams;
+
+  gleich("die Anfrage geht an Google", dauer().origin, "https://accounts.google.com");
+  gleich("diesmal ein Code, kein Zugang — nur der lässt sich eintauschen",
+    dfrage().get("response_type"), "code");
+  gleich("offline: sonst schickt Google keinen Erneuerungsschlüssel",
+    dfrage().get("access_type"), "offline");
+  gleich("consent: sonst gibt Google ihn beim zweiten Mal nicht mehr heraus",
+    dfrage().get("prompt"), "consent");
+  gleich("der Abdruck des Geheimworts geht mit",
+    dfrage().get("code_challenge"), "abcdef123");
+  gleich("und zwar als SHA-256", dfrage().get("code_challenge_method"), "S256");
+  gleich("das Geheimwort selbst niemals", dfrage().get("code_verifier"), null);
+  gleich("die Kennung geht mit", dfrage().get("state"), "n123");
+  gleich("die Rückadresse stimmt",
+    dfrage().get("redirect_uri"), "https://beispiel.test/");
+  pruefe("der Kalenderzugriff ist dabei",
+    (dfrage().get("scope") || "").includes("calendar"));
+  pruefe("das Client-Geheimnis steht nirgends in der Adresse",
+    !dauer().search.includes("client_secret"),
+    "es liegt ausschließlich im eigenen Dienst — sonst wäre es öffentlich");
+
+  /* Das Geheimwort und sein Abdruck */
+  pruefe("zwei Geheimworte sind nie gleich",
+    gcVerifierNeu() !== gcVerifierNeu());
+  pruefe("lang genug, um nicht erratbar zu sein",
+    gcVerifierNeu().length >= 43, "PKCE verlangt mindestens 43 Zeichen");
+  pruefe("und nur Zeichen, die in einer Adresse unverändert bleiben",
+    /^[A-Za-z0-9_-]+$/.test(gcVerifierNeu()));
+
+  /* Rückkehr mit Code — der steht beim Code-Weg in der Abfrage, über
+     die Android-App aber im Adresszusatz. Beides muss ankommen. */
+  gleich("ein Code in der Abfrage wird erkannt",
+    gcCodeLesen("?code=4/abc&state=xy").art, "code");
+  gleich("samt Code", gcCodeLesen("?code=4/abc&state=xy").code, "4/abc");
+  gleich("und Kennung", gcCodeLesen("?code=4/abc&state=xy").state, "xy");
+  gleich("ein Code im Adresszusatz auch — so kommt er aus der App",
+    gcCodeLesen("", "#code=4/abc&state=xy").code, "4/abc");
+  gleich("ein Fehler statt Code wird als Fehler erkannt",
+    gcCodeLesen("?error=access_denied&state=xy").art, "fehler");
+  gleich("und benannt",
+    gcCodeLesen("?error=access_denied&state=xy").fehler, "access_denied");
+  gleich("eine leere Adresse ist nichts", gcCodeLesen("", "").art, "nichts");
+  gleich("die gewöhnliche Adresse der App ist nichts",
+    gcCodeLesen("?r=12345", "#bereich=woche").art, "nichts");
+  gleich("ein Zugang aus dem alten Weg ist hier nichts — der gehört woandershin",
+    gcCodeLesen("", "#access_token=abc&state=xy").art, "nichts");
+
+  /* Ohne Dienstadresse in config.js darf sich nichts ändern. Das ist die
+     Sicherung dieses Updates: Ein Worker in der alten Fassung kennt
+     /kalender/... nicht, und dann ginge die Anmeldung gar nicht mehr. */
+  pruefe("ohne eingetragenen Dienst bleibt alles beim Alten",
+    !gcDienst() && !gcDauerhaftMoeglich() && !gcDauerhaft(),
+    "test.html setzt PLANER_AUTH_URL nicht");
+
+  /* Aus dem knappen Wort des Dienstes muss ein brauchbarer Satz werden */
+  pruefe("ein fehlendes Geheimnis wird erklärt, nicht nur gemeldet",
+    gcDauerGrund("kein_geheimnis").includes("ANLEITUNG"));
+  pruefe("auch ein fehlender Dauerzugang",
+    gcDauerGrund("kein_dauerzugang").includes("myaccount.google.com"));
+  pruefe("und Unbekanntes bleibt wenigstens lesbar",
+    gcDauerGrund("irgendwas_neues").includes("irgendwas_neues"));
+
   /* ── Wie viele Spalten passen nebeneinander? ──
      Am Handy sind fünf Spalten 62 Pixel breit — da steht in keinem
      Termin mehr etwas Lesbares. Drei sind es deshalb dort. */
@@ -1560,22 +1636,53 @@ window.PLANER_CLIENT_ID = "";
   gleich("ein Gerät ohne Schachstand löscht nichts",
     zusammenfuehren(handy, { updatedAt: 3000 }).schach.erledigt.slice().sort(function (x, y) { return x - y; }), [1, 2, 3]);
 
-  /* ── Ausgabe ── */
-  var html = "";
-  gruppen.forEach(function (g) {
-    html += '<div class="gruppe">' + g.name + "</div>";
-    g.faelle.forEach(function (f) {
-      html += '<div class="fall ' + (f.ok ? "ok" : "weg") + '">' + f.was + "</div>";
-      if (!f.ok && f.detail) html += '<div class="detail">' + f.detail + "</div>";
+  /* ── Ausgabe ──
+     Steht in einer Funktion, weil ein paar Prüfungen auf das Netz der
+     Krypto-Bibliothek warten müssen und erst danach fertig sind. Die
+     Seite zeigt also zuerst alles Sofortige und ergänzt den Rest. */
+  function ausgeben() {
+    var html = "";
+    gruppen.forEach(function (g) {
+      html += '<div class="gruppe">' + g.name + "</div>";
+      g.faelle.forEach(function (f) {
+        html += '<div class="fall ' + (f.ok ? "ok" : "weg") + '">' + f.was + "</div>";
+        if (!f.ok && f.detail) html += '<div class="detail">' + f.detail + "</div>";
+      });
     });
-  });
-  document.getElementById("ausgabe").innerHTML = html;
-  var kopf = document.getElementById("kopf");
-  kopf.className = schlecht === 0 ? "gut" : "schlecht";
-  kopf.textContent = schlecht === 0
-    ? "Alles in Ordnung — " + gut + " Prüfungen bestanden."
-    : schlecht + " von " + (gut + schlecht) + " Prüfungen fehlgeschlagen.";
-  document.title = (schlecht === 0 ? "OK" : "FEHLER") + " — Planer Selbsttest";
+    document.getElementById("ausgabe").innerHTML = html;
+    var kopf = document.getElementById("kopf");
+    kopf.className = schlecht === 0 ? "gut" : "schlecht";
+    kopf.textContent = schlecht === 0
+      ? "Alles in Ordnung — " + gut + " Prüfungen bestanden."
+      : schlecht + " von " + (gut + schlecht) + " Prüfungen fehlgeschlagen.";
+    document.title = (schlecht === 0 ? "OK" : "FEHLER") + " — Planer Selbsttest";
+  }
+  ausgeben();
+
+  /* ── Der Abdruck des Geheimworts (PKCE) ──
+     Hier steht das Beispiel aus RFC 7636 Anhang B. Das ist die einzige
+     Prüfung, die den Abdruck wirklich belegt: Rechnet die Funktion
+     falsch, lehnt Google jeden Tausch ab - und das fiele erst am
+     echten Konto auf, mit nichts als "invalid_grant" in der Hand. */
+  gruppe("Google — Abdruck des Geheimworts");
+  (async function () {
+    /* aktuell zeigt schon auf diese Gruppe, und nach dem Durchlauf oben
+       rührt sie niemand mehr an - es ist die letzte. */
+    try {
+      gleich("das Beispiel aus RFC 7636 stimmt auf das Zeichen",
+        await gcPruefwert("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+      pruefe("ohne Polsterzeichen — die gehören in keine Adresse",
+        !(await gcPruefwert("irgendwas")).includes("="));
+      pruefe("gleiches Wort, gleicher Abdruck",
+        (await gcPruefwert("abc")) === (await gcPruefwert("abc")));
+      pruefe("anderes Wort, anderer Abdruck",
+        (await gcPruefwert("abc")) !== (await gcPruefwert("abd")));
+    } catch (e) {
+      pruefe("der Abdruck lässt sich berechnen", false, String(e && e.message || e));
+    }
+    ausgeben();
+  })();
 })();
 </script>
 </body>

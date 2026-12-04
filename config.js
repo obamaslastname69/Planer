@@ -31,4 +31,18 @@ window.PLANER_EXTRA_CALENDARS = [
    nennt (Form: https://planer-push.DEINNAME.workers.dev). Solange sie leer
    ist, bleibt alles beim Alten: Hinweise nur bei geöffneter App. */
 window.PLANER_PUSH_URL = "https://planer-push.harrerjonathan49.workers.dev";
+
+/* Dauerhafte Google-Anmeldung — Schluss mit dem Antippen bei jedem Öffnen.
+   Googles Zugang gilt eine Stunde. Dauerhaft wird er nur über einen
+   Erneuerungsschlüssel, und den gibt Google nur gegen das Client-Geheimnis
+   heraus. Das darf nicht hier stehen: Diese Datei liegt offen im Netz.
+   Deshalb übernimmt der eigene Dienst diesen Schritt.
+
+   Trage hier dieselbe Adresse wie oben ein, SOBALD der Worker in der
+   neuen Fassung läuft und das Geheimnis dort hinterlegt ist —
+   Schritt für Schritt in push-worker/ANLEITUNG.md unter
+   "Dauerhafte Anmeldung". Vorher leer lassen: Solange sie leer ist,
+   bleibt alles beim Alten.
+   window.PLANER_AUTH_URL = "https://planer-push.harrerjonathan49.workers.dev"; */
+window.PLANER_AUTH_URL = "";
 window.PLANER_PUSH_KEY = "BOIKB_JD4m1QY-f_7I8TGkAmJawcnwRxkhhXU5f9v87FbjBpThJZk6qonvJIjl5pmlOnDPdHz4Jhmbxg1H4yRJE";

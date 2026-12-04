@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Push-Dienst — Selbsttest</title>
+<style>
+  body{background:#E4E6E1;color:#191D1A;font-family:ui-monospace,'IBM Plex Mono',monospace;
+    font-size:13px;margin:0;padding:20px;line-height:1.5;}
+  h1{font-size:16px;margin:0 0 4px;}
+  .hinweis{color:#6F7A72;margin:0 0 16px;max-width:66ch;}
+  #kopf{padding:10px 14px;border-radius:6px;margin-bottom:14px;font-weight:600;}
+  .gut{background:#D7E8DF;border:1px solid #1E6E5A;color:#12503F;}
+  .schlecht{background:#F2DADF;border:1px solid #A03A5E;color:#7A2844;}
+  .gruppe{margin:14px 0 6px;font-weight:600;border-bottom:1px solid #C8CCC5;padding-bottom:3px;}
+  .fall{padding:2px 0 2px 18px;position:relative;}
+  .fall.ok::before{content:"✓";position:absolute;left:0;color:#1E6E5A;}
+  .fall.weg::before{content:"✕";position:absolute;left:0;color:#A03A5E;}
+  .fall.weg{color:#7A2844;}
+  .detail{color:#6F7A72;padding-left:18px;white-space:pre-wrap;}
+</style>
+</head>
+<body>
+<h1>Push-Dienst — Selbsttest</h1>
+<p class="hinweis">Prüft <b>worker.js</b> — vor allem die dauerhafte
+Google-Anmeldung. Speicher und Google sind dabei nachgebaut: Es wird
+<b>nichts</b> ins Netz geschickt, kein echtes Konto angefasst und kein
+Schlüssel gebraucht. Die Seite muss über den lokalen Server geöffnet
+werden (<code>http://localhost:8765/push-worker/selbsttest.html</code>),
+nicht per Doppelklick — ein Modul lässt sich nicht aus einer Datei laden.</p>
+<div id="kopf">läuft…</div>
+<div id="ausgabe"></div>
+
+<script type="module">
+let gruppen = [], aktuell = null, gut = 0, schlecht = 0;
+function gruppe(name) { aktuell = { name, faelle: [] }; gruppen.push(aktuell); }
+function pruefe(was, bedingung, detail) {
+  const ok = !!bedingung;
+  aktuell.faelle.push({ was, ok, detail: ok ? "" : (detail || "") });
+  ok ? gut++ : schlecht++;
+}
+function gleich(was, ist, soll) {
+  pruefe(was, JSON.stringify(ist) === JSON.stringify(soll),
+    "erwartet " + JSON.stringify(soll) + ", bekommen " + JSON.stringify(ist));
+}
+function ausgeben() {
+  let html = "";
+  for (const g of gruppen) {
+    html += '<div class="gruppe">' + g.name + "</div>";
+    for (const f of g.faelle) {
+      html += '<div class="fall ' + (f.ok ? "ok" : "weg") + '">' + f.was + "</div>";
+      if (!f.ok && f.detail) html += '<div class="detail">' + f.detail + "</div>";
+    }
+  }
+  document.getElementById("ausgabe").innerHTML = html;
+  const kopf = document.getElementById("kopf");
+  kopf.className = schlecht === 0 ? "gut" : "schlecht";
+  kopf.textContent = schlecht === 0
+    ? "Alles in Ordnung — " + gut + " Prüfungen bestanden."
+    : schlecht + " von " + (gut + schlecht) + " Prüfungen fehlgeschlagen.";
+  document.title = (schlecht === 0 ? "OK" : "FEHLER") + " — Push-Dienst Selbsttest";
+}
+
+/* ── Nachgebauter Speicher ──
+   Cloudflares KV, soweit der Worker es braucht. list() liefert die
+   Namen samt metadata, denn danach entscheidet sich, welches Gerät
+   beim Platzmachen weichen muss. */
+function speicherNeu() {
+  const m = new Map();
+  return {
+    _m: m,
+    async get(k) { const e = m.get(k); return e ? e.wert : null; },
+    async put(k, wert, opts) { m.set(k, { wert, metadata: (opts && opts.metadata) || null }); },
+    async delete(k) { m.delete(k); },
+    async list(opts) {
+      const prefix = (opts && opts.prefix) || "";
+      return {
+        keys: [...m.entries()]
+          .filter(([k]) => k.startsWith(prefix))
+          .map(([k, e]) => ({ name: k, metadata: e.metadata })),
+      };
+    },
+  };
+}
+
+/* ── Nachgebautes Google ──
+   Merkt sich, was der Worker geschickt hat, und antwortet, was der
+   jeweilige Fall braucht. */
+let googleGesehen = [];
+let googleAntwort = { status: 200, daten: {} };
+const echtesFetch = window.fetch.bind(window);
+window.fetch = async function (ziel, opts) {
+  const url = String(ziel && ziel.url ? ziel.url : ziel);
+  if (url.includes("oauth2.googleapis.com")) {
+    const felder = {};
+    for (const [k, v] of new URLSearchParams(String((opts && opts.body) || "")))
+      felder[k] = v;
+    googleGesehen.push({ url, felder });
+    return new Response(JSON.stringify(googleAntwort.daten),
+      { status: googleAntwort.status, headers: { "content-type": "application/json" } });
+  }
+  return echtesFetch(ziel, opts);
+};
+
+const env0 = () => ({
+  PLANER: speicherNeu(),
+  GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.com",
+  GOOGLE_CLIENT_SECRET: "GEHEIM-nur-im-Dienst",
+  VAPID_PUBLIC: "B-test",
+  VAPID_JWK: "{}",
+});
+
+const worker = (await import("./worker.js?v=" + Date.now())).default;
+
+async function ruf(pfad, rumpf, env, methode) {
+  const anfrage = new Request("https://planer-push.test" + pfad, {
+    method: methode || (rumpf === undefined ? "GET" : "POST"),
+    headers: { "content-type": "application/json" },
+    body: rumpf === undefined ? undefined : JSON.stringify(rumpf),
+  });
+  const antwort = await worker.fetch(anfrage, env);
+  const text = await antwort.text();
+  let daten = null;
+  try { daten = JSON.parse(text); } catch (e) { }
+  return { status: antwort.status, daten, text };
+}
+const geraeteImSpeicher = async (env) =>
+  (await env.PLANER.list({ prefix: "g:" })).keys.map((k) => k.name);
+
+/* ════════════════════════════════════════════════════════ */
+
+/* ── Eintauschen ──
+   Hier wird aus dem Code von Google ein Dauerzugang. Der Schritt ist
+   der einzige, der ohne eigenen Schlüssel auskommt: Wer einen gültigen
+   Code hat, hat gerade selbst seine Erlaubnis gegeben. */
+gruppe("Dauerzugang — eintauschen");
+{
+  const env = env0();
+  env.GOOGLE_CLIENT_SECRET = "";
+  const a = await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "https://x.test/" }, env);
+  gleich("ohne hinterlegtes Geheimnis: 503", a.status, 503);
+  gleich("und gesagt, woran es liegt", a.daten.grund, "kein_geheimnis");
+}
+{
+  const env = env0();
+  gleich("ohne Code: 400", (await ruf("/kalender/tausch", { verifier: "v", ziel: "https://x.test/" }, env)).status, 400);
+  gleich("ohne Geheimwort: 400", (await ruf("/kalender/tausch", { code: "c", ziel: "https://x.test/" }, env)).status, 400);
+  const b = await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "javascript:böse" }, env);
+  gleich("mit unsinniger Rückadresse: 400", b.status, 400);
+  gleich("und benannt", b.daten.grund, "ziel_unzulaessig");
+  gleich("nichts davon hat etwas gespeichert", (await geraeteImSpeicher(env)).length, 0);
+}
+{
+  const env = env0();
+  googleGesehen = [];
+  googleAntwort = { status: 200, daten: { access_token: "zugang-1", refresh_token: "dauer-1", expires_in: 3599 } };
+  const a = await ruf("/kalender/tausch",
+    { code: "4/abc", verifier: "geheimwort", ziel: "https://beispiel.test/" }, env);
+
+  gleich("mit allem Nötigen: 200", a.status, 200);
+  pruefe("es kommt ein Geräteschlüssel zurück", !!a.daten.geraet && a.daten.geraet.length >= 40);
+  gleich("und ein stündlicher Zugang", a.daten.token, "zugang-1");
+  gleich("samt Gültigkeit", a.daten.gueltig, 3599);
+
+  const g = googleGesehen[0] || { felder: {} };
+  gleich("Google bekam den Code zum Eintauschen", g.felder.grant_type, "authorization_code");
+  gleich("den Code selbst", g.felder.code, "4/abc");
+  gleich("das Geheimwort — ohne das lehnt Google ab", g.felder.code_verifier, "geheimwort");
+  gleich("die Rückadresse, wie bei der Anmeldung", g.felder.redirect_uri, "https://beispiel.test/");
+  gleich("und das Geheimnis, das nur hier liegt", g.felder.client_secret, "GEHEIM-nur-im-Dienst");
+
+  const namen = await geraeteImSpeicher(env);
+  gleich("genau ein Gerät ist gespeichert", namen.length, 1);
+  const eintrag = await env.PLANER.get(namen[0]);
+  pruefe("der Erneuerungsschlüssel liegt im Speicher", eintrag.includes("dauer-1"));
+  pruefe("der Geräteschlüssel selbst NICHT — nur sein Abdruck",
+    !namen[0].includes(a.daten.geraet) && !eintrag.includes(a.daten.geraet),
+    "wer den Speicher einsieht, dürfte daraus keinen gültigen Ausweis bauen können");
+  pruefe("und der Erneuerungsschlüssel verlässt den Dienst nicht",
+    !a.text.includes("dauer-1"),
+    "er ist der Dauerzugang — in einer Webseite wäre er ein Hausschlüssel");
+}
+{
+  const env = env0();
+  googleAntwort = { status: 200, daten: { access_token: "zugang-2", expires_in: 3600 } };
+  const a = await ruf("/kalender/tausch",
+    { code: "4/abc", verifier: "w", ziel: "https://beispiel.test/" }, env);
+  gleich("ohne Erneuerungsschlüssel von Google: abgelehnt", a.status, 400);
+  gleich("denn dann wäre die ganze Übung umsonst", a.daten.grund, "kein_dauerzugang");
+  gleich("und nichts halbes gespeichert", (await geraeteImSpeicher(env)).length, 0);
+}
+{
+  const env = env0();
+  googleAntwort = { status: 400, daten: { error: "invalid_grant" } };
+  const a = await ruf("/kalender/tausch",
+    { code: "alt", verifier: "w", ziel: "https://beispiel.test/" }, env);
+  gleich("einen abgelehnten Code gibt der Dienst weiter", a.status, 400);
+  gleich("mit Googles Wort", a.daten.grund, "invalid_grant");
+}
+
+/* ── Erneuern ──
+   Das ist der Schritt, der das ständige Antippen ersetzt. Er läuft
+   jede Stunde und darf dabei zwei Dinge nicht tun: einen gültigen
+   Dauerzugang wegwerfen, oder einen wertlosen ewig behalten. */
+gruppe("Dauerzugang — erneuern");
+{
+  const env = env0();
+  googleAntwort = { status: 200, daten: { access_token: "z", refresh_token: "dauer-1", expires_in: 3600 } };
+  const ein = await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "https://beispiel.test/" }, env);
+  const geraet = ein.daten.geraet;
+
+  googleGesehen = [];
+  googleAntwort = { status: 200, daten: { access_token: "frisch-1", expires_in: 3599 } };
+  const a = await ruf("/kalender/frisch", { geraet }, env);
+  gleich("mit gültigem Geräteschlüssel: 200", a.status, 200);
+  gleich("ein frischer Zugang", a.daten.token, "frisch-1");
+  gleich("samt Gültigkeit", a.daten.gueltig, 3599);
+  const g = googleGesehen[0] || { felder: {} };
+  gleich("Google bekam den Erneuerungsschlüssel", g.felder.grant_type, "refresh_token");
+  gleich("und zwar den gespeicherten", g.felder.refresh_token, "dauer-1");
+  pruefe("er steht nicht in der Antwort an die App", !a.text.includes("dauer-1"));
+
+  const b = await ruf("/kalender/frisch", { geraet: "ausgedacht-aber-lang-genug-xxxxxxxxxxxx" }, env);
+  gleich("mit falschem Schlüssel: 401", b.status, 401);
+  gleich("und die App weiß, was zu tun ist", b.daten.grund, "neu_anmelden");
+  gleich("ohne Schlüssel: 400", (await ruf("/kalender/frisch", {}, env)).status, 400);
+  gleich("das echte Gerät ist davon unberührt", (await geraeteImSpeicher(env)).length, 1);
+}
+{
+  const env = env0();
+  googleAntwort = { status: 200, daten: { access_token: "z", refresh_token: "dauer-1", expires_in: 3600 } };
+  const geraet = (await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "https://beispiel.test/" }, env)).daten.geraet;
+
+  /* Google kann einen neuen Erneuerungsschlüssel nachschicken. Wer den
+     nicht übernimmt, lebt bis zum nächsten Ablauf auf geliehener Zeit. */
+  googleAntwort = { status: 200, daten: { access_token: "f", refresh_token: "dauer-2", expires_in: 3600 } };
+  await ruf("/kalender/frisch", { geraet }, env);
+  const namen = await geraeteImSpeicher(env);
+  pruefe("schickt Google einen neuen Erneuerungsschlüssel, gilt ab jetzt der",
+    (await env.PLANER.get(namen[0])).includes("dauer-2"));
+
+  /* Ein Aussetzer bei Google darf den Dauerzugang NICHT kosten - sonst
+     steht man nach einer Störung wieder vor der Anmeldung. */
+  googleAntwort = { status: 503, daten: { error: "backend_error" } };
+  const a = await ruf("/kalender/frisch", { geraet }, env);
+  gleich("ein Aussetzer bei Google: 502", a.status, 502);
+  gleich("aber kein neu_anmelden", a.daten.grund, "backend_error");
+  gleich("und der Dauerzugang bleibt liegen", (await geraeteImSpeicher(env)).length, 1);
+
+  /* invalid_grant heißt dagegen: endgültig wertlos. */
+  googleAntwort = { status: 400, daten: { error: "invalid_grant" } };
+  const b = await ruf("/kalender/frisch", { geraet }, env);
+  gleich("ein endgültig ungültiger Schlüssel: 401", b.status, 401);
+  gleich("mit der Bitte, neu anzumelden", b.daten.grund, "neu_anmelden");
+  gleich("und er wird weggeräumt, statt es ewig weiter zu versuchen",
+    (await geraeteImSpeicher(env)).length, 0);
+}
+
+/* ── Abmelden ──
+   Nur hier zu vergessen wäre halb: Die Erlaubnis stünde bei Google
+   weiter, und der Schlüssel läge noch im Dienst. */
+gruppe("Dauerzugang — abmelden");
+{
+  const env = env0();
+  googleAntwort = { status: 200, daten: { access_token: "z", refresh_token: "dauer-1", expires_in: 3600 } };
+  const geraet = (await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "https://beispiel.test/" }, env)).daten.geraet;
+
+  googleGesehen = [];
+  googleAntwort = { status: 200, daten: {} };
+  const a = await ruf("/kalender/abmelden", { geraet }, env);
+  gleich("Abmelden gelingt", a.status, 200);
+  const g = googleGesehen[0] || { felder: {} };
+  pruefe("es geht an Googles Widerrufstelle", String(g.url || "").includes("revoke"));
+  gleich("mit dem Erneuerungsschlüssel", g.felder.token, "dauer-1");
+  gleich("und hier ist er weg", (await geraeteImSpeicher(env)).length, 0);
+  gleich("zweimal abmelden macht keinen Ärger",
+    (await ruf("/kalender/abmelden", { geraet }, env)).status, 200);
+}
+
+/* ── Platz im Speicher ──
+   Jeder kann den Tausch anstoßen, der eine Anmeldung bei Google
+   durchläuft — auch ein Fremder mit eigenem Konto. Schaden kann er
+   damit nichts, aber den Speicher vollschreiben soll er auch nicht. */
+gruppe("Dauerzugang — Platz im Speicher");
+{
+  const env = env0();
+  googleAntwort = { status: 200, daten: { access_token: "z", refresh_token: "d", expires_in: 3600 } };
+  for (let i = 0; i < 25; i++)
+    await ruf("/kalender/tausch", { code: "c" + i, verifier: "v", ziel: "https://beispiel.test/" }, env);
+  const anzahl = (await geraeteImSpeicher(env)).length;
+  pruefe("die Zahl der Dauerzugänge bleibt begrenzt", anzahl <= 20,
+    "gespeichert: " + anzahl);
+  pruefe("das zuletzt angemeldete Gerät ist dabei", anzahl >= 1);
+}
+
+/* ── Der Push-Dienst bleibt unberührt ──
+   Dauerzugänge liegen im selben Speicher wie die Push-Anmeldungen.
+   Wer über die Push-Geräte läuft, darf sie nicht mitzählen - sonst
+   zählt die Auskunft falsch und der Cron-Lauf liest jede Minute
+   Einträge, die ihn nichts angehen. */
+gruppe("Push-Dienst — nicht durcheinander");
+{
+  const env = env0();
+  await env.PLANER.put("abc123handy", JSON.stringify({ endpoint: "https://push.test/x", zeiten: [] }));
+  googleAntwort = { status: 200, daten: { access_token: "z", refresh_token: "d", expires_in: 3600 } };
+  await ruf("/kalender/tausch", { code: "c", verifier: "v", ziel: "https://beispiel.test/" }, env);
+
+  const s = (await ruf("/status", undefined, env)).daten;
+  gleich("ein Push-Gerät bleibt ein Push-Gerät", s.angemeldeteGeraete, 1);
+  gleich("der Dauerzugang wird getrennt gezählt", s.dauerhaftAngemeldeteGeraete, 1);
+  pruefe("die Auskunft sagt, dass ein Geheimnis hinterlegt ist",
+    s.kalenderGeheimnisHinterlegt === true);
+  pruefe("verrät es aber nicht",
+    !JSON.stringify(s).includes("GEHEIM-nur-im-Dienst"));
+
+  /* Der Cron-Lauf darf über dem Dauerzugang nicht stolpern */
+  let gestolpert = null;
+  try {
+    const wartet = [];
+    await worker.scheduled({}, env, { waitUntil: (p) => wartet.push(p) });
+    await Promise.all(wartet);
+  } catch (e) { gestolpert = String(e && e.message || e); }
+  gleich("der Cron-Lauf läuft durch", gestolpert, null);
+  gleich("und hat den Dauerzugang nicht angefasst",
+    (await geraeteImSpeicher(env)).length, 1);
+}
+
+ausgeben();
+</script>
+</body>
+</html>
