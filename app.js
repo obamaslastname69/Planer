@@ -10876,7 +10876,7 @@ function Confetti({ trigger }) {
 "use strict";
 "use strict";
 /* ════════════════ Training ════════════════ */
-const TRAINING_VERSION = 5;
+const TRAINING_VERSION = 6;
 /* Boulderplan seit Dezember 2026: zwei Pflichttage und ein lockerer,
    freiwilliger Tag. Jeder Tag hat genau ein Ziel. Reihenfolge: Finger
    frisch, dann Bouldern, dann Kraft als Finisher. Wegen des Knies
@@ -10935,9 +10935,54 @@ function initTraining() {
         checks: {},
     };
 }
+/* Knie-Training zurückholen (Version 6). Der Umstieg auf den neuen
+   Boulderplan hat eigene Trainingsarten unter "alteTypen" geschoben,
+   darunter das Knie-Training. Es kommt jetzt wieder in die Liste.
+   Reihenfolge: eigene Knie-Art aus alteTypen, sonst Knie-Übungen aus
+   den alten Tagen, sonst ein Standard-Knieprogramm. */
+function knieStandard() {
+    return {
+        id: "knie", name: "Knie · Kraft & Stabilität", color: lift("#8A6A2E"), target: 2, routine: "",
+        ziel: "Knie stabil, Beine wieder kräftig", tag: "2× pro Woche, nicht direkt vor dem Bouldern",
+        exercises: [
+            { id: "k1", name: "Spanish Squat (Band, halten)", note: "4 × 45 s · Schmerz max. 3 von 10" },
+            { id: "k2", name: "Step-downs von der Stufe", note: "3 × 10 pro Seite · 3 s runter, Knie über dem Fuß" },
+            { id: "k3", name: "Terminal Knee Extension (Band)", note: "3 × 15 pro Seite" },
+            { id: "k4", name: "Wandsitz", note: "3 × 30–45 s" },
+            { id: "k5", name: "Einbeinstand", note: "2 × 30 s pro Seite · später auf Kissen" },
+            { id: "k6", name: "Wadenheben einbeinig", note: "3 × 12 pro Seite" },
+        ],
+    };
+}
+function knieZurueck(tr) {
+    const istKnie = (s) => /knie|knee/i.test(s || "");
+    const typen = [...(tr.types || [])];
+    if (typen.some((t) => istKnie(t.name)))
+        return tr;
+    const alte = tr.alteTypen || [];
+    const freieId = (id) => (!id || typen.some((t) => t.id === id) ? uid() : id);
+    const eigene = alte.filter((t) => istKnie(t.name));
+    if (eigene.length) {
+        for (const t of eigene)
+            typen.push({ ...t, id: freieId(t.id) });
+        return { ...tr, types: typen, alteTypen: alte.filter((t) => !eigene.includes(t)) };
+    }
+    const uebungen = [];
+    for (const t of alte)
+        for (const ex of t.exercises || [])
+            if (istKnie(ex.name))
+                uebungen.push({ ...ex });
+    const std = knieStandard();
+    typen.push(uebungen.length ? { ...std, exercises: uebungen } : std);
+    return { ...tr, types: typen };
+}
 /* Sanfte Umstellung: eigene Einheiten und Änderungen bleiben,
    neue Standard-Übungen und Merkmale werden nachgetragen. */
 function migrateTraining(alt) {
+    const neu = migrateTrainingBasis(alt);
+    return alt && (alt.v || 0) < 6 ? knieZurueck(neu) : neu;
+}
+function migrateTrainingBasis(alt) {
     if (!alt)
         return initTraining();
     const std = initTraining();
