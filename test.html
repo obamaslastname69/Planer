@@ -501,11 +501,17 @@ window.PLANER_CLIENT_ID = "";
      welche Zifferntaste ihn holt. Verrutscht sie, zeigt die Bewegung
      in die falsche Richtung - und das merkt man nur im Gebrauch. */
   gruppe("Bereiche — Reihenfolge");
-  pruefe("die drei Hauptbereiche stehen vorne",
-    BEREICHS_FOLGE.slice(0, 3).join(" ") === "woche heute schach",
-    "bekommen: " + BEREICHS_FOLGE.slice(0, 3).join(" "));
+  pruefe("die Hauptbereiche stehen vorne",
+    BEREICHS_FOLGE.slice(0, 4).join(" ") === "woche heute training schach",
+    "bekommen: " + BEREICHS_FOLGE.slice(0, 4).join(" "));
+  pruefe("Training steht unten in der Leiste, nicht unter „Mehr“",
+    HAUPT_BEREICHE.some(function (b) { return b[0] === "training"; })
+      && !MEHR_BEREICHE.some(function (b) { return b[0] === "training"; }));
   pruefe("jeder Bereich kommt genau einmal vor",
     new Set(BEREICHS_FOLGE).size === BEREICHS_FOLGE.length);
+  pruefe("die Leiste bleibt mit „Mehr“ bei fünf Knöpfen — mehr wird am Handy zu eng",
+    HAUPT_BEREICHE.length + 1 <= 5,
+    "Hauptbereiche: " + HAUPT_BEREICHE.length);
   pruefe("die Folge deckt Haupt- und Mehr-Bereiche ab",
     BEREICHS_FOLGE.length === HAUPT_BEREICHE.length + MEHR_BEREICHE.length);
   pruefe("keine Ziffer bleibt ohne Bereich",
@@ -1658,6 +1664,171 @@ window.PLANER_CLIENT_ID = "";
     document.title = (schlecht === 0 ? "OK" : "FEHLER") + " — Planer Selbsttest";
   }
   ausgeben();
+
+  /* ── Routinen im Wochentab ──
+     Sie standen nur im Heute-Tab, und wer die Woche plant, sah sie
+     nie. Zwei Rechnungen tragen das Band: welcher Tag ein Tippen
+     bekommt, und was eine Routine diese Woche steht. */
+  gruppe("Routinen — Band im Wochentab");
+  var mo = new Date("2026-12-07T00:00:00");   /* Montag */
+  var mi = "2026-12-09";                      /* Mittwoch derselben Woche */
+  var soKW = "2026-12-13";                    /* Sonntag derselben Woche */
+  var altMo = new Date("2026-11-30T00:00:00"); /* Montag der Vorwoche */
+
+  gleich("der ausgewählte Tag wird abgehakt, wenn er in der Woche liegt",
+    abhakTag(mi, mo, mi), mi);
+  gleich("auch wenn er nicht heute ist",
+    abhakTag(soKW, mo, mi), soKW);
+  gleich("blättert man zurück, bleibt die Auswahl auf heute stehen — dann heute nehmen",
+    abhakTag(mi, altMo, mi), "2026-11-30",
+    "heute liegt nicht in der Vorwoche, also der Montag der gezeigten Woche");
+  gleich("liegt heute in der gezeigten Woche, gewinnt heute vor dem fremden Tag",
+    abhakTag("2026-10-01", mo, mi), mi);
+  gleich("sonst der Montag der gezeigten Woche",
+    abhakTag("2026-10-01", altMo, "2026-10-05"), "2026-11-30");
+  pruefe("der Zieltag liegt immer in der gezeigten Woche",
+    [[mi, mo, mi], [soKW, mo, mi], [mi, altMo, mi], ["2026-10-01", altMo, "2026-10-05"]]
+      .every(function (f) {
+        var ziel = abhakTag(f[0], f[1], f[2]);
+        var tage = [0, 1, 2, 3, 4, 5, 6].map(function (d) { return dayKey(addDays(f[1], d)); });
+        return tage.indexOf(ziel) > -1;
+      }),
+    "sonst hakt ein Tippen einen Tag ab, der gar nicht auf dem Schirm steht");
+
+  /* Was eine Routine im Band zeigt */
+  var rBoulder = { id: "rb", title: "Bouldern", cat: "training", weekTarget: 2 };
+  var rHuefte = { id: "rh", title: "Hüfte", cat: "training", taeglich: true };
+  var chk = {
+    "2026-12-07": ["rb", "rh"],
+    "2026-12-08": ["rh"],
+    "2026-12-09": ["rh"],
+    "2026-12-10": ["rb"],
+  };
+  var sB = routineStand(rBoulder, chk, mo, new Date("2026-12-09T12:00:00"));
+  gleich("zweimal Bouldern bei Soll zwei", sB.hits, 2);
+  gleich("das Soll kommt aus der Routine", sB.soll, 2);
+  pruefe("und ist damit erreicht", sB.erreicht);
+  gleich("die Einheit der Serie ist die Woche", sB.einheit, "W");
+
+  var sH = routineStand(rHuefte, chk, mo, new Date("2026-12-09T12:00:00"));
+  gleich("eine Gewohnheit hat kein Wochensoll, sondern sieben Tage", sH.soll, 7);
+  gleich("drei Tage stehen", sH.hits, 3);
+  pruefe("sieben sind es damit nicht", !sH.erreicht);
+  pruefe("aber angefangen ist es", sH.angefangen);
+  gleich("ihre Serie zählt Tage", sH.einheit, "T");
+  gleich("drei Tage am Stück", sH.serie, 3);
+  pruefe("und das steht auch in Worten da, weil eine 3 allein nichts sagt",
+    sH.serieWort.indexOf("Tage am Stück") > -1);
+  pruefe("bei der Wochenroutine entsprechend",
+    routineStand(rBoulder, chk, mo, new Date("2026-12-09T12:00:00"))
+      .serieWort.indexOf("Woche") > -1);
+
+  var leer = routineStand({ id: "rx", title: "Lesen", cat: "privat" }, chk, mo, new Date("2026-12-09T12:00:00"));
+  gleich("ohne eigenes Soll gelten zwei", leer.soll, 2);
+  gleich("nichts gelaufen", leer.hits, 0);
+  pruefe("gilt als nicht angefangen — das Band zeigt es gestrichelt",
+    !leer.angefangen && !leer.erreicht);
+
+  /* Zwei Häkchen schnell hintereinander. Vorher rechnete das zweite
+     noch mit der Liste von vor dem ersten und überschrieb es damit -
+     das Häkchen erschien kurz und war wieder weg. Im Band stehen die
+     Knöpfe nebeneinander, dort passiert das besonders leicht. */
+  var leer0 = {};
+  var nach1 = { "2026-12-09": checksUmschalten(leer0, "rb", "2026-12-09") };
+  var nach2 = { "2026-12-09": checksUmschalten(nach1, "rh", "2026-12-09") };
+  gleich("das erste Häkchen steht", nach1["2026-12-09"], ["rb"]);
+  gleich("das zweite kommt dazu, statt das erste zu ersetzen",
+    nach2["2026-12-09"].slice().sort(), ["rb", "rh"]);
+  gleich("noch einmal getippt nimmt es wieder weg",
+    checksUmschalten(nach2, "rb", "2026-12-09"), ["rh"]);
+  gleich("ein fremder Tag bleibt unberührt",
+    checksUmschalten({ "2026-12-08": ["rb"] }, "rh", "2026-12-09"), ["rh"]);
+  gleich("ohne Stand geht es auch", checksUmschalten(null, "rb", "2026-12-09"), ["rb"]);
+
+  var summe = routinenAufSoll([rBoulder, rHuefte], chk, mo, new Date("2026-12-09T12:00:00"));
+  gleich("eine von zwei Routinen ist auf Soll", summe.auf, 1);
+  gleich("und zwei sind es insgesamt", summe.alle, 2);
+  gleich("ohne Routinen bleibt die Summe bei null",
+    routinenAufSoll([], chk, mo, new Date()).alle, 0);
+  gleich("auch ohne Liste", routinenAufSoll(null, chk, mo, new Date()).auf, 0);
+
+  /* ── Knie-Vorbehalt raus ──
+     Der rote Hinweis und die Heel-Hook-Einschränkung steckten im
+     gespeicherten Trainingsstand, nicht nur im Code. Sie verschwinden
+     nur, wenn die Umstellung sie anfasst - und sie darf dabei nichts
+     anfassen, was selbst hineingeschrieben wurde. */
+  gruppe("Training — Knie-Vorbehalt entfernt");
+  gleich("neu angelegt steht kein Hinweis mehr da", initTraining().hinweis, "");
+  pruefe("und im Limit-Bouldern keine Heel-Hook-Einschränkung",
+    !JSON.stringify(boulderTypen()).includes("Heel Hooks"));
+  pruefe("auch sonst nirgends im Plan",
+    !JSON.stringify(boulderTypen()).toLowerCase().includes("knie"));
+
+  var altStand = {
+    v: 5,
+    hinweis: "Knie: keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. Toe Hooks nur locker. Bei Schmerz sofort abbrechen.",
+    types: boulderTypen().map(function (t) {
+      return Object.assign({}, t, {
+        exercises: t.exercises.map(function (e) {
+          return e.id === "p4"
+            ? Object.assign({}, e, { note: "35 min · 2–3 Projekte, Toe-Pressure statt Heel Hooks" })
+            : e;
+        }),
+      });
+    }),
+    sessions: [{ date: "2026-12-01", typeId: "d1" }],
+    milestones: [{ id: "m1", name: "One-Arm Pull-up", wert: 3 }],
+    checks: { "2026-12-01": { sore: 1 } },
+  };
+  var neu = migrateTraining(altStand);
+  gleich("der alte Hinweis ist weg", neu.hinweis, "");
+  var p4neu = neu.types.find(function (t) { return t.id === "d1"; })
+    .exercises.find(function (e) { return e.id === "p4"; });
+  gleich("und die alte Notiz ersetzt", p4neu.note, "35 min · 2–3 Projekte");
+  gleich("die Einheiten bleiben", neu.sessions.length, 1);
+  gleich("die Körperwerte bleiben", Object.keys(neu.checks).length, 1);
+  gleich("der Fortschritt am Ziel bleibt",
+    neu.milestones.find(function (m) { return m.id === "m1"; }).wert, 3);
+  pruefe("die Umstellung greift überhaupt — die Version ist gestiegen",
+    TRAINING_VERSION > 5 && neu.v === TRAINING_VERSION,
+    "ohne Versionssprung läuft migrateTraining auf dem Gerät gar nicht");
+
+  /* Zwei Sitzungen haben hier gekreuzt: eine hat das Knie-TRAINING
+     zurückgeholt (eine eigene Trainingsart), die andere den Knie-
+     VORBEHALT beim Bouldern entfernt. Das sind zwei verschiedene
+     Dinge, und das Aufräumen darf das Training nicht mitnehmen. */
+  var istKnieArt = function (t) { return /knie|knee/i.test(t.name || ""); };
+  pruefe("das Knie-Training kommt beim Umstieg mit",
+    neu.types.some(istKnieArt),
+    "Arten: " + neu.types.map(function (t) { return t.name; }).join(", "));
+  pruefe("und ist genau einmal da",
+    neu.types.filter(istKnieArt).length === 1);
+  var schonDa = migrateTraining(Object.assign({}, altStand, {
+    v: 6,
+    types: altStand.types.concat([{ id: "knie", name: "Knie · Kraft & Stabilität", target: 2, exercises: [{ id: "k1", name: "Spanish Squat" }] }]),
+  }));
+  pruefe("wer es schon hat, bekommt es nicht doppelt",
+    schonDa.types.filter(istKnieArt).length === 1,
+    "gefunden: " + schonDa.types.filter(istKnieArt).length);
+  gleich("und der Vorbehalt geht auch ab Version 6 noch weg", schonDa.hinweis, "");
+
+  /* Und jetzt die Gegenprobe: selbst Geschriebenes bleibt stehen */
+  var eigen = migrateTraining(Object.assign({}, altStand, {
+    hinweis: "Rechte Schulter schonen",
+    types: boulderTypen().map(function (t) {
+      return Object.assign({}, t, {
+        exercises: t.exercises.map(function (e) {
+          return e.id === "p4" ? Object.assign({}, e, { note: "nur 20 min, Zeit knapp" }) : e;
+        }),
+      });
+    }),
+  }));
+  gleich("ein eigener Hinweis bleibt", eigen.hinweis, "Rechte Schulter schonen");
+  gleich("eine eigene Notiz auch",
+    eigen.types.find(function (t) { return t.id === "d1"; })
+      .exercises.find(function (e) { return e.id === "p4"; }).note,
+    "nur 20 min, Zeit knapp",
+    "ein Update darf nicht aufräumen, was jemand selbst hingeschrieben hat");
 
   /* ── Der Abdruck des Geheimworts (PKCE) ──
      Hier steht das Beispiel aus RFC 7636 Anhang B. Das ist die einzige

@@ -942,6 +942,70 @@ function weekHits(routine, checks, weekStartDate) {
     return Array.from({ length: 7 }, (_, d) => dayKey(addDays(weekStartDate, d)))
         .filter((k) => (checks[k] || []).includes(routine.id)).length;
 }
+/* ── Routinen im Wochentab ──────────────────────────────────
+   Die Routinen standen nur im Heute-Tab und im Auswerten-Tab. Wer die
+   Woche plant, sah sie also gar nicht - und was man nicht sieht, hakt
+   man auch nicht ab.
+
+   Welcher Tag wird abgehakt, wenn man im Wochentab auf eine Routine
+   tippt? Der ausgewählte - aber nur, wenn er in der gezeigten Woche
+   liegt. Blättert man eine Woche zurück, bleibt die Auswahl auf heute
+   stehen; dann würde ein Tippen einen Tag abhaken, der gar nicht auf
+   dem Schirm steht. Deshalb diese Reihenfolge, und deshalb nennt das
+   Band den Tag, sobald es nicht der heutige ist. */
+function abhakTag(selectedDay, weekStartDate, todayKey) {
+    const tage = Array.from({ length: 7 }, (_, d) => dayKey(addDays(weekStartDate, d)));
+    if (tage.indexOf(selectedDay) > -1)
+        return selectedDay;
+    if (tage.indexOf(todayKey) > -1)
+        return todayKey;
+    return tage[0];
+}
+/* Alles, was eine Routine im Band zeigt - als Rechnung, damit sich die
+   Zustände prüfen lassen, ohne etwas zu zeichnen. */
+function routineStand(r, checks, weekStartDate, today) {
+    var _a;
+    const taeglich = istGewohnheit(r);
+    /* Eine Gewohnheit hat kein Wochensoll: sie ist jeden Tag dran. */
+    const soll = taeglich ? 7 : ((_a = r.weekTarget) !== null && _a !== void 0 ? _a : 2);
+    const hits = weekHits(r, checks, weekStartDate);
+    /* Gewohnheiten zählen Tage am Stück, Wochenroutinen Wochen am Stück.
+       Die Einheit steht am Band mit dabei - ohne sie wäre eine 6 beim
+       Dehnen etwas ganz anderes als eine 6 beim Bouldern. */
+    const serie = taeglich
+        ? dayStreak(r.id, checks, today)
+        : weekStreak(r, checks, weekStartDate).weeks;
+    return {
+        soll: soll,
+        hits: hits,
+        erreicht: hits >= soll,
+        angefangen: hits > 0,
+        serie: serie,
+        einheit: taeglich ? "T" : "W",
+        serieWort: taeglich
+            ? serie + (serie === 1 ? " Tag am Stück" : " Tage am Stück")
+            : serie + (serie === 1 ? " Woche am Stück" : " Wochen am Stück"),
+        taeglich: taeglich,
+    };
+}
+/* Ein Häkchen an- oder abschalten. Bekommt den Stand übergeben, statt
+   ihn sich zu holen - nur so lässt sich das aus dem Updater heraus
+   aufrufen, und nur dort ist es gegen zwei schnelle Tipps sicher. */
+function checksUmschalten(checks, routineId, key) {
+    const cur = (checks || {})[key] || [];
+    return cur.indexOf(routineId) > -1
+        ? cur.filter((x) => x !== routineId)
+        : [...cur, routineId];
+}
+/* Wie viele Routinen diese Woche ihr Soll haben - die eine Zahl, die das
+   Band in einem Blick beantwortet. */
+function routinenAufSoll(routines, checks, weekStartDate, today) {
+    const alle = routines || [];
+    return {
+        auf: alle.filter((r) => routineStand(r, checks, weekStartDate, today).erreicht).length,
+        alle: alle.length,
+    };
+}
 /* ── Gewohnheiten und Abendplanung ──────────────────────────
    Eine Routine mit taeglich:true ist eine Gewohnheit: jeden Tag dran,
    nicht x-mal die Woche. Steht zusätzlich eine zeit darin, erinnert sie
@@ -4113,6 +4177,9 @@ function PlannerApp() {
     const [viewW, setViewW] = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1200));
     const [now, setNow] = useState(new Date());
     const gridRef = useRef(null);
+    /* Das Routinenband unter dem Raster. Das Raster misst seine Höhe,
+       um sie sich nicht selbst zu nehmen. */
+    const bandRef = useRef(null);
     const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
     const todayKey = dayKey(today);
     /* Uhr. Läuft die App im Hintergrund, hält das Gerät den Takt an - beim
@@ -5909,13 +5976,22 @@ function PlannerApp() {
         routines: prev.routines.map((r) => (r.id === id ? { ...r, weekTarget } : r)),
     }));
     const removeRoutine = (id) => persist((prev) => ({ ...prev, routines: prev.routines.filter((r) => r.id !== id) }));
+    /* Gerechnet wird im Updater, nicht davor: Vorher griff das auf den
+       Stand zu, der beim Zeichnen galt. Hakte man zwei Routinen schnell
+       hintereinander ab, rechnete die zweite noch mit der Liste von vor
+       der ersten - und überschrieb sie damit. Das Häkchen erschien kurz
+       und war wieder weg. Im Routinenband stehen die Knöpfe nebeneinander,
+       dort passiert genau das besonders leicht. */
     const toggleCheck = (routineId, key) => {
-        const cur = state.checks[key] || [];
-        const next = cur.includes(routineId) ? cur.filter((x) => x !== routineId) : [...cur, routineId];
-        persist((prev) => ({ ...prev, checks: { ...prev.checks, [key]: next } }));
+        persist((prev) => ({
+            ...prev,
+            checks: { ...prev.checks, [key]: checksUmschalten(prev.checks, routineId, key) },
+        }));
     };
     /* ── Render ── */
     const weekLabel = `${weekStart.getDate()}.${pad(weekStart.getMonth() + 1)}. – ${addDays(weekStart, 6).getDate()}.${pad(addDays(weekStart, 6).getMonth() + 1)}.`;
+    /* Welchen Tag hakt das Routinenband ab */
+    const routinenZielTag = abhakTag(selectedDay, weekStart, todayKey);
     if (!loaded) {
         return (React.createElement("div", { className: "pl-root flex items-center justify-center", style: { minHeight: "100vh" } },
             React.createElement("span", { className: "mono text-sm pl-muted" }, "Plan wird geladen\u2026")));
@@ -6275,7 +6351,17 @@ function PlannerApp() {
                                 /* Und solange niemand einen Maßstab erzwungen hat,
                                    richtet sich der Tag nach dieser Höhe, statt
                                    darin zu scrollen. */
-                                anpassen: zoom === "normal" }))),
+                                anpassen: zoom === "normal",
+                                /* Unter dem Raster steht jetzt doch etwas: das
+                                   Routinenband. Seine gemessene Höhe gehört
+                                   nicht zum Raster. */
+                                untenRef: bandRef,
+                                untenStand: (state.routines || []).length })),
+                        React.createElement(RoutinenBand, {
+                            routines: state.routines, checks: state.checks,
+                            weekStart: weekStart, zielTag: routinenZielTag,
+                            heuteKey: todayKey, today: today,
+                            onToggle: toggleCheck, bandRef: bandRef })),
                     React.createElement("aside", { className: "lg:w-80 shrink-0 flex flex-col gap-3" },
                         React.createElement("div", { className: "flex gap-1" },
                             React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
@@ -6449,14 +6535,16 @@ function PlannerApp() {
    Abgleichs. Laden, sichern und Erscheinungsbild sind Einstellungen und
    keine täglichen Handgriffe; sie liegen unter „Mehr". */
 
+/* Was unten in der Leiste steht. Training gehört dazu: Es wird
+   mehrmals pro Woche gebraucht und lag dafür zu tief unter "Mehr". */
 const HAUPT_BEREICHE = [
     ["woche", "Woche", Woche7],
     ["heute", "Heute", Calendar],
+    ["training", "Training", Flame],
     ["schach", "Schach", Bauer],
 ];
 const MEHR_BEREICHE = [
     ["lernen", "Lernen", Hut],
-    ["training", "Training", Flame],
     ["auswerten", "Bilanz", Saeulen],
     ["rezepte", "Rezepte", Topf],
     ["bibel", "Bibel", Buch],
@@ -8262,6 +8350,83 @@ function GewohnheitLeiste({ routines, checks, tagK, vorgemerkt, onToggle }) {
             React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" + (habits.length ? " pt-1" : "") }, "Routinen"),
             React.createElement("div", { className: "flex flex-wrap gap-1.5" }, andere.map((r) => knopf(r, false)))))));
 }
+/* ── Das Routinenband unter dem Wochenraster ────────────────
+   Flach und immer da: kein Tab, kein Aufklappen, kein Suchen. Pro
+   Routine ein Knopf mit Name und Wochenstand; wer tippt, hakt ab.
+
+   Bewusst ohne Karte drumherum - der Tagesstreifen über dem Raster hat
+   auch keine. Das Band gehört zum Raster, nicht daneben. */
+function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, onToggle, bandRef }) {
+    const [popped, setPopped] = useState(null);
+    const alle = routines || [];
+    if (!alle.length)
+        return null;
+    const stand = routinenAufSoll(alle, checks, weekStart, today);
+    const zielIstHeute = zielTag === heuteKey;
+    const tippen = (r) => {
+        const anVorher = (checks[zielTag] || []).includes(r.id);
+        onToggle(r.id, zielTag);
+        if (!anVorher) {
+            buzz(12);
+            setPopped(r.id);
+            setTimeout(() => setPopped(null), 340);
+        }
+    };
+    return (React.createElement("div", { ref: bandRef, className: "flex items-center flex-wrap gap-1.5 pt-2" },
+        /* Am Handy fällt die Überschrift weg. Die Knöpfe sagen selbst,
+           was sie sind, und ohne sie passt das Band dort in zwei Zeilen
+           statt in drei - unter einem bildschirmhohen Raster zählt jede
+           Zeile doppelt. */
+        React.createElement("span", { className: "pl-nur-breit mono text-xs pl-muted uppercase tracking-widest shrink-0", style: { marginRight: 2 } }, "Routinen"),
+        alle.map((r) => {
+            var _a;
+            const s = routineStand(r, checks, weekStart, today);
+            const c = ((_a = CATS[r.cat]) === null || _a === void 0 ? void 0 : _a.color) || "#6F7A72";
+            /* Am Zieltag schon abgehakt? Dann ist der Knopf auch ein
+               Rückgängig - sonst wäre ein Fehltipp nicht zu heilen. */
+            const amZiel = (checks[zielTag] || []).includes(r.id);
+            return (React.createElement("button", { key: r.id,
+                onClick: () => tippen(r),
+                title: r.title + " · " + s.hits + " von " + s.soll + " diese Woche"
+                    + (s.serie > 1 ? " · " + s.serieWort : "")
+                    + " · tippen hakt " + (zielIstHeute ? "heute" : datumKurz(zielTag)) + " ab",
+                "aria-label": r.title + ", " + s.hits + " von " + s.soll + " diese Woche"
+                    + (s.serie > 1 ? ", " + s.serieWort : "")
+                    + (amZiel ? ", abgehakt" : ""),
+                className: `pl-tap px-2.5 py-1 rounded-full flex items-center gap-1.5 shrink-0 ${popped === r.id ? "pl-pop" : ""}`,
+                style: {
+                    /* Drei Zustände, drei Stärken: Soll erreicht ist voll
+                       gefüllt, angefangen bleibt eine Linie, und was diese
+                       Woche noch gar nicht lief, trägt die gestrichelte
+                       Kante seiner Farbe - sichtbar offen, ohne zu mahnen. */
+                    background: s.erreicht ? c : "transparent",
+                    color: s.erreicht ? "#FFF" : "var(--ink)",
+                    border: `1px solid ${s.erreicht ? c : s.angefangen ? "var(--line)" : hexA(c, 0.55)}`,
+                    borderStyle: !s.erreicht && !s.angefangen ? "dashed" : "solid",
+                } },
+                s.erreicht && React.createElement(Check, { size: 12 }),
+                /* Der Punkt trägt die Farbe, solange der Knopf sie nicht
+                   selbst trägt - sonst wäre nicht zu sehen, wozu etwas
+                   gehört, bevor es erreicht ist. */
+                !s.erreicht && React.createElement("span", { className: "rounded-full shrink-0", style: { width: 5, height: 5, background: c } }),
+                React.createElement("span", { className: "text-sm" }, r.title),
+                React.createElement("span", { className: "mono text-xs", style: { opacity: s.erreicht ? 0.85 : 1, color: s.erreicht ? "#FFF" : "var(--muted)" } },
+                    s.hits, "/", s.soll),
+                s.serie > 1 && (React.createElement("span", { className: "mono text-xs flex items-center gap-0.5", style: { color: s.erreicht ? "#FFF" : lift("#8A4E1C"), opacity: s.erreicht ? 0.85 : 1 } },
+                    React.createElement(Flame, { size: 10 }),
+                    s.serie,
+                    s.einheit))));
+        }),
+        /* Die Summe steht rechts außen und beantwortet die Frage, für die
+           man sonst alle Knöpfe einzeln lesen müsste. */
+        React.createElement("span", { className: "mono text-xs ml-auto shrink-0", style: { color: stand.auf === stand.alle ? lift("#1E6E5A") : "var(--muted)" } },
+            stand.auf, "/", stand.alle, " auf Soll"),
+        /* Nur wenn nicht heute abgehakt wird. Im Normalfall sagt das Band
+           dazu nichts - aber blättert man zurück, muss klar sein, welcher
+           Tag ein Tippen bekommt. */
+        !zielIstHeute && (React.createElement("span", { className: "mono text-xs pl-muted shrink-0", style: { flexBasis: "100%" } },
+            "Tippen hakt ", datumKurz(zielTag), " ab"))));
+}
 /* ════════════════ Bibelverse ════════════════ */
 const BIBEL_FARBE = "#12657F"; /* dieselbe Farbe wie die Kategorie "Glauben" */
 /* Der Vers, der beim ersten Öffnen des Tages aufgeht. Ein Tippen daneben
@@ -8760,7 +8925,7 @@ function SearchSheet({ state, onClose, onZiel }) {
             treffer.length >= SUCHE_MAX && (React.createElement("p", { className: "mono text-xs pl-muted text-center" }, "Nur die ersten " + SUCHE_MAX + " Treffer — such genauer.")))));
 }
 /* ════════════════ Raster ════════════════ */
-function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, tagesLast, fuellen, anpassen }) {
+function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, tagesLast, fuellen, anpassen, untenRef, untenStand }) {
     const fenster = sichtFenster(visibleDays, blocksFor);
     const von = fenster[0];
     const bis = fenster[1];
@@ -8818,8 +8983,16 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                 return;
             }
             const oben = scrollRef.current.getBoundingClientRect().top + (window.scrollY || 0);
+            /* Was unter dem Raster noch steht, gehört nicht dem Raster.
+               Gemessen statt geschätzt: Das Routinenband ist je nach Zahl
+               der Routinen eine Zeile hoch oder zwei, und ein geschätzter
+               Wert hätte das Raster genau dann überstehen lassen, wenn
+               eine Routine dazukommt. */
+            const unten = untenRef && untenRef.current
+                ? Math.round(untenRef.current.getBoundingClientRect().height)
+                : 0;
             /* Was unten stehen bleibt: die schwebende Leiste plus Luft */
-            setPlatz(Math.max(260, Math.round(window.innerHeight - oben - 104)));
+            setPlatz(Math.max(260, Math.round(window.innerHeight - oben - 104 - unten)));
         };
         messen();
         /* Danach noch zwei Bilder nachmessen: im ersten steht das Raster
@@ -8830,13 +9003,25 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
             messen();
             zweiter = window.requestAnimationFrame(messen);
         });
+        /* Und das Band darunter im Auge behalten, statt auf den richtigen
+           Zeitpunkt zu hoffen: Seine Höhe steht erst, wenn die Knöpfe
+           umgebrochen sind, und sie ändert sich wieder, sobald eine
+           Routine dazukommt oder das Fenster schmaler wird. Ohne das
+           blieb die Seite gelegentlich um die Höhe des Bandes zu lang. */
+        let beobachter = null;
+        if (untenRef && untenRef.current && typeof ResizeObserver !== "undefined") {
+            beobachter = new ResizeObserver(messen);
+            beobachter.observe(untenRef.current);
+        }
         window.addEventListener("resize", messen);
         return () => {
             window.cancelAnimationFrame(erster);
             window.cancelAnimationFrame(zweiter);
+            if (beobachter)
+                beobachter.disconnect();
             window.removeEventListener("resize", messen);
         };
-    }, [scrollRef, visibleDays, maxH, fuellen, von, bis]);
+    }, [scrollRef, visibleDays, maxH, fuellen, von, bis, untenRef, untenStand]);
     /* ── Der Maßstab folgt dem Platz ───────────────────────────
        Statt einen festen Maßstab zu scrollen, wird der Tag so hoch
        gezeichnet, wie Platz ist: dann gibt es nichts zu scrollen. Nur
@@ -10876,11 +11061,18 @@ function Confetti({ trigger }) {
 "use strict";
 "use strict";
 /* ════════════════ Training ════════════════ */
-const TRAINING_VERSION = 6;
+const TRAINING_VERSION = 7;
 /* Boulderplan seit Dezember 2026: zwei Pflichttage und ein lockerer,
    freiwilliger Tag. Jeder Tag hat genau ein Ziel. Reihenfolge: Finger
-   frisch, dann Bouldern, dann Kraft als Finisher. Wegen des Knies
-   vorerst keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. */
+   frisch, dann Bouldern, dann Kraft als Finisher.
+
+   Der Knie-Vorbehalt ist mit Version 7 raus: kein roter Hinweis mehr
+   oben im Trainingsbereich, keine Heel-Hook-Einschränkung im Limit-
+   Bouldern. Er war nie Teil des Plans, sondern eine Einschränkung auf
+   Zeit - und stehen gelassen hätte sie ewig gegolten.
+
+   Nicht zu verwechseln mit dem Knie-Training (Version 6): das ist eine
+   eigene Trainingsart mit Kraft- und Stabilitätsübungen und bleibt. */
 function boulderTypen() {
     return [
         {
@@ -10890,7 +11082,7 @@ function boulderTypen() {
                 { id: "p1", name: "Emil-Hangboard + Dehnen + Hüfte", note: "15 min" },
                 { id: "p2", name: "Aufwärmen an Bouldern", note: "10 min · stetig schwerer" },
                 { id: "p3", name: "Max Hangs", note: "3 × 10 s · 20 mm, ~3 s Reserve, 3 min Pause" },
-                { id: "p4", name: "Limit-Bouldern im Steilen", note: "35 min · 2–3 Projekte, Toe-Pressure statt Heel Hooks" },
+                { id: "p4", name: "Limit-Bouldern im Steilen", note: "35 min · 2–3 Projekte" },
                 { id: "p5", name: "Weighted Pull-ups", note: "Progression", kg: true },
                 { id: "p6", name: "Weighted Dips", note: "", kg: true },
                 { id: "p7", name: "Core", note: "5 min · Hollow Body" },
@@ -10922,7 +11114,9 @@ function boulderTypen() {
 function initTraining() {
     return {
         v: TRAINING_VERSION,
-        hinweis: "Knie: keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. Toe Hooks nur locker. Bei Schmerz sofort abbrechen.",
+        /* Leer. Das Feld bleibt - man kann sich dort jederzeit selbst
+           etwas hinschreiben, es steht dann rot über dem Plan. */
+        hinweis: "",
         types: boulderTypen(),
         goal: { windowDays: 7, idealDays: 7 },
         milestones: [
@@ -10976,6 +11170,14 @@ function knieZurueck(tr) {
     typen.push(uebungen.length ? { ...std, exercises: uebungen } : std);
     return { ...tr, types: typen };
 }
+/* Was aus dem Knie-Vorbehalt stammt und beim Umstieg verschwinden darf.
+   Verglichen wird mit dem alten Wortlaut: Wer sich selbst etwas
+   hingeschrieben hat, behält es - ein Update darf eigene Notizen nicht
+   wegräumen, bloß weil es gerade aufräumt. */
+const KNIE_HINWEIS_ALT = "Knie: keine Heel Hooks, keine tiefen Drop-Knees, keine Sprünge. Toe Hooks nur locker. Bei Schmerz sofort abbrechen.";
+const KNIE_NOTEN_ALT = {
+    p4: "35 min · 2–3 Projekte, Toe-Pressure statt Heel Hooks",
+};
 /* Sanfte Umstellung: eigene Einheiten und Änderungen bleiben,
    neue Standard-Übungen und Merkmale werden nachgetragen. */
 function migrateTraining(alt) {
@@ -11013,10 +11215,15 @@ function migrateTrainingBasis(alt) {
         const ex = [...(vorhanden.exercises || [])];
         for (const sEx of sTy.exercises || []) {
             const da = ex.find((x) => x.id === sEx.id);
-            if (!da)
+            if (!da) {
                 ex.push({ ...sEx });
-            else if (sEx.kg && !da.kg)
+                continue;
+            }
+            if (sEx.kg && !da.kg)
                 da.kg = true;
+            /* Stand da noch die Knie-Fassung, kommt jetzt die ohne */
+            if (KNIE_NOTEN_ALT[da.id] && da.note === KNIE_NOTEN_ALT[da.id])
+                da.note = sEx.note;
         }
         vorhanden.exercises = ex;
     }
@@ -11034,7 +11241,8 @@ function migrateTrainingBasis(alt) {
         goal: { ...std.goal, ...(alt.goal || {}) },
         sessions: alt.sessions || [],
         checks: alt.checks || {},
-        hinweis: alt.hinweis !== undefined ? alt.hinweis : std.hinweis,
+        hinweis: alt.hinweis === KNIE_HINWEIS_ALT ? ""
+            : alt.hinweis !== undefined ? alt.hinweis : std.hinweis,
     };
 }
 /* Körperwerte: 0 ist gut, 3 ist schlecht */
