@@ -997,6 +997,22 @@ function checksUmschalten(checks, routineId, key) {
         ? cur.filter((x) => x !== routineId)
         : [...cur, routineId];
 }
+/* Wie stark ein Routinenknopf eingefärbt ist. Eigene Regel, weil die
+   wichtigste Rückmeldung daran hängt: Abgehakt wird sofort farbig, und
+   zwar ganz - vorher sah man nach dem Tippen nur eine dünne Linie und
+   musste die Zahl lesen, um zu wissen, ob es angekommen ist.
+
+   voll  = am gezeigten Tag abgehakt   (satte Farbe, Haken)
+   satt  = Wochensoll steht            (getönt, Haken)
+   linie = diese Woche schon gelaufen  (schlichte Kante)
+   offen = diese Woche noch gar nicht  (gestrichelte Kante) */
+function routinenFarbstufe(amZiel, erreicht, angefangen) {
+    if (amZiel)
+        return "voll";
+    if (erreicht)
+        return "satt";
+    return angefangen ? "linie" : "offen";
+}
 /* Wie viele Routinen diese Woche ihr Soll haben - die eine Zahl, die das
    Band in einem Blick beantwortet. */
 function routinenAufSoll(routines, checks, weekStartDate, today) {
@@ -8222,6 +8238,8 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
             /* Am Zieltag schon abgehakt? Dann ist der Knopf auch ein
                Rückgängig - sonst wäre ein Fehltipp nicht zu heilen. */
             const amZiel = (checks[zielTag] || []).includes(r.id);
+            const stufe = routinenFarbstufe(amZiel, s.erreicht, s.angefangen);
+            const gefaerbt = stufe === "voll" || stufe === "satt";
             return (React.createElement("button", { key: r.id,
                 onClick: () => tippen(r),
                 title: r.title + " · " + s.hits + " von " + s.soll + " diese Woche"
@@ -8232,24 +8250,27 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                     + (amZiel ? ", abgehakt" : ""),
                 className: `pl-tap px-2.5 py-1 rounded-full flex items-center gap-1.5 shrink-0 ${popped === r.id ? "pl-pop" : ""}`,
                 style: {
-                    /* Drei Zustände, drei Stärken: Soll erreicht ist voll
-                       gefüllt, angefangen bleibt eine Linie, und was diese
-                       Woche noch gar nicht lief, trägt die gestrichelte
-                       Kante seiner Farbe - sichtbar offen, ohne zu mahnen. */
-                    background: s.erreicht ? c : "transparent",
-                    color: s.erreicht ? "#FFF" : "var(--ink)",
-                    border: `1px solid ${s.erreicht ? c : s.angefangen ? "var(--line)" : hexA(c, 0.55)}`,
-                    borderStyle: !s.erreicht && !s.angefangen ? "dashed" : "solid",
+                    /* Vier Stufen, siehe routinenFarbstufe. Abgehakt ist
+                       satt gefüllt - das ist die Antwort auf das Tippen
+                       und muss aus dem Augenwinkel zu sehen sein. Steht
+                       das Wochensoll, bleibt es getönt: erledigt, aber
+                       nicht heute. */
+                    background: stufe === "voll" ? c : stufe === "satt" ? hexA(c, 0.16) : "transparent",
+                    color: stufe === "voll" ? "#FFF" : stufe === "satt" ? c : "var(--ink)",
+                    border: `1px solid ${stufe === "voll" ? c
+                        : stufe === "satt" ? hexA(c, 0.5)
+                            : stufe === "linie" ? "var(--line)" : hexA(c, 0.55)}`,
+                    borderStyle: stufe === "offen" ? "dashed" : "solid",
                 } },
-                s.erreicht && React.createElement(Check, { size: 12 }),
+                gefaerbt && React.createElement(Check, { size: 12 }),
                 /* Der Punkt trägt die Farbe, solange der Knopf sie nicht
                    selbst trägt - sonst wäre nicht zu sehen, wozu etwas
-                   gehört, bevor es erreicht ist. */
-                !s.erreicht && React.createElement("span", { className: "rounded-full shrink-0", style: { width: 5, height: 5, background: c } }),
+                   gehört, bevor es erledigt ist. */
+                !gefaerbt && React.createElement("span", { className: "rounded-full shrink-0", style: { width: 5, height: 5, background: c } }),
                 React.createElement("span", { className: "text-sm" }, r.title),
-                React.createElement("span", { className: "mono text-xs", style: { opacity: s.erreicht ? 0.85 : 1, color: s.erreicht ? "#FFF" : "var(--muted)" } },
+                React.createElement("span", { className: "mono text-xs", style: { opacity: stufe === "voll" ? 0.85 : 1, color: stufe === "voll" ? "#FFF" : stufe === "satt" ? c : "var(--muted)" } },
                     s.hits, "/", s.soll),
-                s.serie > 1 && (React.createElement("span", { className: "mono text-xs flex items-center gap-0.5", style: { color: s.erreicht ? "#FFF" : lift("#8A4E1C"), opacity: s.erreicht ? 0.85 : 1 } },
+                s.serie > 1 && (React.createElement("span", { className: "mono text-xs flex items-center gap-0.5", style: { color: stufe === "voll" ? "#FFF" : lift("#8A4E1C"), opacity: stufe === "voll" ? 0.85 : 1 } },
                     React.createElement(Flame, { size: 10 }),
                     s.serie,
                     s.einheit))));
@@ -10775,7 +10796,7 @@ function Confetti({ trigger }) {
 "use strict";
 "use strict";
 /* ════════════════ Training ════════════════ */
-const TRAINING_VERSION = 7;
+const TRAINING_VERSION = 8;
 /* Boulderplan seit Dezember 2026: zwei Pflichttage und ein lockerer,
    freiwilliger Tag. Jeder Tag hat genau ein Ziel. Reihenfolge: Finger
    frisch, dann Bouldern, dann Kraft als Finisher.
@@ -10785,8 +10806,10 @@ const TRAINING_VERSION = 7;
    Bouldern. Er war nie Teil des Plans, sondern eine Einschränkung auf
    Zeit - und stehen gelassen hätte sie ewig gegolten.
 
-   Nicht zu verwechseln mit dem Knie-Training (Version 6): das ist eine
-   eigene Trainingsart mit Kraft- und Stabilitätsübungen und bleibt. */
+   Das Knie-Training - eine eigene Trainingsart, nicht zu verwechseln
+   mit dem Vorbehalt - kam mit Version 6 zurück in die Liste und ist
+   mit Version 8 wieder raus, auf seinen ausdrücklichen Wunsch. Es
+   liegt unter "alteTypen". Nicht erneut zurückholen. */
 function boulderTypen() {
     return [
         {
@@ -10843,46 +10866,30 @@ function initTraining() {
         checks: {},
     };
 }
-/* Knie-Training zurückholen (Version 6). Der Umstieg auf den neuen
-   Boulderplan hat eigene Trainingsarten unter "alteTypen" geschoben,
-   darunter das Knie-Training. Es kommt jetzt wieder in die Liste.
-   Reihenfolge: eigene Knie-Art aus alteTypen, sonst Knie-Übungen aus
-   den alten Tagen, sonst ein Standard-Knieprogramm. */
-function knieStandard() {
+/* Knie-Training raus aus dem Trainingstab (Version 8). Es lag seit
+   Version 6 wieder in der Liste; er will es dort nicht haben.
+
+   Gelöscht wird es nicht, sondern nach "alteTypen" zurückgelegt - dort
+   zeigt es keine Oberfläche an, und die erfassten Einheiten behalten
+   ihren Namen (siehe trainingArt). Eine Trainingsart wegzuwerfen, an
+   der Einheiten hängen, macht aus der Vorgeschichte Fragezeichen. */
+function knieWeg(tr) {
+    const istKnie = (t) => /knie|knee/i.test(t.name || "");
+    const raus = (tr.types || []).filter(istKnie);
+    if (!raus.length)
+        return tr;
     return {
-        id: "knie", name: "Knie · Kraft & Stabilität", color: lift("#8A6A2E"), target: 2, routine: "",
-        ziel: "Knie stabil, Beine wieder kräftig", tag: "2× pro Woche, nicht direkt vor dem Bouldern",
-        exercises: [
-            { id: "k1", name: "Spanish Squat (Band, halten)", note: "4 × 45 s · Schmerz max. 3 von 10" },
-            { id: "k2", name: "Step-downs von der Stufe", note: "3 × 10 pro Seite · 3 s runter, Knie über dem Fuß" },
-            { id: "k3", name: "Terminal Knee Extension (Band)", note: "3 × 15 pro Seite" },
-            { id: "k4", name: "Wandsitz", note: "3 × 30–45 s" },
-            { id: "k5", name: "Einbeinstand", note: "2 × 30 s pro Seite · später auf Kissen" },
-            { id: "k6", name: "Wadenheben einbeinig", note: "3 × 12 pro Seite" },
-        ],
+        ...tr,
+        types: (tr.types || []).filter((t) => !istKnie(t)),
+        alteTypen: [...(tr.alteTypen || []), ...raus],
     };
 }
-function knieZurueck(tr) {
-    const istKnie = (s) => /knie|knee/i.test(s || "");
-    const typen = [...(tr.types || [])];
-    if (typen.some((t) => istKnie(t.name)))
-        return tr;
-    const alte = tr.alteTypen || [];
-    const freieId = (id) => (!id || typen.some((t) => t.id === id) ? uid() : id);
-    const eigene = alte.filter((t) => istKnie(t.name));
-    if (eigene.length) {
-        for (const t of eigene)
-            typen.push({ ...t, id: freieId(t.id) });
-        return { ...tr, types: typen, alteTypen: alte.filter((t) => !eigene.includes(t)) };
-    }
-    const uebungen = [];
-    for (const t of alte)
-        for (const ex of t.exercises || [])
-            if (istKnie(ex.name))
-                uebungen.push({ ...ex });
-    const std = knieStandard();
-    typen.push(uebungen.length ? { ...std, exercises: uebungen } : std);
-    return { ...tr, types: typen };
+/* Die Trainingsart zu einer Einheit. Sucht auch unter den weggelegten
+   Arten, damit eine Einheit von früher ihren Namen und ihre Farbe
+   behält, statt als "?" dazustehen. */
+function trainingArt(t, typeId) {
+    const suche = (liste) => (liste || []).find((x) => x.id === typeId);
+    return suche(t && t.types) || suche(t && t.alteTypen) || null;
 }
 /* Was aus dem Knie-Vorbehalt stammt und beim Umstieg verschwinden darf.
    Verglichen wird mit dem alten Wortlaut: Wer sich selbst etwas
@@ -10896,7 +10903,7 @@ const KNIE_NOTEN_ALT = {
    neue Standard-Übungen und Merkmale werden nachgetragen. */
 function migrateTraining(alt) {
     const neu = migrateTrainingBasis(alt);
-    return alt && (alt.v || 0) < 6 ? knieZurueck(neu) : neu;
+    return knieWeg(neu);
 }
 function migrateTrainingBasis(alt) {
     if (!alt)
@@ -11101,7 +11108,7 @@ function coachBericht(t, heuteKey, tage) {
     if (sess.length === 0)
         L.push("keine");
     for (const s of sess) {
-        const ty = (t.types || []).find((x) => x.id === s.typeId) || { name: "?", exercises: [] };
+        const ty = trainingArt(t, s.typeId) || { name: "?", exercises: [] };
         L.push(dt(s.date) + " " + ty.name + " · " + (s.dur || 60) + " min · RPE " + (s.rpe || 3));
         const done = (ty.exercises || []).filter((e) => (s.done || []).includes(e.id)).map((e) => e.name);
         const offen = (ty.exercises || []).filter((e) => !(s.done || []).includes(e.id)).map((e) => e.name);
@@ -11265,7 +11272,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
             React.createElement("div", { className: "flex gap-1" }, letzte14.map((d) => {
                 const hat = d.sess.length > 0;
                 const farbe = hat
-                    ? ((t.types || []).find((x) => x.id === d.sess[0].typeId) || {}).color || "#6F7A72"
+                    ? (trainingArt(t, d.sess[0].typeId) || {}).color || "#6F7A72"
                     : "transparent";
                 const fing = d.check && d.check.finger !== undefined ? d.check.finger : null;
                 return (React.createElement("div", { key: d.key, className: "flex-1 flex flex-col items-center gap-1" },
@@ -11288,7 +11295,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                 st.sess.length,
                 ")"),
             st.sess.length === 0 ? (React.createElement("p", { className: "mono text-xs pl-muted py-1" }, "Noch nichts eingetragen.")) : (React.createElement("div", { className: "flex flex-col" }, st.sess.slice(0, 20).map((s) => {
-                const ty = (t.types || []).find((x) => x.id === s.typeId) || { name: "?", color: lift("#6F7A72"), exercises: [] };
+                const ty = trainingArt(t, s.typeId) || { name: "?", color: lift("#6F7A72"), exercises: [] };
                 const auf = offen === s.id;
                 const fertig = (s.done || []).length;
                 const gesamt = (ty.exercises || []).length;

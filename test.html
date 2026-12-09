@@ -1743,6 +1743,22 @@ window.PLANER_CLIENT_ID = "";
     checksUmschalten({ "2026-12-08": ["rb"] }, "rh", "2026-12-09"), ["rh"]);
   gleich("ohne Stand geht es auch", checksUmschalten(null, "rb", "2026-12-09"), ["rb"]);
 
+  /* Die Einfärbung. Sie ist die Antwort auf das Tippen: Wer etwas
+     abhakt, muss aus dem Augenwinkel sehen, dass es angekommen ist -
+     vorher war da nur eine dünne Linie und eine Zahl zum Lesen. */
+  gleich("abgehakt ist voll farbig", routinenFarbstufe(true, false, false), "voll");
+  gleich("abgehakt sticht auch, wenn das Wochensoll schon stand",
+    routinenFarbstufe(true, true, true), "voll",
+    "sonst sähe heute abgehakt aus wie gestern abgehakt");
+  gleich("Wochensoll erreicht, heute nicht: getönt",
+    routinenFarbstufe(false, true, true), "satt");
+  gleich("diese Woche schon gelaufen: schlichte Kante",
+    routinenFarbstufe(false, false, true), "linie");
+  gleich("noch gar nichts: gestrichelt", routinenFarbstufe(false, false, false), "offen");
+  pruefe("nur „voll“ und „satt“ tragen Farbe",
+    ["voll", "satt"].indexOf(routinenFarbstufe(true, false, false)) > -1
+      && ["voll", "satt"].indexOf(routinenFarbstufe(false, false, true)) === -1);
+
   var summe = routinenAufSoll([rBoulder, rHuefte], chk, mo, new Date("2026-12-09T12:00:00"));
   gleich("eine von zwei Routinen ist auf Soll", summe.auf, 1);
   gleich("und zwei sind es insgesamt", summe.alle, 2);
@@ -1791,24 +1807,44 @@ window.PLANER_CLIENT_ID = "";
     TRAINING_VERSION > 5 && neu.v === TRAINING_VERSION,
     "ohne Versionssprung läuft migrateTraining auf dem Gerät gar nicht");
 
-  /* Zwei Sitzungen haben hier gekreuzt: eine hat das Knie-TRAINING
-     zurückgeholt (eine eigene Trainingsart), die andere den Knie-
-     VORBEHALT beim Bouldern entfernt. Das sind zwei verschiedene
-     Dinge, und das Aufräumen darf das Training nicht mitnehmen. */
+  /* Das Knie-Training war eine eigene Trainingsart. Version 6 hat sie
+     zurückgeholt, Version 8 nimmt sie auf seinen Wunsch wieder raus.
+     Sie wird aber nicht weggeworfen, sondern nach "alteTypen" gelegt -
+     sonst stünden die Einheiten, die daran hängen, als "?" da. */
   var istKnieArt = function (t) { return /knie|knee/i.test(t.name || ""); };
-  pruefe("das Knie-Training kommt beim Umstieg mit",
-    neu.types.some(istKnieArt),
-    "Arten: " + neu.types.map(function (t) { return t.name; }).join(", "));
-  pruefe("und ist genau einmal da",
-    neu.types.filter(istKnieArt).length === 1);
-  var schonDa = migrateTraining(Object.assign({}, altStand, {
+  var mitKnie = {
     v: 6,
-    types: altStand.types.concat([{ id: "knie", name: "Knie · Kraft & Stabilität", target: 2, exercises: [{ id: "k1", name: "Spanish Squat" }] }]),
-  }));
-  pruefe("wer es schon hat, bekommt es nicht doppelt",
-    schonDa.types.filter(istKnieArt).length === 1,
-    "gefunden: " + schonDa.types.filter(istKnieArt).length);
-  gleich("und der Vorbehalt geht auch ab Version 6 noch weg", schonDa.hinweis, "");
+    hinweis: "",
+    types: boulderTypen().concat([{
+      id: "knie", name: "Knie · Kraft & Stabilität", color: "#8A6A2E", target: 2,
+      exercises: [{ id: "k1", name: "Spanish Squat" }],
+    }]),
+    sessions: [{ id: "s9", date: "2026-12-02", typeId: "knie", dur: 30 }],
+    checks: {},
+  };
+  var ohneKnie = migrateTraining(mitKnie);
+  pruefe("das Knie-Training steht nicht mehr im Trainingstab",
+    !ohneKnie.types.some(istKnieArt),
+    "Arten: " + ohneKnie.types.map(function (t) { return t.name; }).join(", "));
+  pruefe("es ist weggelegt, nicht weggeworfen",
+    (ohneKnie.alteTypen || []).some(istKnieArt));
+  gleich("die Einheit daran bleibt", ohneKnie.sessions.length, 1);
+  gleich("und findet ihre Trainingsart noch",
+    (trainingArt(ohneKnie, "knie") || {}).name, "Knie · Kraft & Stabilität",
+    "sonst steht in der Vorgeschichte ein Fragezeichen");
+  pruefe("die anderen Arten bleiben alle da",
+    ohneKnie.types.length === boulderTypen().length,
+    "bekommen: " + ohneKnie.types.length);
+  pruefe("nochmal umgestellt bleibt es draußen und verdoppelt nichts",
+    (function () {
+      var zweimal = migrateTraining(ohneKnie);
+      return !zweimal.types.some(istKnieArt)
+        && zweimal.alteTypen.filter(istKnieArt).length === 1;
+    })());
+  gleich("eine normale Art findet man weiterhin",
+    (trainingArt(ohneKnie, "d1") || {}).id, "d1");
+  pruefe("eine unbekannte Kennung findet nichts",
+    trainingArt(ohneKnie, "gibtsnicht") === null);
 
   /* Und jetzt die Gegenprobe: selbst Geschriebenes bleibt stehen */
   var eigen = migrateTraining(Object.assign({}, altStand, {
