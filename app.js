@@ -1026,14 +1026,6 @@ function zeitInMinuten(s) {
         return null;
     return h * 60 + min;
 }
-/* Ab 18 Uhr fragt der Planer nach dem morgigen Tag */
-const ABEND_AB = 18 * 60;
-/* Wie viele der heute fälligen Gewohnheiten schon stehen */
-function gewohnheitStand(routines, checks, tagK) {
-    const alle = (routines || []).filter(istGewohnheit);
-    const fertig = alle.filter((r) => (checks[tagK] || []).includes(r.id));
-    return { alle: alle, fertig: fertig, offen: alle.length - fertig.length };
-}
 /* Erinnerungen für Gewohnheiten der nächsten Tage. Ein bereits abgehakter
    Tag erzeugt keine - sonst mahnt die App etwas an, das längst steht. */
 function gewohnheitWeckzeiten(routines, checks, tage) {
@@ -4110,7 +4102,7 @@ function PlannerApp() {
     const [loaded, setLoaded] = useState(false);
     const [external, setExternal] = useState([]);
     const [sync, setSync] = useState({ status: "idle", msg: "" });
-    const [view, setView] = useState("heute");
+    const [view, setView] = useState(START_BEREICH);
     const [weekIdx, setWeekIdx] = useState(() => {
         const t = dayKey(new Date());
         const i = STUDY_WEEKS.findIndex((w) => t >= w.from && t <= w.to);
@@ -4124,7 +4116,6 @@ function PlannerApp() {
     /* Tagesvers: offen, solange er nicht weggetippt wurde */
     const [versOffen, setVersOffen] = useState(false);
     /* Abendplanung für morgen */
-    const [abendOffen, setAbendOffen] = useState(false);
     /* Rezept aus eingefügtem Text übernehmen */
     const [recipePaste, setRecipePaste] = useState(false);
     /* Suche über alle Tabs */
@@ -4775,11 +4766,6 @@ function PlannerApp() {
             clearInterval(takt);
         };
     }, [loaded, postKeyStand]);
-    const neueMails = mails.filter((m) => m.zeit > postfachGesehen());
-    const mailsGelesen = () => {
-        postfachGesehenSetzen(Date.now());
-        setMails((m) => m.slice());
-    };
     /* ── Assistent ──────────────────────────────────────── */
     const [assiOffen, setAssiOffen] = useState(false);
     /* Führt einen Werkzeugaufruf aus. Alles läuft über dieselben
@@ -5435,8 +5421,6 @@ function PlannerApp() {
         scrollStand.current[view] = typeof window !== "undefined" ? window.scrollY || 0 : 0;
         richtung.current = BEREICHS_FOLGE.indexOf(k) >= BEREICHS_FOLGE.indexOf(view) ? 1 : -1;
         setView(k);
-        if (k === "heute")
-            setSelectedDay(todayKey);
         if (!vonZurueck && typeof history !== "undefined" && history.pushState)
             history.pushState({ planerBereich: k }, "");
     };
@@ -5446,7 +5430,7 @@ function PlannerApp() {
             return;
         const zurueck = (e) => {
             const k = e.state && e.state.planerBereich;
-            goView(BEREICHS_FOLGE.indexOf(k) > -1 ? k : "heute", true);
+            goView(BEREICHS_FOLGE.indexOf(k) > -1 ? k : START_BEREICH, true);
         };
         window.addEventListener("popstate", zurueck);
         return () => window.removeEventListener("popstate", zurueck);
@@ -5930,25 +5914,6 @@ function PlannerApp() {
         ...prev,
         routines: (prev.routines || []).map((r) => (r.id === id ? { ...r, ...patch } : r)),
     }));
-    const morgenKey = dayKey(addDays(now, 1));
-    const abendAlle = state.abend || {};
-    const abendMorgen = abendAlle[morgenKey] || { fertig: false, vorsatz: "", habits: [] };
-    const setAbend = (tagK, patch) => persist((prev) => {
-        const alle = prev.abend || {};
-        const alt = alle[tagK] || { fertig: false, vorsatz: "", habits: [] };
-        return { ...prev, abend: { ...alle, [tagK]: { ...alt, ...patch } } };
-    });
-    /* Vornehmen und wieder verwerfen - für Gewohnheiten wie für To-dos */
-    const abendListe = (tagK, feld, id) => {
-        const bisher = ((abendAlle[tagK] || {})[feld]) || [];
-        setAbend(tagK, {
-            [feld]: bisher.includes(id) ? bisher.filter((x) => x !== id) : [...bisher, id],
-        });
-    };
-    /* Am Abend nach morgen fragen - aber nur einmal und nur, wenn der Tag
-       noch nicht steht. Wer abends plant, fängt morgens nicht bei null an. */
-    const jetztMin = now.getHours() * 60 + now.getMinutes();
-    const abendFaellig = jetztMin >= ABEND_AB && !abendMorgen.fertig;
     const dark = (state.theme || "dark") === "dark";
     DARK = dark;
     const toggleTheme = () => {
@@ -6244,17 +6209,6 @@ function PlannerApp() {
             onAbgleich: () => syncCloud(false),
         }),
         React.createElement("div", { className: "pl-unterrand", ref: inhaltRef },
-            view === "heute" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" },
-                React.createElement(TodayView, { dayK: selectedDay, blocks: blocksFor(selectedDay), now: now, isToday: selectedDay === todayKey, routines: state.routines, checks: state.checks, onToggleCheck: toggleCheck, onBlock: (b) => setDetailId(b.id), onStatus: setBlockStatus, onAdd: addTerminHere, onSlot: handleSlotClick, onMove: moveBlock, ppm: ppm, todos: state.todos, todoPlan: todoPlan, onAddTodo: addTodo, onToggleTodo: toggleTodo, onRemoveTodo: removeTodo, onPlanTodo: startPlacing, onOpenBlock: (id) => setDetailId(id), pendingPick: manualPick, onImportTodoist: importTodoist, onShiftDay: (dir) => {
-                        const nd = addDays(new Date(selectedDay + "T00:00:00"), dir);
-                        setSelectedDay(dayKey(nd));
-                        setWeekStart(mondayOf(nd));
-                    }, onBackToToday: () => { setSelectedDay(todayKey); setWeekStart(mondayOf(new Date())); },
-                    vorgemerkt: (abendAlle[selectedDay] || {}).habits || [],
-                    vorsatz: (abendAlle[selectedDay] || {}).vorsatz || "",
-                    abendFaellig: abendFaellig && selectedDay === todayKey,
-                    neueMails: neueMails, onMailsGelesen: mailsGelesen,
-                    onAbend: () => setAbendOffen(true) }))),
             view === "woche" && (React.createElement(React.Fragment, null,
                 React.createElement("header", { className: "px-4 pb-3 md:px-6" },
                     React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2" },
@@ -6270,6 +6224,11 @@ function PlannerApp() {
                                     "KW " + isoWeek(weekStart))),
                             React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, 7)), className: "pl-btn p-2 rounded", "aria-label": "Woche vor" },
                                 React.createElement(ChevronRight, { size: 16 })),
+                            /* Der Weg zurück in die laufende Woche. Früher
+                               war das der Heute-Tab; ohne ihn müsste man
+                               sich sonst Pfeil für Pfeil zurückklicken.
+                               Steht nur da, wenn man wirklich woanders ist. */
+                            dayKey(weekStart) !== dayKey(mondayOf(new Date())) && (React.createElement("button", { onClick: () => { setWeekStart(mondayOf(new Date())); setSelectedDay(todayKey); }, className: "pl-btn px-2.5 py-2 rounded mono text-xs shrink-0" }, "Heute")),
                             /* Ansicht und Rasterhöhe stehen am großen Schirm
                                hier oben statt in einer eigenen Zeile über dem
                                Raster - eine Leiste weniger heißt dreißig Pixel
@@ -6426,18 +6385,6 @@ function PlannerApp() {
                 React.createElement(CatPanel, { cats: catsNow, onField: setCatField, onAdd: addCat, onRemove: removeCat }),
                 React.createElement(RoutinePanel, { routines: state.routines, checks: state.checks, days: days, weekStart: weekStart, today: today, onAdd: addRoutine, onRemove: removeRoutine, onToggle: toggleCheck, onTarget: setRoutineTarget, onFeld: setRoutineFeld, onPlan: (r) => startPlacing({ title: r.title, cat: r.cat, est: 60 }) })))),
         timer && (React.createElement(FocusTimer, { timer: timer, beat: beat, onPause: pauseFocus, onSkip: advanceFocus, onStop: () => stopFocus(false), onDone: () => stopFocus(true), tonAn: (state.notify || {}).ton !== false, onTon: () => setNotify({ ton: (state.notify || {}).ton === false }) })),
-        abendOffen && (React.createElement(AbendSheet, {
-            tagK: morgenKey,
-            blocks: blocksFor(morgenKey),
-            todos: state.todos || [],
-            routines: state.routines || [],
-            plan: abendMorgen,
-            onVorsatz: (v) => setAbend(morgenKey, { vorsatz: v }),
-            onHabit: (id) => abendListe(morgenKey, "habits", id),
-            onTodo: (id) => abendListe(morgenKey, "todos", id),
-            onFertig: () => { setAbend(morgenKey, { fertig: true }); setAbendOffen(false); buzz(12); },
-            onClose: () => setAbendOffen(false),
-        })),
         versOffen && tagesVers && (React.createElement(VersSheet, {
             vers: tagesVers, onClose: () => setVersOffen(false),
             onAlle: () => { setVersOffen(false); goView("bibel"); },
@@ -6539,7 +6486,6 @@ function PlannerApp() {
    mehrmals pro Woche gebraucht und lag dafür zu tief unter "Mehr". */
 const HAUPT_BEREICHE = [
     ["woche", "Woche", Woche7],
-    ["heute", "Heute", Calendar],
     ["training", "Training", Flame],
     ["schach", "Schach", Bauer],
 ];
@@ -6549,6 +6495,10 @@ const MEHR_BEREICHE = [
     ["rezepte", "Rezepte", Topf],
     ["bibel", "Bibel", Buch],
 ];
+/* Womit die App aufmacht - und wohin die Zurück-Taste führt, wenn
+   nichts mehr dahinter liegt. Beides derselbe Bereich, sonst landet
+   Zurück woanders als der Start. */
+const START_BEREICH = "woche";
 /* Die Reihenfolge, in der die Bereiche nebeneinander liegen. Sie sagt
    beim Wechsel, von welcher Seite der neue hereinkommt, und bestimmt
    die Zifferntasten am Rechner. */
@@ -8243,119 +8193,6 @@ function RecipePasteSheet({ onClose, onFertig }) {
    Abends fünf Minuten für morgen: Was steht schon, was nehme ich mir vor,
    welche Gewohnheiten will ich halten. Am nächsten Morgen steht das dann
    im Tag statt eines leeren Blatts. */
-function AbendSheet({ tagK, blocks, todos, routines, plan, onVorsatz, onHabit, onTodo, onFertig, onClose }) {
-    const c = lift("#5B3FA0");
-    const habits = (routines || []).filter(istGewohnheit);
-    const offeneTodos = (todos || []).filter((t) => !t.done);
-    const vorgemerkt = plan.habits || [];
-    const vorgemerkteTodos = plan.todos || [];
-    const termine = (blocks || [])
-        .filter((b) => !b.allDay)
-        .slice()
-        .sort((a, b) => a.start - b.start);
-    const ganztags = (blocks || []).filter((b) => b.allDay);
-    return (React.createElement("div", { onClick: onClose, className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.42)" } },
-        React.createElement("div", { className: "pl-sheet pl-rise pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-4 overflow-y-auto", style: { maxHeight: "90vh" }, onClick: (e) => e.stopPropagation() },
-            React.createElement("div", { className: "flex items-start justify-between gap-2" },
-                React.createElement("div", { className: "flex flex-col" },
-                    React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, "Morgen planen"),
-                    React.createElement("span", { className: "text-base font-medium" }, datumLang(tagK))),
-                React.createElement("button", { onClick: onClose, className: "pl-muted p-1 shrink-0", "aria-label": "Schließen" },
-                    React.createElement(X, { size: 18 }))),
-
-            /* 1. Was ohnehin schon feststeht */
-            React.createElement("div", { className: "flex flex-col gap-1.5" },
-                React.createElement("span", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Steht schon"),
-                ganztags.map((b) => (React.createElement("div", { key: b.id, className: "mono text-xs pl-muted" }, "ganztägig · ", b.title))),
-                termine.length === 0 && ganztags.length === 0
-                    ? React.createElement("p", { className: "mono text-xs pl-muted" }, "Noch nichts. Der Tag gehört dir.")
-                    : termine.map((b) => {
-                        const k = CATS[b.cat];
-                        return (React.createElement("div", { key: b.id, className: "flex items-center gap-2" },
-                            React.createElement("span", { className: "w-1 h-4 rounded-full shrink-0", style: { background: (k && k.color) || "#6F7A72" } }),
-                            React.createElement("span", { className: "mono text-xs pl-muted shrink-0" }, minsToLabel(b.start)),
-                            React.createElement("span", { className: "text-sm truncate" }, b.title)));
-                    })),
-
-            /* 2. Gewohnheiten, die morgen stehen sollen */
-            habits.length > 0 && (React.createElement("div", { className: "flex flex-col gap-1.5" },
-                React.createElement("span", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Gewohnheiten"),
-                React.createElement("div", { className: "flex flex-wrap gap-1.5" }, habits.map((r) => {
-                    const an = vorgemerkt.includes(r.id);
-                    const rc = (CATS[r.cat] && CATS[r.cat].color) || "#6F7A72";
-                    return (React.createElement("button", { key: r.id, onClick: () => onHabit(r.id), className: "px-2.5 py-1.5 rounded-full mono text-xs", style: {
-                            background: an ? rc : "transparent",
-                            color: an ? "#FFF" : "var(--muted)",
-                            border: `1px solid ${an ? rc : "var(--line)"}`,
-                        } },
-                        r.title,
-                        r.zeit ? " · " + r.zeit : ""));
-                })))),
-
-            /* 3. Was ich mir aus den offenen Aufgaben vornehme */
-            offeneTodos.length > 0 && (React.createElement("div", { className: "flex flex-col gap-1.5" },
-                React.createElement("span", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Morgen anpacken"),
-                React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Lieber zwei, die du wirklich schaffst, als zehn auf der Liste."),
-                offeneTodos.slice(0, 12).map((t) => {
-                    const an = vorgemerkteTodos.includes(t.id);
-                    const k = CATS[t.cat];
-                    return (React.createElement("button", { key: t.id, onClick: () => onTodo(t.id), className: "pl-card rounded p-2 text-left flex items-center gap-2", style: an ? { borderLeft: `3px solid ${(k && k.color) || "#6F7A72"}` } : {} },
-                        React.createElement("span", { className: "shrink-0", style: { color: an ? lift((k && k.color) || "#6F7A72") : "var(--muted)" } }, an ? React.createElement(Check, { size: 13 }) : React.createElement(Plus, { size: 13 })),
-                        React.createElement("span", { className: "text-sm truncate flex-1" }, t.title)));
-                }))),
-
-            /* 4. Ein Satz, der morgen trägt */
-            React.createElement("div", { className: "flex flex-col gap-1.5" },
-                React.createElement("span", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Vorsatz"),
-                React.createElement("input", { value: plan.vorsatz || "", onChange: (e) => onVorsatz(e.target.value), placeholder: "Worauf kommt es morgen an?", className: "pl-input px-3 py-2 rounded text-sm" })),
-
-            React.createElement("button", { onClick: onFertig, className: "py-2.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)", border: "1px solid var(--ink)" } }, "Morgen steht"))));
-}
-/* Die Gewohnheiten des Tages: abhaken, Serie sehen, Uhrzeit sehen.
-   Steht bewusst weit oben im Tag - was man nicht sieht, tut man nicht. */
-function GewohnheitLeiste({ routines, checks, tagK, vorgemerkt, onToggle }) {
-    const habits = (routines || []).filter(istGewohnheit);
-    const andere = (routines || []).filter((r) => !istGewohnheit(r));
-    if (!habits.length && !andere.length)
-        return null;
-    const heuteDatum = new Date(tagK + "T00:00:00");
-    const stand = gewohnheitStand(routines, checks, tagK);
-    const knopf = (r, alsGewohnheit) => {
-        const an = (checks[tagK] || []).includes(r.id);
-        const rc = (CATS[r.cat] && CATS[r.cat].color) || "#6F7A72";
-        const serie = alsGewohnheit ? dayStreak(r.id, checks, heuteDatum) : 0;
-        const geplant = alsGewohnheit && (vorgemerkt || []).includes(r.id);
-        return (React.createElement("button", { key: r.id, onClick: () => { if (!an)
-                buzz(12); onToggle(r.id, tagK); }, className: `px-3 py-2 rounded flex items-center gap-1.5 text-sm ${an ? "pl-pop" : ""}`, style: {
-                background: an ? rc : "transparent",
-                color: an ? "#FFF" : "var(--ink)",
-                border: `1px solid ${an ? rc : geplant ? rc : "var(--line)"}`,
-                borderStyle: !an && geplant ? "dashed" : "solid",
-            } },
-            an && React.createElement(Check, { size: 13 }),
-            r.title,
-            alsGewohnheit && r.zeit && !an && (React.createElement("span", { className: "mono text-xs", style: { opacity: 0.7 } }, r.zeit)),
-            serie > 1 && (React.createElement("span", { className: "mono text-xs flex items-center gap-0.5", style: { color: an ? "#FFF" : lift("#8A4E1C"), opacity: an ? 0.85 : 1 } },
-                React.createElement(Flame, { size: 11 }),
-                serie))));
-    };
-    return (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-2" },
-        habits.length > 0 && (React.createElement(React.Fragment, null,
-            React.createElement("div", { className: "flex items-baseline justify-between gap-2" },
-                React.createElement("span", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Gewohnheiten"),
-                React.createElement("span", { className: "mono text-xs", style: { color: stand.offen === 0 ? lift("#1E6E5A") : "var(--muted)" } },
-                    stand.fertig.length, "/", stand.alle.length)),
-            React.createElement("div", { className: "flex flex-wrap gap-1.5" }, habits.map((r) => knopf(r, true))))),
-        andere.length > 0 && (React.createElement(React.Fragment, null,
-            React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" + (habits.length ? " pt-1" : "") }, "Routinen"),
-            React.createElement("div", { className: "flex flex-wrap gap-1.5" }, andere.map((r) => knopf(r, false)))))));
-}
-/* ── Das Routinenband unter dem Wochenraster ────────────────
-   Flach und immer da: kein Tab, kein Aufklappen, kein Suchen. Pro
-   Routine ein Knopf mit Name und Wochenstand; wer tippt, hakt ab.
-
-   Bewusst ohne Karte drumherum - der Tagesstreifen über dem Raster hat
-   auch keine. Das Band gehört zum Raster, nicht daneben. */
 function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, onToggle, bandRef }) {
     const [popped, setPopped] = useState(null);
     const alle = routines || [];
@@ -8820,14 +8657,14 @@ function sucheAlles(state, frage) {
         if (!passt(b.title))
             continue;
         const kat = CATS[b.cat];
-        dazu("Termin", b.title || "Ohne Titel", [datumKurz(b.day), b.allDay ? "ganztägig" : minsToLabel(b.start), kat && kat.label].filter(Boolean).join(" · "), { view: "heute", tag: b.day, block: b.id });
+        dazu("Termin", b.title || "Ohne Titel", [datumKurz(b.day), b.allDay ? "ganztägig" : minsToLabel(b.start), kat && kat.label].filter(Boolean).join(" · "), { view: "woche", tag: b.day, block: b.id });
     }
     /* To-dos */
     for (const t of state.todos || []) {
         if (!passt(t.title))
             continue;
         const kat = CATS[t.cat];
-        dazu("To-do", t.title, [t.done ? "erledigt" : "offen", kat && kat.label].filter(Boolean).join(" · "), { view: "heute", panel: "todos" });
+        dazu("To-do", t.title, [t.done ? "erledigt" : "offen", kat && kat.label].filter(Boolean).join(" · "), { view: "woche", panel: "todos" });
     }
     /* Projekte */
     for (const p of state.projects || []) {
@@ -9348,129 +9185,6 @@ function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis
             top: Math.max(1, (h - von) * 60 * ppm - 13),
             fontSize: compact ? 10 : 11, lineHeight: "12px",
         } }, compact ? h : pad(h))) : null))));
-}
-function TodayView({ dayK, blocks, now, isToday, routines, checks, onToggleCheck, onBlock, onStatus, onAdd, onShiftDay, onBackToToday, onSlot, onMove, ppm, todos, todoPlan, onAddTodo, onToggleTodo, onRemoveTodo, onPlanTodo, onOpenBlock, pendingPick, onImportTodoist, vorgemerkt, vorsatz, abendFaellig, onAbend, neueMails = [], onMailsGelesen }) {
-    var _a, _b;
-    const nowMin = now.getHours() * 60 + now.getMinutes();
-    const d = new Date(dayK + "T00:00:00");
-    /* Dieselbe Rechnung wie im Raster, damit die Überschrift nicht
-       6-23 Uhr behauptet, während darunter 7-22 steht */
-    const tagFenster = sichtFenster([d], () => blocks);
-    const running = isToday
-        ? blocks.find((b) => !b.external && nowMin >= b.start && nowMin < b.start + b.dur)
-        : null;
-    const next = blocks.find((b) => b.start > (isToday ? nowMin : -1));
-    const pending = blocks.filter((b) => !b.external && !b.status && b.start + b.dur <= (isToday ? nowMin : 24 * 60));
-    return (React.createElement("div", { className: "flex flex-col gap-4" },
-        React.createElement("div", { className: "flex items-center gap-2" },
-            React.createElement("button", { onClick: () => onShiftDay(-1), className: "pl-btn p-2 rounded", "aria-label": "Tag zur\u00FCck" },
-                React.createElement(ChevronLeft, { size: 16 })),
-            React.createElement("div", { className: "flex-1 text-center" },
-                React.createElement("div", { className: "mono text-xs pl-muted" }, isToday ? "heute" : DAY_NAMES[(d.getDay() + 6) % 7]),
-                React.createElement("div", { className: "text-xl font-semibold leading-tight" },
-                    d.getDate(),
-                    ". ",
-                    ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"][d.getMonth()])),
-            React.createElement("button", { onClick: () => onShiftDay(1), className: "pl-btn p-2 rounded", "aria-label": "Tag vor" },
-                React.createElement(ChevronRight, { size: 16 }))),
-        !isToday && (React.createElement("button", { onClick: onBackToToday, className: "pl-btn px-3 py-1.5 rounded mono text-xs self-center" }, "zur\u00FCck zu heute")),
-        /* Was seit dem letzten Hinsehen eingegangen ist. Steht weit oben,
-           weil eine Mail, die man erst abends sieht, oft zu sp\u00E4t ist. */
-        isToday && neueMails.length > 0 && (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-2", style: { borderLeft: `3px solid ${lift("#12657F")}` } },
-            React.createElement("div", { className: "flex items-center justify-between gap-2" },
-                React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: lift("#12657F") } },
-                    neueMails.length === 1 ? "1 neue E-Mail" : neueMails.length + " neue E-Mails"),
-                React.createElement("button", { onClick: onMailsGelesen, className: "mono text-xs pl-muted" }, "gesehen")),
-            neueMails.slice(0, 5).map((m) => (React.createElement("div", { key: m.id, className: "flex flex-col" },
-                React.createElement("span", { className: "text-sm leading-snug" }, m.betreff),
-                React.createElement("span", { className: "mono text-xs pl-muted" },
-                    m.von,
-                    " \u00B7 ",
-                    new Date(m.zeit).toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" }))))),
-            neueMails.length > 5 && (React.createElement("span", { className: "mono text-xs pl-muted" }, "und " + (neueMails.length - 5) + " weitere")))),
-        /* Was du dir gestern Abend f\u00FCr heute vorgenommen hast */
-        isToday && vorsatz && (React.createElement("div", { className: "pl-card rounded p-3", style: { borderLeft: `3px solid ${lift("#5B3FA0")}` } },
-            React.createElement("div", { className: "mono text-xs uppercase tracking-widest", style: { color: lift("#5B3FA0") } }, "Vorsatz f\u00FCr heute"),
-            React.createElement("div", { className: "text-base mt-1 leading-snug" }, vorsatz))),
-        /* Abends nach morgen fragen - danach f\u00E4ngt der Tag nicht bei null an */
-        isToday && abendFaellig && (React.createElement("button", { onClick: onAbend, className: "pl-card rounded p-3 text-left flex items-center gap-3", style: { borderLeft: `3px solid ${lift("#5B3FA0")}` } },
-            React.createElement("span", { className: "flex-1" },
-                React.createElement("span", { className: "mono text-xs uppercase tracking-widest block", style: { color: lift("#5B3FA0") } }, "Abendplanung"),
-                React.createElement("span", { className: "text-sm block mt-0.5" }, "F\u00FCnf Minuten f\u00FCr morgen \u2014 dann steht der Tag schon, bevor er anf\u00E4ngt.")),
-            React.createElement(ArrowRight, { size: 16, className: "shrink-0 pl-muted" }))),
-        isToday && (React.createElement("div", { className: "pl-card rounded p-4" },
-            running ? (React.createElement(React.Fragment, null,
-                React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "l\u00E4uft gerade"),
-                React.createElement("div", { className: "text-2xl font-semibold leading-tight", style: { color: (_a = CATS[running.cat]) === null || _a === void 0 ? void 0 : _a.color } }, running.title),
-                React.createElement("div", { className: "mono text-sm pl-muted mt-1" },
-                    minsToLabel(running.start),
-                    "\u2013",
-                    minsToLabel(running.start + running.dur),
-                    " \u00B7 noch",
-                    " ",
-                    durLabel(running.start + running.dur - nowMin)),
-                React.createElement("div", { className: "h-1.5 rounded-full mt-3", style: { background: "var(--line)" } },
-                    React.createElement("div", { className: "h-1.5 rounded-full pl-bar", style: {
-                            width: `${((nowMin - running.start) / running.dur) * 100}%`,
-                            background: (_b = CATS[running.cat]) === null || _b === void 0 ? void 0 : _b.color,
-                        } })))) : (React.createElement(React.Fragment, null,
-                React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "gerade nichts geplant"),
-                React.createElement("div", { className: "text-lg" }, next
-                    ? `Als Nächstes um ${minsToLabel(next.start)}: ${next.title}`
-                    : "Für heute steht nichts mehr an."))),
-            running && next && (React.createElement("div", { className: "mono text-xs pl-muted mt-3 pt-3 border-t pl-hair" },
-                "danach ",
-                minsToLabel(next.start),
-                " \u00B7 ",
-                next.title)))),
-        pending.length > 0 && (React.createElement("div", { className: "pl-card rounded p-3" },
-            React.createElement("div", { className: "mono text-xs pl-muted mb-2" },
-                "Wie ist es gelaufen? (",
-                pending.length,
-                ")"),
-            React.createElement("div", { className: "flex flex-col gap-2" }, pending.map((b) => (React.createElement("div", { key: b.id, className: "flex items-center gap-2" },
-                React.createElement("span", { className: "mono text-xs pl-muted shrink-0" }, minsToLabel(b.start)),
-                React.createElement("span", { className: "text-sm truncate flex-1" }, b.title),
-                React.createElement(StatusButtons, { current: b.status, onPick: (s) => onStatus(b.id, s) }))))))),
-        React.createElement("div", null,
-            React.createElement("div", { className: "flex items-center justify-between mb-1" },
-                React.createElement("span", { className: "mono text-xs pl-muted" },
-                    "Tagesplan \u00B7 ",
-                    tagFenster[0],
-                    "\u2013",
-                    tagFenster[1],
-                    " Uhr"),
-                React.createElement("button", { onClick: onAdd, className: "px-2.5 py-1 rounded flex items-center gap-1 mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } },
-                    React.createElement(Plus, { size: 12 }),
-                    " Termin")),
-            React.createElement("div", { className: "pl-card rounded" },
-                React.createElement(Grid, { visibleDays: [new Date(dayK + "T00:00:00")], todayKey: isToday ? dayK : "-", now: now, blocksFor: () => blocks, onSlot: onSlot, onBlock: onBlock, onMove: onMove, ppm: ppm, maxH: Math.round(Math.max(320, (typeof window !== "undefined" ? window.innerHeight : 800) * 0.62)) }))),
-        /* Gewohnheiten und Routinen zuerst — sie werden im Tagesverlauf am
-           häufigsten angetippt, und was oben steht, wird auch getan */
-        React.createElement(GewohnheitLeiste, {
-            routines: routines, checks: checks, tagK: dayK,
-            vorgemerkt: vorgemerkt, onToggle: onToggleCheck,
-        }),
-        onAddTodo && (React.createElement(TodoPanel, { todos: todos || [], plan: todoPlan, onAdd: onAddTodo, onToggle: onToggleTodo, onRemove: onRemoveTodo, onPlan: onPlanTodo, onOpenBlock: onOpenBlock, pending: pendingPick, onImportTodoist: onImportTodoist })),
-        React.createElement("div", { className: "pl-card rounded p-3" },
-            React.createElement("div", { className: "mono text-xs pl-muted mb-2" }, "Als Liste"),
-            blocks.length === 0 ? (React.createElement("p", { className: "mono text-xs pl-muted py-3" }, "Nichts eingetragen. \u00DCber \u201ETermin\" oder die Wochenansicht f\u00FCllst du den Tag.")) : (React.createElement("div", { className: "flex flex-col" }, blocks.map((b) => {
-                const c = blockColor(b);
-                const past = isToday && b.start + b.dur <= nowMin;
-                const isRunning = running && running.id === b.id;
-                return (React.createElement("button", { key: b.id, onClick: () => !b.external && onBlock(b), className: "flex items-center gap-3 py-2 border-b pl-hair text-left", style: { opacity: b.status === "skipped" ? 0.5 : past && !isRunning ? 0.75 : 1 } },
-                    React.createElement("span", { className: "mono text-xs pl-muted w-10 shrink-0" }, b.allDay ? "—" : minsToLabel(b.start)),
-                    React.createElement("span", { className: "w-1 self-stretch rounded-full shrink-0", style: { background: c } }),
-                    React.createElement("span", { className: "flex-1 min-w-0" },
-                        React.createElement("span", { className: "text-sm block truncate", style: { textDecoration: b.status === "skipped" ? "line-through" : "none" } }, b.title || "Ohne Titel"),
-                        React.createElement("span", { className: "mono text-xs pl-muted" },
-                            b.allDay ? (spanTage(b) > 1 ? "ganztägig · " + spanTage(b) + " Tage" : "ganztägig") : durLabel(b.dur),
-                            b.external ? " · " + (b.calLabel || "Kalender") : "",
-                            isRunning ? " · läuft" : "")),
-                    b.status === "done" && React.createElement(Check, { size: 14, style: { color: lift("#1E6E5A") } }),
-                    b.status === "moved" && React.createElement(ArrowRight, { size: 14, style: { color: lift("#8A4E1C") } }),
-                    b.status === "skipped" && React.createElement(X, { size: 14, style: { color: lift("#A03A5E") } })));
-            }))))));
 }
 function StudyRow({ task, kind, done, edit, weekIdx, onEditTask, onDeleteTask, onToggleTask, onPlanTask, minuten = {} }) {
     /* Schon gelernte Zeit aus den erledigten Blöcken */

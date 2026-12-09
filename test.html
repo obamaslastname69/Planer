@@ -220,7 +220,7 @@ window.PLANER_CLIENT_ID = "";
   gleich("Unbekanntes findet nichts", f("xylophonkonzert").length, 0);
   pruefe("Groß- und Kleinschreibung egal", f("THERMO").length === f("thermo").length);
   pruefe("Termin-Treffer kennt sein Ziel",
-    (function () { var t = f("thermo")[0]; return t.ziel && t.ziel.view === "heute" && t.ziel.block === "t1"; })());
+    (function () { var t = f("thermo")[0]; return t.ziel && t.ziel.view === "woche" && t.ziel.block === "t1"; })());
 
   /* ── Zeit-Helfer ── */
   gruppe("Zeit-Helfer");
@@ -502,8 +502,14 @@ window.PLANER_CLIENT_ID = "";
      in die falsche Richtung - und das merkt man nur im Gebrauch. */
   gruppe("Bereiche — Reihenfolge");
   pruefe("die Hauptbereiche stehen vorne",
-    BEREICHS_FOLGE.slice(0, 4).join(" ") === "woche heute training schach",
-    "bekommen: " + BEREICHS_FOLGE.slice(0, 4).join(" "));
+    BEREICHS_FOLGE.slice(0, 3).join(" ") === "woche training schach",
+    "bekommen: " + BEREICHS_FOLGE.slice(0, 3).join(" "));
+  gleich("die App macht mit der Woche auf", START_BEREICH, "woche");
+  pruefe("und der Startbereich gibt es auch wirklich",
+    BEREICHS_FOLGE.indexOf(START_BEREICH) > -1);
+  pruefe("den Heute-Tab gibt es nicht mehr",
+    BEREICHS_FOLGE.indexOf("heute") === -1,
+    "Folge: " + BEREICHS_FOLGE.join(" "));
   pruefe("Training steht unten in der Leiste, nicht unter „Mehr“",
     HAUPT_BEREICHE.some(function (b) { return b[0] === "training"; })
       && !MEHR_BEREICHE.some(function (b) { return b[0] === "training"; }));
@@ -636,7 +642,7 @@ window.PLANER_CLIENT_ID = "";
   pruefe("stabil ignoriert die Reihenfolge der Schlüssel",
     stabil({ a: 1, b: 2 }) === stabil({ b: 2, a: 1 }));
 
-  /* ── Gewohnheiten und Abendplanung ── */
+  /* ── Gewohnheiten ── */
   gruppe("Gewohnheiten");
   gleich("07:00 sind 420 Minuten", zeitInMinuten("07:00"), 420);
   gleich("7:05 geht auch einstellig", zeitInMinuten("7:05"), 425);
@@ -655,13 +661,6 @@ window.PLANER_CLIENT_ID = "";
     { id: "h2", title: "Sport", cat: "training", taeglich: true },
     { id: "h3", title: "Bouldern", cat: "training", weekTarget: 2 },
   ];
-  var standOhne = gewohnheitStand(hRoutinen, {}, heuteK);
-  gleich("zwei Gewohnheiten, keine erledigt", [standOhne.alle.length, standOhne.offen], [2, 2]);
-  var standEine = gewohnheitStand(hRoutinen, (function () { var o = {}; o[heuteK] = ["h1"]; return o; })(), heuteK);
-  gleich("eine erledigt, eine offen", [standEine.fertig.length, standEine.offen], [1, 1]);
-  pruefe("die Wochen-Routine zaehlt nicht als Gewohnheit",
-    standOhne.alle.every(function (r) { return r.id !== "h3"; }));
-
   /* Weckzeiten: nur Gewohnheiten mit Uhrzeit, und nur fuer offene Tage */
   var weck = gewohnheitWeckzeiten(hRoutinen, {}, 3);
   pruefe("nur die Gewohnheit mit Uhrzeit weckt",
@@ -682,10 +681,9 @@ window.PLANER_CLIENT_ID = "";
   gleich("Wochen-Routine weckt nicht",
     gewohnheitWeckzeiten([{ id: "x", title: "A", weekTarget: 3, zeit: "07:00" }], {}, 3).length, 0);
 
-  gleich("Abendplanung beginnt um 18 Uhr", ABEND_AB, 1080);
-
-  /* Die Abendplanung wird je Tag gemerkt und muss sich zusammenfuehren
-     lassen wie die anderen Tageszettel */
+  /* Die Abendplanung selbst ist raus (der Heute-Tab ist weg), aber ihre
+     Daten liegen noch auf seinen Geraeten. Sie muessen sich weiter
+     zusammenfuehren lassen, sonst frisst ein Abgleich sie auf. */
   var abendA = { updatedAt: 1000, abend: { "2026-10-01": { fertig: true, vorsatz: "früh los" } }, _weg: [] };
   var abendB = { updatedAt: 2000, abend: { "2026-10-02": { fertig: true, vorsatz: "ruhig bleiben" } }, _weg: [] };
   var abendBeide = zusammenfuehren(abendA, abendB).abend;
