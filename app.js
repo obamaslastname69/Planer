@@ -914,10 +914,18 @@ function dayStreak(routineId, checks, today) {
     }
     return n;
 }
-/* Wochen am Stück mit erreichtem Soll. Ein Joker pro Serie, laufende Woche zählt nie als Bruch. */
-function weekStreak(routine, checks, refWeekStart) {
+/* Wochen am Stück mit erreichtem Soll. Ein Joker pro Serie.
+
+   Die laufende Woche bricht nie - sie ist noch nicht vorbei, und ein
+   Montagmorgen soll die Serie der letzten Monate nicht auf null
+   stellen. Entscheidend ist "laufend", nicht "die zuerst geprüfte":
+   Vorher bekam jede Woche diesen Freifahrtschein, auch eine längst
+   vergangene. Blätterte man in eine Woche zurück, in der nichts lief,
+   stand dort trotzdem eine Serie. */
+function weekStreak(routine, checks, refWeekStart, today) {
     var _a;
     const target = (_a = routine.weekTarget) !== null && _a !== void 0 ? _a : 2;
+    const laufende = dayKey(mondayOf(today || new Date()));
     let n = 0, joker = 1, jokerUsed = false;
     for (let i = 0; i < 104; i++) {
         const ws = addDays(refWeekStart, -7 * i);
@@ -927,7 +935,7 @@ function weekStreak(routine, checks, refWeekStart) {
             n++;
             continue;
         }
-        if (i === 0)
+        if (dayKey(ws) === laufende)
             continue;
         if (joker > 0) {
             joker--;
@@ -961,6 +969,12 @@ function abhakTag(selectedDay, weekStartDate, todayKey) {
         return todayKey;
     return tage[0];
 }
+/* Bis wann eine Tagesserie zählt: zum Ende der gezeigten Woche, aber
+   nie in die Zukunft. In der laufenden Woche ist das heute. */
+function serienAnker(weekStartDate, today) {
+    const ende = addDays(weekStartDate, 6);
+    return ende > today ? today : ende;
+}
 /* Alles, was eine Routine im Band zeigt - als Rechnung, damit sich die
    Zustände prüfen lassen, ohne etwas zu zeichnen. */
 function routineStand(r, checks, weekStartDate, today) {
@@ -971,10 +985,14 @@ function routineStand(r, checks, weekStartDate, today) {
     const hits = weekHits(r, checks, weekStartDate);
     /* Gewohnheiten zählen Tage am Stück, Wochenroutinen Wochen am Stück.
        Die Einheit steht am Band mit dabei - ohne sie wäre eine 6 beim
-       Dehnen etwas ganz anderes als eine 6 beim Bouldern. */
+       Dehnen etwas ganz anderes als eine 6 beim Bouldern.
+
+       Beides endet mit der Woche, die man ansieht. Vorher zählte die
+       Tagesserie bis heute, die Trefferzahl aber die gezeigte Woche -
+       beim Blättern stand dann "0/7" neben "3 Tage am Stück". */
     const serie = taeglich
-        ? dayStreak(r.id, checks, today)
-        : weekStreak(r, checks, weekStartDate).weeks;
+        ? dayStreak(r.id, checks, serienAnker(weekStartDate, today))
+        : weekStreak(r, checks, weekStartDate, today).weeks;
     return {
         soll: soll,
         hits: hits,
@@ -3822,8 +3840,27 @@ function zusammenfuehren(a, b) {
         erg[feld] = listeMischen((a || {})[feld], (b || {})[feld], weg);
     /* Tageszettel: je Schlüssel, nicht als Ganzes. So überleben ein am
        Handy und ein am Tablet abgehakter Tag nebeneinander. */
-    for (const feld of ["checks", "materialized", "studyDone", "abend", "kurse"]) {
+    for (const feld of ["materialized", "studyDone", "abend", "kurse"]) {
         erg[feld] = { ...((aelter || {})[feld] || {}), ...((neuer || {})[feld] || {}) };
+    }
+    /* Abgehakte Routinen: je Tag vereinigt, nicht ersetzt. Beide Geräte
+       haken denselben Tag ab - am Handy Bouldern, am Laptop Lesen. Mit
+       "der neuere Tag gewinnt" verschwand der Haken des anderen Geräts
+       stillschweigend. Ein Haken ist eine Tatsache ("das habe ich
+       gemacht"), und zwei Tatsachen schließen sich nicht aus.
+
+       Gleiche Behandlung wie die gelösten Schachaufgaben weiter unten.
+       Der Preis: Hakt man auf einem Gerät versehentlich ab und nimmt
+       es dort gleich wieder weg, während das andere den Haken schon
+       hat, kommt er beim Abgleich einmal zurück. Ein Tipp behebt das -
+       ein verlorener Haken dagegen fällt gar nicht erst auf. */
+    {
+        const cA = (a || {}).checks || {};
+        const cB = (b || {}).checks || {};
+        const zus = {};
+        for (const tag of new Set([...Object.keys(cA), ...Object.keys(cB)]))
+            zus[tag] = Array.from(new Set([...(cA[tag] || []), ...(cB[tag] || [])]));
+        erg.checks = zus;
     }
     /* Gelesene Tagesverse: je Datum genau einer, beide Seiten behalten */
     const verse = {};
@@ -9207,6 +9244,17 @@ function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis
             fontSize: compact ? 10 : 11, lineHeight: "12px",
         } }, compact ? h : pad(h))) : null))));
 }
+/* Wie weit eine Lernwoche zurückliegt, in Worten. Eigene Rechnung,
+   damit sich der Satz prüfen lässt, ohne den Tab zu zeichnen. */
+function lernWochenLage(wk, heuteKey) {
+    const tage = tagAbstand(wk.to, heuteKey);
+    if (tage <= 0)
+        return "";
+    if (tage < 7)
+        return "vorbei seit " + tage + (tage === 1 ? " Tag" : " Tagen");
+    const wochen = Math.floor(tage / 7);
+    return "vorbei seit " + wochen + (wochen === 1 ? " Woche" : " Wochen");
+}
 function StudyRow({ task, kind, done, edit, weekIdx, onEditTask, onDeleteTask, onToggleTask, onPlanTask, minuten = {} }) {
     /* Schon gelernte Zeit aus den erledigten Blöcken */
     const geschafft = Math.max(0, Number(minuten[task.id]) || 0);
@@ -9377,6 +9425,11 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                     ".",
                     wk.to.slice(5, 7),
                     "."),
+                /* Der Plan endete im Oktober, der Tab zeigte die letzte
+                   Woche aber weiter so, als wäre sie die laufende. Ein
+                   abgelaufener Plan muss das sagen - sonst liest man
+                   ein Pflichtprogramm von vorgestern als heutiges. */
+                wk.to < heuteK && (React.createElement("div", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, lernWochenLage(wk, heuteK))),
                 edit ? (React.createElement("input", { value: wk.title, onChange: (e) => onWeekField(weekIdx, "title", e.target.value), className: "pl-input px-2 py-1 rounded text-sm mt-1", placeholder: "Titel der Woche" })) : (React.createElement("div", { className: "text-base font-medium leading-tight" }, wk.title))),
             React.createElement("button", { onClick: () => setWeekIdx(Math.min(weeks.length - 1, weekIdx + 1)), className: "pl-btn p-2 rounded", "aria-label": "Woche vor" },
                 React.createElement(ChevronRight, { size: 16 }))),
@@ -9564,8 +9617,8 @@ function RoutinePanel({ routines, checks, days, weekStart, today, onAdd, onRemov
                 var _a, _b;
                 const target = (_a = r.weekTarget) !== null && _a !== void 0 ? _a : 2;
                 const hits = weekHits(r, checks, weekStart);
-                const ds = dayStreak(r.id, checks, today);
-                const ws = weekStreak(r, checks, weekStart);
+                const ds = dayStreak(r.id, checks, serienAnker(weekStart, today));
+                const ws = weekStreak(r, checks, weekStart, today);
                 const c = ((_b = CATS[r.cat]) === null || _b === void 0 ? void 0 : _b.color) || "#6F7A72";
                 const reached = hits >= target;
                 return (React.createElement("div", { key: r.id, className: "group" },

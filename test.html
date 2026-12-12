@@ -1640,6 +1640,46 @@ window.PLANER_CLIENT_ID = "";
   gleich("ein Gerät ohne Schachstand löscht nichts",
     zusammenfuehren(handy, { updatedAt: 3000 }).schach.erledigt.slice().sort(function (x, y) { return x - y; }), [1, 2, 3]);
 
+  /* ── Abgehakte Routinen über zwei Geräte ──
+     Derselbe Tag, zwei Geräte, zwei verschiedene Routinen. Vorher
+     gewann der neuere Tag als Ganzes und der Haken des anderen Geräts
+     verschwand stillschweigend - dieselbe Art Fehler wie damals beim
+     doppelten Antippen, nur über den Abgleich. */
+  var hA = { updatedAt: 1000, checks: { "2026-12-11": ["bouldern"] }, _weg: [] };
+  var hB = { updatedAt: 2000, checks: { "2026-12-11": ["lesen"] }, _weg: [] };
+  gleich("beide Haken desselben Tages überleben",
+    zusammenfuehren(hA, hB).checks["2026-12-11"].slice().sort(), ["bouldern", "lesen"]);
+  gleich("andersherum dasselbe",
+    zusammenfuehren(hB, hA).checks["2026-12-11"].slice().sort(), ["bouldern", "lesen"]);
+  gleich("derselbe Haken auf beiden Geräten steht trotzdem nur einmal da",
+    zusammenfuehren(
+      { updatedAt: 1000, checks: { "2026-12-11": ["rb"] }, _weg: [] },
+      { updatedAt: 2000, checks: { "2026-12-11": ["rb"] }, _weg: [] }
+    ).checks["2026-12-11"], ["rb"]);
+  gleich("verschiedene Tage bleiben wie bisher nebeneinander",
+    Object.keys(zusammenfuehren(
+      { updatedAt: 1000, checks: { "2026-12-10": ["x"] }, _weg: [] },
+      { updatedAt: 2000, checks: { "2026-12-11": ["y"] }, _weg: [] }
+    ).checks).sort(), ["2026-12-10", "2026-12-11"]);
+  gleich("ein Gerät ohne Haken löscht keine",
+    zusammenfuehren(hA, { updatedAt: 3000, _weg: [] }).checks["2026-12-11"], ["bouldern"]);
+
+  /* ── Abgelaufener Lernplan ──
+     Der Plan endete im Oktober; der Tab zeigte die letzte Lernwoche
+     weiter so, als wäre sie die laufende. */
+  gleich("eine Woche von vorgestern sagt das",
+    lernWochenLage({ to: "2026-12-10" }, "2026-12-12"), "vorbei seit 2 Tagen");
+  gleich("Einzahl bei einem Tag",
+    lernWochenLage({ to: "2026-12-11" }, "2026-12-12"), "vorbei seit 1 Tag");
+  gleich("ab einer Woche in Wochen",
+    lernWochenLage({ to: "2026-11-01" }, "2026-12-12"), "vorbei seit 5 Wochen");
+  gleich("Einzahl auch dort",
+    lernWochenLage({ to: "2026-12-05" }, "2026-12-12"), "vorbei seit 1 Woche");
+  gleich("die laufende Woche sagt nichts",
+    lernWochenLage({ to: "2026-12-13" }, "2026-12-12"), "");
+  gleich("der letzte Tag selbst auch noch nicht",
+    lernWochenLage({ to: "2026-12-12" }, "2026-12-12"), "");
+
   /* ── Ausgabe ──
      Steht in einer Funktion, weil ein paar Prüfungen auf das Netz der
      Krypto-Bibliothek warten müssen und erst danach fertig sind. Die
@@ -1720,6 +1760,57 @@ window.PLANER_CLIENT_ID = "";
   pruefe("bei der Wochenroutine entsprechend",
     routineStand(rBoulder, chk, mo, new Date("2026-12-09T12:00:00"))
       .serieWort.indexOf("Woche") > -1);
+
+  /* ── Die Serie beim Blättern ──
+     Trefferzahl und Serie müssen von derselben Woche sprechen. Vorher
+     zählte die Serie bis heute, die Treffer aber die gezeigte Woche:
+     In einer alten Woche stand "0/7" neben "3 Tage am Stück", und bei
+     Wochenroutinen bekam jede gezeigte Woche den Freifahrtschein der
+     laufenden - auch eine, in der nachweislich nichts lief. */
+  var heuteJetzt = new Date("2026-12-12T12:00:00");
+  var alteWoche = new Date("2026-11-30T00:00:00");   /* leer */
+  var chkLuecke = {
+    "2026-11-16": ["rb"], "2026-11-17": ["rb"],      /* voll */
+    "2026-11-23": ["rb"], "2026-11-24": ["rb"],      /* voll */
+    "2026-12-10": ["rh"], "2026-12-11": ["rh"], "2026-12-12": ["rh"],
+  };
+  var alt = routineStand(rBoulder, chkLuecke, alteWoche, heuteJetzt);
+  gleich("in einer leeren alten Woche stehen null Treffer", alt.hits, 0);
+  gleich("der Joker deckt diese eine leere Woche ab", alt.serie, 2,
+    "eine vergangene Leerwoche kostet den Joker — anders als die laufende");
+
+  /* Der Fall, an dem sich alt und neu unterscheiden: zwei leere Wochen
+     hintereinander. Vorher bekam die gezeigte Woche einen Freipass und
+     der Joker deckte die zweite - die Serie stand da, als wäre nichts
+     gewesen. Jetzt kostet schon die gezeigte Woche den Joker. */
+  var zweiLuecken = {
+    "2026-11-09": ["rb"], "2026-11-10": ["rb"],
+    "2026-11-02": ["rb"], "2026-11-03": ["rb"],
+  };
+  gleich("zwei leere Wochen hintereinander brechen die Serie",
+    routineStand(rBoulder, zweiLuecken, alteWoche, heuteJetzt).serie, 0,
+    "vorher stand hier eine 2");
+  var altH = routineStand(rHuefte, chkLuecke, alteWoche, heuteJetzt);
+  gleich("die Gewohnheit zeigt dort ebenfalls null", altH.hits, 0);
+  gleich("und ihre Tagesserie endet mit jener Woche, nicht heute", altH.serie, 0,
+    "sonst stünde die Serie von heute neben den Treffern von damals");
+
+  /* Die laufende Woche behält ihren Freifahrtschein */
+  var dieseWoche = new Date("2026-12-07T00:00:00");
+  var nochNichts = routineStand(rBoulder, chkLuecke, dieseWoche, heuteJetzt);
+  gleich("in der laufenden Woche noch keine Einheit", nochNichts.hits, 0);
+  pruefe("die Serie bleibt trotzdem stehen — die Woche ist nicht vorbei",
+    nochNichts.serie >= 1, "bekommen: " + nochNichts.serie);
+  gleich("die Gewohnheit zählt heute mit",
+    routineStand(rHuefte, chkLuecke, dieseWoche, heuteJetzt).serie, 3);
+
+  /* Der Anker für sich */
+  gleich("in der laufenden Woche endet die Serie heute",
+    dayKey(serienAnker(dieseWoche, heuteJetzt)), "2026-12-12");
+  gleich("in einer alten Woche an deren Sonntag",
+    dayKey(serienAnker(alteWoche, heuteJetzt)), "2026-12-06");
+  gleich("eine künftige Woche reicht nicht über heute hinaus",
+    dayKey(serienAnker(new Date("2027-01-04T00:00:00"), heuteJetzt)), "2026-12-12");
 
   var leer = routineStand({ id: "rx", title: "Lesen", cat: "privat" }, chk, mo, new Date("2026-12-09T12:00:00"));
   gleich("ohne eigenes Soll gelten zwei", leer.soll, 2);
