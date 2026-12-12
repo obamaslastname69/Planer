@@ -3932,12 +3932,31 @@ async function driveSave(data) {
     return true;
 }
 /* ── Lernplan Restprüfungen 4. Semester ────────────────────── */
+/* Die Prüfungen des Wintersemesters, am 12.12.2026 aus seinem
+   Stundenplan-Kalender übernommen (Termintyp "Prüfungstermin").
+   Verfahrenstechnik steht zweimal drin: einmal die Übung im Jänner,
+   einmal die Vorlesung im März - zwei getrennte Antritte, deshalb
+   zwei Einträge.
+
+   Die Uhrzeiten stehen hier bewusst nicht: Eine Prüfung hat hier nur
+   Fach und Tag, und die genauen Zeiten liegen ohnehin im Kalender,
+   der im Wochenraster mitläuft. */
 const STUDY_EXAMS = [
-    { id: "ex1", title: "Molekularbiologie 2", date: "2026-09-23" },
-    { id: "ex2", title: "Biochemie & Diätetik", date: "2026-09-28" },
-    { id: "ex3", title: "Lebensmittelprozesstechnik", date: "2026-10-02" },
-    { id: "ex4", title: "Technische Thermodynamik", date: "2026-10-27" },
+    { id: "w26-lmr", title: "Lebensmittelrecht I", date: "2026-12-22" },
+    { id: "w26-apa", title: "Anlagenplanung", date: "2027-01-15" },
+    { id: "w26-rsk", title: "Rohstoffkunde II", date: "2027-01-19" },
+    { id: "w26-vte-ue", title: "Verfahrenstechnik therm. (Übung)", date: "2027-01-27" },
+    { id: "w26-ilp", title: "Industrielle LM-Produktion", date: "2027-02-01" },
+    { id: "w26-hcp", title: "HACCP", date: "2027-02-04" },
+    { id: "w26-qum", title: "Qualitätsmanagement I", date: "2027-02-08" },
+    { id: "w26-nff", title: "NEM und Functional Food", date: "2027-02-12" },
+    { id: "w26-vte-vo", title: "Verfahrenstechnik therm. (Vorlesung)", date: "2027-03-02" },
 ];
+/* Woher die obige Liste stammt. Steht im gespeicherten Lernplan, sobald
+   sie einmal nachgetragen wurde - daran erkennt pruefungenNachtragen,
+   dass es nichts mehr zu tun gibt. Kommen später neue Termine dazu,
+   wird dieser Wert hochgezählt. */
+const STUDY_EXAMS_STAND = "ws2026";
 const SUBJECTS = {
     orga: { short: "Orga", title: "Organisation & LEVIS" },
     molbio: { short: "MolBio", title: "Molekularbiologie 2 (MBI4)",
@@ -4112,6 +4131,26 @@ function initStudy() {
             must: w.must.map((t, i) => ({ id: "w" + w.n + "-must-" + i, t: t.t, m: t.m, s: t.s })),
             extra: w.extra.map((t, i) => ({ id: "w" + w.n + "-extra-" + i, t: t.t, m: t.m, s: t.s })),
         })),
+    };
+}
+/* Neue Prüfungstermine in einen vorhandenen Lernplan nachtragen.
+
+   Nicht über eine neue Planversion: Die wirft den ganzen Lernplan weg,
+   samt eigener Wochen und abgehakter Aufgaben. Hier kommen nur die
+   Termine dazu, die noch fehlen.
+
+   Der Stand-Vermerk macht daraus eine einmalige Sache. Ohne ihn käme
+   eine Prüfung, die er bewusst löscht - weil er sie nicht antritt -
+   beim nächsten Öffnen wieder zurück. */
+function pruefungenNachtragen(study) {
+    if (!study || study.pruefStand === STUDY_EXAMS_STAND)
+        return study;
+    const da = study.exams || [];
+    const fehlen = STUDY_EXAMS.filter((e) => !da.some((x) => x.id === e.id));
+    return {
+        ...study,
+        pruefStand: STUDY_EXAMS_STAND,
+        exams: [...da, ...fehlen.map((e) => ({ ...e }))],
     };
 }
 const DEFAULT_STATE = {
@@ -4292,6 +4331,7 @@ function PlannerApp() {
         (async () => {
             let planErneuert = false;
             let trainErneuert = false;
+            let pruefNeu = false;
             try {
                 const r = await window.storage.get(STORE_KEY);
                 if (r === null || r === void 0 ? void 0 : r.value) {
@@ -4310,6 +4350,14 @@ function PlannerApp() {
                         loaded.studyDone = {};
                         planErneuert = true;
                     }
+                    else {
+                        /* Plan bleibt stehen, nur fehlende Prüfungen dazu */
+                        const mitPruef = pruefungenNachtragen(loaded.study);
+                        if (mitPruef !== loaded.study) {
+                            loaded.study = mitPruef;
+                            pruefNeu = true;
+                        }
+                    }
                     applyCats(loaded.cats);
                     DARK = (loaded.theme || "dark") === "dark";
                     setState(loaded);
@@ -4326,6 +4374,9 @@ function PlannerApp() {
                 }
                 if (trainErneuert) {
                     setSync({ status: "ok", msg: "Trainingsplan erweitert — Einheiten bleiben erhalten" });
+            }
+            if (pruefNeu) {
+                setSync({ status: "ok", msg: "Neue Prüfungstermine im Lernplan" });
             }
             setLoaded(true);
         })();
