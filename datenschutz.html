@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Datenschutz — Planer</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; padding: 2.5rem 1.25rem 5rem;
+    background: #14171a; color: #e8e6e3;
+    font: 16px/1.65 -apple-system, "Segoe UI", system-ui, sans-serif;
+  }
+  main { max-width: 42rem; margin: 0 auto; }
+  h1 { font-size: 1.7rem; margin: 0 0 .3rem; letter-spacing: -.01em; }
+  h2 { font-size: 1.1rem; margin: 2.2rem 0 .6rem; letter-spacing: -.005em; }
+  p, li { color: #c9c6c1; }
+  li { margin-bottom: .4rem; }
+  .stand { font-size: .85rem; color: #8b8780; margin: 0 0 2rem; }
+  a { color: #7fb3c8; }
+  code { background: #1e2227; padding: .1em .35em; border-radius: 3px; font-size: .9em; }
+  .fuss { margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid #262b31; font-size: .85rem; color: #8b8780; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Datenschutzerklärung</h1>
+<p class="stand">Für den Wochenplaner unter
+<a href="https://obamaslastname69.github.io/Planer/">obamaslastname69.github.io/Planer</a>
+· Stand: 12. Dezember 2026</p>
+
+<h2>Worum es sich handelt</h2>
+<p>Der Planer ist eine private Anwendung einer einzelnen Person für den
+eigenen Gebrauch: Wochenplanung, Aufgaben, Routinen, Training, Lernplan.
+Es gibt keine Registrierung, keine Nutzerkonten und keine weiteren
+Nutzer. Es werden keine Daten zu Werbezwecken erhoben, keine Daten
+verkauft oder weitergegeben, und es findet keine Reichweiten- oder
+Verhaltensmessung statt. Es werden keine Cookies zu Analysezwecken
+gesetzt.</p>
+
+<h2>Wo die Daten liegen</h2>
+<p>Alle eingegebenen Inhalte — Termine, Aufgaben, Projekte, Routinen,
+Trainings- und Lerndaten, Notizen, Rezepte — werden <strong>im Browser
+des eigenen Geräts</strong> gespeichert und verlassen es nur in den unten
+genannten Fällen. Die Anwendung selbst wird als statische Seite über
+GitHub Pages ausgeliefert; dabei verarbeitet GitHub technisch
+notwendige Zugriffsdaten wie die IP-Adresse (siehe
+<a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement">Datenschutzerklärung von GitHub</a>).</p>
+
+<h2>Google-Konto</h2>
+<p>Die Anmeldung mit einem Google-Konto ist freiwillig und dient allein
+dem Abgleich der eigenen Daten. Angefragt werden genau zwei
+Berechtigungen:</p>
+<ul>
+  <li><code>calendar.events</code> — um Termine des eigenen Kalenders zu
+      lesen und geplante Einträge dorthin zu schreiben.</li>
+  <li><code>drive.appdata</code> — um eine Sicherungsdatei des eigenen
+      Planer-Standes abzulegen. Dieser Bereich von Google Drive ist für
+      die Anwendung reserviert; auf andere Dateien des Kontos besteht
+      kein Zugriff.</li>
+</ul>
+<p>Diese Daten bleiben im Google-Konto der Person, die sich anmeldet.
+Sie werden an keine andere Stelle übertragen. Die Berechtigung lässt
+sich jederzeit unter
+<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>
+widerrufen.</p>
+
+<h2>Eigener Erinnerungsdienst</h2>
+<p>Für Erinnerungen bei geschlossener Anwendung wird ein selbst
+betriebener Dienst bei Cloudflare Workers verwendet
+(<code>planer-push.harrerjonathan49.workers.dev</code>). An ihn werden
+übermittelt: die Push-Kennung des Browsers (ein vom Browserhersteller
+vergebener Adressat für Benachrichtigungen) sowie die reinen
+<strong>Weckzeitpunkte</strong>. Die Titel und Inhalte der Termine
+werden ausdrücklich <strong>nicht</strong> übertragen — sie bleiben auf
+dem Gerät und werden erst dort in den Hinweis eingesetzt.</p>
+<p>Wird die dauerhafte Anmeldung genutzt, verwahrt derselbe Dienst
+zusätzlich den Erneuerungsschlüssel des Google-Zugangs, damit das
+Client-Geheimnis nicht in die öffentlich lesbaren Dateien der Anwendung
+gelangt. Der Erneuerungsschlüssel verlässt den Dienst nicht; die
+Anwendung erhält von ihm nur kurzlebige Zugänge. Jedes Gerät wird dabei
+unter einer zufälligen Kennung geführt, die nur als Prüfsumme
+gespeichert ist.</p>
+
+<h2>Freiwillige Verbindungen zu Dritten</h2>
+<p>Die folgenden Funktionen sind abgeschaltet, solange sie nicht
+ausdrücklich eingerichtet werden. Erst dann werden Daten an die jeweilige
+Stelle übertragen:</p>
+<ul>
+  <li><strong>Assistent</strong> — sendet die gestellte Frage samt dem
+      dafür nötigen Ausschnitt des eigenen Plans an
+      <code>api.anthropic.com</code>. Nur aktiv, wenn ein eigener
+      Zugangsschlüssel hinterlegt wurde.</li>
+  <li><strong>Aufgaben-Übernahme</strong> — ruft offene Aufgaben von
+      <code>api.todoist.com</code> ab, wenn ein Todoist-Zugang
+      hinterlegt wurde.</li>
+  <li><strong>Schach</strong> — ruft öffentliche Profildaten von
+      <code>api.chess.com</code> ab, wenn ein Benutzername eingetragen
+      wurde.</li>
+  <li><strong>Postfach</strong> — zeigt Betreffzeilen neuer E-Mails an,
+      wenn dafür ein eigener Dienst eingerichtet wurde.</li>
+</ul>
+<p>Außerdem lädt die Anwendung ihre Schriftarten von
+<code>fonts.googleapis.com</code>. Dabei wird die IP-Adresse an Google
+übertragen.</p>
+
+<h2>Speicherdauer und Löschung</h2>
+<p>Die Daten auf dem Gerät bleiben, bis sie dort gelöscht werden — etwa
+durch Leeren der Websitedaten im Browser. Die Sicherungsdatei in Google
+Drive lässt sich über die Verbindungseinstellungen des Google-Kontos
+entfernen. Beim eigenen Erinnerungsdienst verfallen abgelaufene
+Weckzeiten selbsttätig; die Anmeldung eines Geräts endet beim Abmelden
+oder nach längerer Nichtnutzung.</p>
+
+<h2>Verantwortlich</h2>
+<p>Jonathan Harrer, Österreich. Anfragen über die im Google-Projekt
+hinterlegte Kontaktadresse.</p>
+
+<p class="fuss">
+  <a href="https://obamaslastname69.github.io/Planer/">Zurück zum Planer</a>
+  · <a href="./nutzung.html">Nutzungsbedingungen</a>
+</p>
+
+</main>
+</body>
+</html>
