@@ -1680,6 +1680,61 @@ window.PLANER_CLIENT_ID = "";
   gleich("der letzte Tag selbst auch noch nicht",
     lernWochenLage({ to: "2026-12-12" }, "2026-12-12"), "");
 
+  /* ── Routinen ins Raster ziehen ──
+     Beim Loslassen zählt, wo der Finger war. Die Uhrzeit wird auf das
+     Raster gerundet und so geschoben, dass die halbe Stunde ganz in
+     den gezeigten Tag passt. */
+  gruppe("Routine ziehen — Ablegezeit");
+  gleich("mitten im Tag wird auf die Rasterweite gerundet",
+    ablegeZeit(9 * 60 + 7, 6, 22, 30), 9 * 60);
+  gleich("und zwar zur nächsten Marke, nicht abgerundet",
+    ablegeZeit(9 * 60 + 8, 6, 22, 30), 9 * 60 + 15);
+  gleich("eine volle Viertelstunde bleibt, wo sie ist",
+    ablegeZeit(14 * 60 + 30, 6, 22, 30), 14 * 60 + 30);
+  gleich("oberhalb des Tages landet es auf der ersten Stunde",
+    ablegeZeit(2 * 60, 6, 22, 30), 6 * 60);
+  gleich("ganz unten rutscht der Block hoch, statt überzustehen",
+    ablegeZeit(21 * 60 + 55, 6, 22, 30), 22 * 60 - 30,
+    "sonst stünde die halbe Stunde zur Hälfte in der Nacht");
+  gleich("auch ein Griff weit unter den Tag endet dort",
+    ablegeZeit(30 * 60, 6, 22, 30), 22 * 60 - 30);
+  gleich("das Raster darf auch anders anfangen",
+    ablegeZeit(8 * 60 + 2, 8, 20, 30), 8 * 60);
+  pruefe("ein sehr enges Raster fällt nicht vor seinen Anfang zurück",
+    ablegeZeit(500, 9, 9.25, 30) === 9 * 60,
+    "bei einer Spanne kürzer als der Block gewinnt der Anfang");
+
+  gruppe("Routine ziehen — Treffer im Raster");
+  /* Ein Raster aus zwei Spalten nachbauen: rasterTreffer liest nur
+     data-Attribute und Maße, also genügen echte Elemente. */
+  var buehne = document.createElement("div");
+  buehne.style.cssText = "position:fixed;left:0;top:0;width:400px;height:300px";
+  var mo = document.createElement("div");
+  mo.setAttribute("data-rastertag", "2026-12-14");
+  mo.setAttribute("data-von", "6");
+  mo.setAttribute("data-bis", "22");
+  mo.setAttribute("data-ppm", "0.5");
+  mo.style.cssText = "position:absolute;left:0;top:0;width:200px;height:300px";
+  var kind = document.createElement("button");
+  kind.style.cssText = "position:absolute;left:0;top:40px;width:200px;height:30px";
+  mo.appendChild(kind);
+  buehne.appendChild(mo);
+  document.body.appendChild(buehne);
+
+  var tr = rasterTreffer(100, 60);
+  pruefe("ein Punkt in der Spalte liefert ihren Tag", tr && tr.tag === "2026-12-14",
+    tr ? "bekommen: " + tr.tag : "gar nichts getroffen");
+  gleich("und die Minute, die dort steht", tr && Math.round(tr.minute), 6 * 60 + 120);
+  gleich("samt Spanne, damit der Aufrufer begrenzen kann",
+    tr && tr.von + "–" + tr.bis, "6–22");
+  var treffer2 = rasterTreffer(100, 50);
+  pruefe("auch durch einen Block hindurch zählt die Spalte",
+    treffer2 && treffer2.tag === "2026-12-14",
+    "ein Termin liegt über dem Raster, soll das Ablegen aber nicht blockieren");
+  pruefe("neben dem Raster kommt nichts zurück", rasterTreffer(320, 60) === null,
+    "dort losgelassen darf nichts eingeplant werden");
+  document.body.removeChild(buehne);
+
   /* ── Neue Prüfungstermine nachtragen ──
      Die Termine kamen aus seinem Stundenplan-Kalender. Sie mussten auf
      ein Gerät, auf dem schon ein Lernplan liegt - ohne den Plan dabei

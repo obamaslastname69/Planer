@@ -6051,6 +6051,18 @@ function PlannerApp() {
        der ersten - und überschrieb sie damit. Das Häkchen erschien kurz
        und war wieder weg. Im Routinenband stehen die Knöpfe nebeneinander,
        dort passiert genau das besonders leicht. */
+    /* Eine Routine aus dem Band ins Raster gezogen. Sie wird zu einer
+       halben Stunde an der Stelle, auf die gezeigt wurde.
+
+       Ohne Detailfenster danach: Der Termin ist mit Titel, Farbe und
+       Dauer schon vollständig, und das Fenster legte sich ausgerechnet
+       über das Raster, in dem man gerade weiterplant. Wer doch etwas
+       ändern will, tippt den Block an. */
+    const routineEinplanen = (r, tag, start) => {
+        if (!r || !tag)
+            return;
+        addBlock(tag, start, { title: r.title, cat: r.cat, dur: ROUTINE_DAUER, stillAnlegen: true });
+    };
     const toggleCheck = (routineId, key) => {
         persist((prev) => ({
             ...prev,
@@ -6424,7 +6436,7 @@ function PlannerApp() {
                             routines: state.routines, checks: state.checks,
                             weekStart: weekStart, zielTag: routinenZielTag,
                             heuteKey: todayKey, today: today,
-                            onToggle: toggleCheck, bandRef: bandRef })),
+                            onToggle: toggleCheck, onEinplanen: routineEinplanen, bandRef: bandRef })),
                     React.createElement("aside", { className: "lg:w-80 shrink-0 flex flex-col gap-3" },
                         React.createElement("div", { className: "flex gap-1" },
                             React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
@@ -8297,13 +8309,117 @@ function RecipePasteSheet({ onClose, onFertig }) {
    Abends fünf Minuten für morgen: Was steht schon, was nehme ich mir vor,
    welche Gewohnheiten will ich halten. Am nächsten Morgen steht das dann
    im Tag statt eines leeren Blatts. */
-function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, onToggle, bandRef }) {
+function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, onToggle, onEinplanen, bandRef }) {
     const [popped, setPopped] = useState(null);
+    /* Was gerade am Finger hängt, während gezogen wird */
+    const [zug, setZug] = useState(null);
+    const zugRef = useRef(null);
+    const geschoben = useRef(false);
+    const randRef = useRef(null);
+    /* Falls der Bereich mitten im Ziehen gewechselt wird, darf die
+       Randhilfe nicht weiterlaufen und ins Leere scrollen. */
+    useEffect(() => () => {
+        if (randRef.current)
+            clearInterval(randRef.current);
+    }, []);
     const alle = routines || [];
     if (!alle.length)
         return null;
     const stand = routinenAufSoll(alle, checks, weekStart, today);
     const zielIstHeute = zielTag === heuteKey;
+    /* ── Ziehen statt Tippen ──
+       Eine Routine lässt sich aus dem Band ins Raster ziehen und steht
+       dann als halbe Stunde da, wo losgelassen wurde. Antippen hakt
+       weiterhin ab - beides am selben Knopf, unterschieden allein
+       daran, ob der Finger sich bewegt hat.
+
+       Mit Zeiger-Ereignissen, nicht mit der eingebauten Zugfunktion
+       des Browsers: Die gibt es am Handy nicht, und dort wird das
+       hier am meisten gebraucht. */
+    const zugAn = (e, r) => {
+        geschoben.current = false;
+        if (!onEinplanen)
+            return;
+        zugRef.current = { r: r, x0: e.clientX, y0: e.clientY, bewegt: false };
+        /* Den Zeiger festhalten, sonst reißt die Spur ab, sobald der
+           Finger den Knopf verlässt - und das tut er sofort. */
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        catch (_a) { }
+    };
+    /* Was gerade unter dem Finger liegt, neu nachsehen. Auch ohne
+       Bewegung nötig: Wenn die Seite am Rand mitscrollt, wandert das
+       Raster unter einem ruhenden Finger weg. */
+    const zielAnsehen = () => {
+        const z = zugRef.current;
+        if (!z || !z.bewegt)
+            return;
+        setZug({ r: z.r, x: z.x, y: z.y, ziel: rasterTreffer(z.x, z.y) });
+    };
+    /* Am Handy liegt das Band unter dem Raster, und auf den Schirm passt
+       nur ein Ausschnitt der Stunden. Ohne Hilfe käme man an den frühen
+       Morgen nicht heran: Scrollt man hin, ist das Band aus dem Bild.
+       Also scrollt die Seite mit, solange der Finger am Rand steht. */
+    const randScrollen = (y) => {
+        const hoch = y < 90;
+        const runter = y > (typeof window !== "undefined" ? window.innerHeight : 0) - 90;
+        if (!hoch && !runter) {
+            if (randRef.current) {
+                clearInterval(randRef.current);
+                randRef.current = null;
+            }
+            return;
+        }
+        if (randRef.current)
+            return;
+        randRef.current = setInterval(() => {
+            const z = zugRef.current;
+            if (!z || !z.bewegt) {
+                clearInterval(randRef.current);
+                randRef.current = null;
+                return;
+            }
+            window.scrollBy(0, hoch ? -16 : 16);
+            zielAnsehen();
+        }, 16);
+    };
+    const zugBewegt = (e) => {
+        const z = zugRef.current;
+        if (!z)
+            return;
+        /* Ein paar Pixel Spiel, damit ein zittriges Antippen nicht
+           schon als Ziehen gilt */
+        if (!z.bewegt) {
+            if (Math.abs(e.clientX - z.x0) < 8 && Math.abs(e.clientY - z.y0) < 8)
+                return;
+            z.bewegt = true;
+            buzz(8);
+        }
+        z.x = e.clientX;
+        z.y = e.clientY;
+        randScrollen(e.clientY);
+        zielAnsehen();
+    };
+    const zugAus = () => {
+        const z = zugRef.current;
+        const schwebt = zug;
+        zugRef.current = null;
+        if (randRef.current) {
+            clearInterval(randRef.current);
+            randRef.current = null;
+        }
+        setZug(null);
+        if (!z)
+            return;
+        /* Nach dem Loslassen kommt noch ein Klick. Der dürfte sonst
+           zusätzlich abhaken, was niemand wollte, der gezogen hat. */
+        geschoben.current = z.bewegt;
+        if (!z.bewegt || !schwebt || !schwebt.ziel)
+            return;
+        onEinplanen(z.r, schwebt.ziel.tag, ablegeZeit(schwebt.ziel.minute, schwebt.ziel.von, schwebt.ziel.bis, ROUTINE_DAUER));
+        buzz(16);
+    };
     const tippen = (r) => {
         const anVorher = (checks[zielTag] || []).includes(r.id);
         onToggle(r.id, zielTag);
@@ -8329,10 +8445,21 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
             const stufe = routinenFarbstufe(amZiel, s.erreicht, s.angefangen);
             const gefaerbt = stufe === "voll" || stufe === "satt";
             return (React.createElement("button", { key: r.id,
-                onClick: () => tippen(r),
+                onClick: () => {
+                    if (geschoben.current) {
+                        geschoben.current = false;
+                        return;
+                    }
+                    tippen(r);
+                },
+                onPointerDown: (e) => zugAn(e, r),
+                onPointerMove: zugBewegt,
+                onPointerUp: zugAus,
+                onPointerCancel: zugAus,
                 title: r.title + " · " + s.hits + " von " + s.soll + " diese Woche"
                     + (s.serie > 1 ? " · " + s.serieWort : "")
-                    + " · tippen hakt " + (zielIstHeute ? "heute" : datumKurz(zielTag)) + " ab",
+                    + " · tippen hakt " + (zielIstHeute ? "heute" : datumKurz(zielTag)) + " ab"
+                    + (onEinplanen ? " · ins Raster ziehen plant " + ROUTINE_DAUER + " min ein" : ""),
                 "aria-label": r.title + ", " + s.hits + " von " + s.soll + " diese Woche"
                     + (s.serie > 1 ? ", " + s.serieWort : "")
                     + (amZiel ? ", abgehakt" : ""),
@@ -8349,6 +8476,13 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                         : stufe === "satt" ? hexA(c, 0.5)
                             : stufe === "linie" ? "var(--line)" : hexA(c, 0.55)}`,
                     borderStyle: stufe === "offen" ? "dashed" : "solid",
+                    /* Sonst scrollt der Browser die Seite, sobald man den
+                       Finger auf einem Knopf bewegt - und das Ziehen käme
+                       nie zustande. Antippen bleibt davon unberührt. */
+                    touchAction: onEinplanen ? "none" : undefined,
+                    /* Was gerade gezogen wird, tritt im Band zurück: Das
+                       Auge soll beim Zettel am Finger sein. */
+                    opacity: zug && zug.r && zug.r.id === r.id ? 0.4 : 1,
                 } },
                 gefaerbt && React.createElement(Check, { size: 12 }),
                 /* Der Punkt trägt die Farbe, solange der Knopf sie nicht
@@ -8371,7 +8505,30 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
            dazu nichts - aber blättert man zurück, muss klar sein, welcher
            Tag ein Tippen bekommt. */
         !zielIstHeute && (React.createElement("span", { className: "mono text-xs pl-muted shrink-0", style: { flexBasis: "100%" } },
-            "Tippen hakt ", datumKurz(zielTag), " ab"))));
+            "Tippen hakt ", datumKurz(zielTag), " ab")),
+        /* Der Zettel am Finger. Er sagt die Uhrzeit an, auf der der Block
+           landen würde - ohne ihn zieht man blind, weil der Finger genau
+           die Stelle verdeckt, auf die es ankommt. Er nimmt selbst keine
+           Zeiger an, sonst zeigte das Raster unter ihm nie durch. */
+        zug && zug.r && (React.createElement("div", { className: "fixed z-50 px-2.5 py-1.5 rounded-full flex items-center gap-1.5 mono text-xs pointer-events-none", style: {
+                left: zug.x, top: zug.y,
+                transform: "translate(-50%, -190%)",
+                background: zug.ziel ? "var(--ink)" : "var(--paper)",
+                color: zug.ziel ? "var(--paper)" : "var(--muted)",
+                border: "1px solid var(--ink)",
+                boxShadow: "0 4px 14px rgba(0,0,0,.18)",
+                whiteSpace: "nowrap",
+            } },
+            React.createElement("span", null, zug.r.title),
+            zug.ziel
+                ? React.createElement("span", { style: { opacity: 0.75 } },
+                    datumKurz(zug.ziel.tag),
+                    " ",
+                    minsToLabel(ablegeZeit(zug.ziel.minute, zug.ziel.von, zug.ziel.bis, ROUTINE_DAUER)),
+                    " · ",
+                    ROUTINE_DAUER,
+                    " min")
+                : React.createElement("span", null, "ins Raster ziehen")))));
 }
 /* ════════════════ Bibelverse ════════════════ */
 const BIBEL_FARBE = "#12657F"; /* dieselbe Farbe wie die Kategorie "Glauben" */
@@ -8871,6 +9028,45 @@ function SearchSheet({ state, onClose, onZiel }) {
             treffer.length >= SUCHE_MAX && (React.createElement("p", { className: "mono text-xs pl-muted text-center" }, "Nur die ersten " + SUCHE_MAX + " Treffer — such genauer.")))));
 }
 /* ════════════════ Raster ════════════════ */
+/* ── Routinen ins Raster ziehen ──────────────────────────────
+   Wie lang eine gezogene Routine wird. Eine halbe Stunde ist die
+   Größe, in der die meisten Gewohnheiten tatsächlich stattfinden -
+   und sie lässt sich danach am Block selbst ändern. */
+const ROUTINE_DAUER = 30;
+/* Wohin ein Finger zeigt, in Tag und Minute.
+
+   Die nötigen Werte hängen als data-Attribute an der Tagesspalte.
+   Dadurch muss das Routinenband nichts über den inneren Aufbau des
+   Rasters wissen: Es gibt einen Punkt auf dem Bildschirm ab und
+   bekommt einen Tag und eine Uhrzeit zurück - auch dann, wenn das
+   Raster gerade eine andere Stundenspanne zeigt. */
+function rasterTreffer(x, y, doc) {
+    const d = doc || (typeof document !== "undefined" ? document : null);
+    const el = d && d.elementFromPoint ? d.elementFromPoint(x, y) : null;
+    const spalte = el && el.closest ? el.closest("[data-rastertag]") : null;
+    if (!spalte)
+        return null;
+    const von = Number(spalte.getAttribute("data-von"));
+    const bis = Number(spalte.getAttribute("data-bis"));
+    const ppm = Number(spalte.getAttribute("data-ppm"));
+    if (!ppm || !isFinite(von) || !isFinite(bis))
+        return null;
+    const r = spalte.getBoundingClientRect();
+    return {
+        tag: spalte.getAttribute("data-rastertag"),
+        minute: von * 60 + (y - r.top) / ppm,
+        von: von, bis: bis,
+    };
+}
+/* Die Minute, auf der ein abgelegter Block anfängt: auf die Rasterweite
+   gerundet und so weit verschoben, dass er ganz in den gezeigten Tag
+   passt. Am unteren Rand rutscht er also nach oben, statt abgeschnitten
+   zu werden oder in die Nacht zu rutschen. */
+function ablegeZeit(roheMinute, von, bis, dauer) {
+    const gerundet = Math.round(roheMinute / SLOT) * SLOT;
+    const spaetestens = bis * 60 - (dauer || ROUTINE_DAUER);
+    return Math.max(von * 60, Math.min(spaetestens, gerundet));
+}
 function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, tagesLast, fuellen, anpassen, untenRef, untenStand }) {
     const fenster = sichtFenster(visibleDays, blocksFor);
     const von = fenster[0];
@@ -9211,7 +9407,10 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                                 blocks = [...blocks, { ...orig, day: k, start: drag.start }];
                         }
                     }
-                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", style: { height, background: k === todayKey ? hexA(lift("#2B4B8F"), .05) : "transparent" } },
+                    /* Die data-Werte sind der Griff, an dem das Routinenband
+                       beim Ziehen den Tag und die Uhrzeit abliest - siehe
+                       rasterTreffer. */
+                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", "data-rastertag": k, "data-von": von, "data-bis": bis, "data-ppm": ppm, style: { height, background: k === todayKey ? hexA(lift("#2B4B8F"), .05) : "transparent" } },
                         React.createElement("div", { className: "pl-slot absolute inset-0 cursor-copy", onClick: (e) => handleClick(e, k) }),
                         hours.map((h) => (React.createElement(React.Fragment, { key: h },
                             React.createElement("div", { className: "absolute left-0 right-0 border-t pl-hair pointer-events-none", style: { top: (h - von) * 60 * ppm } }),
