@@ -11485,13 +11485,16 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                 React.createElement("div", { className: "flex-1 min-w-0" },
                     React.createElement("div", { className: "text-sm leading-tight", style: { textDecoration: m.erreicht ? "line-through" : "none", opacity: m.erreicht ? 0.6 : 1 } }, m.name),
                     React.createElement("div", { className: "mono text-xs pl-muted" }, m.ziel)),
-                m.einheit ? (React.createElement("div", { className: "flex items-center shrink-0" },
-                    React.createElement("button", { onClick: () => onMilestone(m.id, { wert: Math.max(0, (m.wert || 0) - (m.einheit === "kg" ? 2.5 : 1)) }), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
-                    React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", minWidth: 52, textAlign: "center" } },
-                        m.wert || 0,
-                        " ",
-                        m.einheit),
-                    React.createElement("button", { onClick: () => onMilestone(m.id, { wert: (m.wert || 0) + (m.einheit === "kg" ? 2.5 : 1) }), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"))) : null)))),
+                /* Auch hier eintippbar: Ein Ziel steht auf 67,5 kg, nicht
+                   auf dem, was die Spr\u00fcnge gerade treffen. Sekunden und
+                   Wiederholungen gehen in ganzen Schritten, Kilo in
+                   halben - und nie unter null. */
+                m.einheit ? React.createElement(WertFeld, {
+                    wert: m.wert || 0, einheit: m.einheit,
+                    schritt: m.einheit === "kg" ? KG_SCHRITT : 1,
+                    min: 0, max: m.einheit === "kg" ? KG_MAX : 9999,
+                    onSet: (neu) => onMilestone(m.id, { wert: neu }),
+                }) : null)))),
         t.hinweis ? (React.createElement("div", { className: "rounded p-3 flex items-start gap-2", style: { background: hexA("#A03A5E", 0.1), border: "1px solid " + hexA("#A03A5E", 0.35) } },
             React.createElement(AlertCircle, { size: 15, style: { color: lift("#A03A5E"), marginTop: 1, flexShrink: 0 } }),
             React.createElement("input", { value: t.hinweis, onChange: (e) => onHinweis(e.target.value), className: "text-sm flex-1", style: { background: "transparent", border: "none", outline: "none", color: lift("#A03A5E") } }))) : null,
@@ -11690,6 +11693,76 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
    Liste der Einheiten und im Wochenplan direkt am Termin. Wer nach dem
    Bouldern das Handy in die Hand nimmt, soll nicht erst in einen
    anderen Bereich wandern müssen, um das Gewicht festzuhalten. */
+/* ── Gewichte eintragen ──────────────────────────────────────
+   Wie schwer es werden darf. Nach unten negativ, weil manche Übungen
+   mit Hilfe gezählt werden (Klimmzüge am Band). Nach oben so weit,
+   dass auch Kreuzheben hineinpasst - vorher war bei 100 kg Schluss,
+   und eine getippte 120 wäre stillschweigend zu 100 geworden. */
+const KG_MIN = -50;
+const KG_MAX = 500;
+const KG_SCHRITT = 2.5;
+/* Was jemand in ein Zahlenfeld tippt, als Zahl.
+
+   Das Komma zählt wie der Punkt: Auf der deutschen Tastatur liegt es
+   näher, und "72,5" ist das, was auf der Hantel steht. Zwei
+   Nachkommastellen, damit aus einem Vertipper keine 72,333333 wird -
+   feiner wiegt ohnehin keine Scheibe.
+
+   Unfertiges ("-", "", ",") gibt null: Das heißt "noch nichts", nicht
+   "null Kilo", und lässt den alten Wert stehen. */
+function wertLesen(text, min, max) {
+    const roh = String(text === null || text === undefined ? "" : text).trim().replace(",", ".");
+    if (!/^-?\d+(\.\d*)?$/.test(roh) && !/^-?\.\d+$/.test(roh))
+        return null;
+    const zahl = Number(roh);
+    if (!isFinite(zahl))
+        return null;
+    const sauber = Math.round(zahl * 100) / 100;
+    return Math.max(min === undefined ? KG_MIN : min, Math.min(max === undefined ? KG_MAX : max, sauber));
+}
+/* Ein Zahlenfeld mit Einheit und zwei Knöpfen - für Gewichte beim
+   Protokollieren und für die Werte der Ziele.
+
+   Die Zahl lässt sich antippen und direkt eintippen. Vorher kam man
+   nur in Sprüngen hin - für eine Maschine, die auf 66 steht, half das
+   nicht. Die Knöpfe bleiben trotzdem: Für "wie letztes Mal,
+   zweieinhalb mehr" sind sie schneller als jede Tipperei. */
+function WertFeld({ wert, einheit, schritt, min, max, gesetzt, farbe, onSet }) {
+    /* Solange getippt wird, gilt der Entwurf. Ohne ihn liesse sich die
+       alte Zahl nicht löschen, um eine neue zu schreiben: Jeder
+       Zwischenstand käme als Zahl zurück und überschriebe die Eingabe. */
+    const [entwurf, setEntwurf] = useState(null);
+    const unten = min === undefined ? KG_MIN : min;
+    const oben = max === undefined ? KG_MAX : max;
+    const weite = schritt || KG_SCHRITT;
+    const uebernehmen = () => {
+        if (entwurf === null)
+            return;
+        const zahl = wertLesen(entwurf, unten, oben);
+        setEntwurf(null);
+        if (zahl !== null && zahl !== wert)
+            onSet(zahl);
+    };
+    const tinte = gesetzt === false ? "var(--muted)" : (farbe || "var(--ink)");
+    return (React.createElement("div", { className: "flex items-center shrink-0" },
+        React.createElement("button", { onClick: () => onSet(Math.max(unten, wert - weite)), "aria-label": "weniger", className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "−"),
+        React.createElement("div", { className: "flex items-center border-t border-b", style: { borderColor: "var(--line)", paddingRight: 5 } },
+            React.createElement("input", { value: entwurf !== null ? entwurf : String(wert),
+                onChange: (e) => setEntwurf(e.target.value),
+                /* Beim Antippen alles markieren: Sonst tippt man an die
+                   70 ein "2" an und hat 702 stehen. */
+                onFocus: (e) => { setEntwurf(String(wert)); e.target.select(); },
+                onBlur: uebernehmen,
+                onKeyDown: (e) => { if (e.key === "Enter") e.target.blur(); },
+                /* Ziffernblock am Handy, aber als Text: type="number"
+                   verschluckt auf vielen Geräten das Komma. */
+                inputMode: "decimal", type: "text",
+                "aria-label": "Wert in " + (einheit || "kg"),
+                className: "mono text-xs bg-transparent text-center",
+                style: { width: 40, padding: "4px 0", border: "none", outline: "none", color: tinte } }),
+            React.createElement("span", { className: "mono text-xs", style: { color: tinte } }, einheit || "kg")),
+        React.createElement("button", { onClick: () => onSet(Math.min(oben, wert + weite)), "aria-label": "mehr", className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+")));
+}
 function EinheitProtokoll({ t, s, ty, onToggleEx, onWeight, onEditSession, onRemoveSession }) {
     return (React.createElement("div", { className: "pl-rise pb-3 flex flex-col gap-2" },
         (ty.exercises || []).map((ex) => {
@@ -11703,15 +11776,11 @@ function EinheitProtokoll({ t, s, ty, onToggleEx, onWeight, onEditSession, onRem
                             border: `1.5px solid ${an ? ty.color : "var(--line)"}`,
                         } }, an && React.createElement(Check, { size: 11, color: "#FFF" })),
                     React.createElement("span", { className: "text-sm flex-1 truncate", style: { textDecoration: an ? "line-through" : "none", opacity: an ? 0.6 : 1 } }, ex.name)),
-                ex.kg ? (React.createElement("div", { className: "flex items-center shrink-0" },
-                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.max(-30, wert - 2.5)), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
-                    React.createElement("span", { className: "mono text-xs px-1.5 py-1 border-t border-b", style: {
-                            borderColor: "var(--line)", minWidth: 54, textAlign: "center",
-                            color: w === undefined ? "var(--muted)" : ty.color,
-                        } },
-                        wert,
-                        " kg"),
-                    React.createElement("button", { onClick: () => onWeight(s.id, ex.id, Math.min(100, wert + 2.5)), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"))) : null));
+                ex.kg ? React.createElement(WertFeld, {
+                    wert: wert, einheit: "kg", schritt: KG_SCHRITT, min: KG_MIN, max: KG_MAX,
+                    gesetzt: w !== undefined && w !== null, farbe: ty.color,
+                    onSet: (neu) => onWeight(s.id, ex.id, neu),
+                }) : null));
         }),
         React.createElement("div", { className: "flex items-center gap-2 pt-1" },
             React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 54, whiteSpace: "nowrap" } }, "Dauer"),

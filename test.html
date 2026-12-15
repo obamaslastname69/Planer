@@ -1680,6 +1680,39 @@ window.PLANER_CLIENT_ID = "";
   gleich("der letzte Tag selbst auch noch nicht",
     lernWochenLage({ to: "2026-12-12" }, "2026-12-12"), "");
 
+  /* ── Gewichte eintippen ──
+     Vorher ging das Gewicht nur in 2,5er-Sprüngen und bei 100 kg war
+     Schluss. Jetzt lässt sich die Zahl eintippen - was auf der
+     Hantel steht, soll auch eintragbar sein. */
+  gruppe("Training — Gewicht eintippen");
+  gleich("eine glatte Zahl kommt so an, wie sie dasteht", wertLesen("72"), 72);
+  gleich("das Komma zählt wie der Punkt", wertLesen("72,5"), 72.5,
+    "auf der deutschen Tastatur liegt das Komma näher");
+  gleich("der Punkt natürlich auch", wertLesen("72.5"), 72.5);
+  gleich("Leerzeichen drumherum stören nicht", wertLesen("  66 "), 66);
+  gleich("negativ geht — Klimmzüge am Band werden so gezählt", wertLesen("-15"), -15);
+  gleich("über 100 wird nicht mehr abgeschnitten", wertLesen("120"), 120,
+    "vorher wäre daraus stillschweigend 100 geworden");
+  gleich("Kreuzheben mit 180 passt auch", wertLesen("180"), 180);
+  gleich("ein Vertipper wird nicht zu 72,333333", wertLesen("72,3333"), 72.33);
+
+  /* Unfertiges heißt "noch nichts", nicht "null Kilo" */
+  gleich("ein leeres Feld lässt den alten Wert stehen", wertLesen(""), null);
+  gleich("ein einzelnes Minus auch", wertLesen("-"), null,
+    "das tippt man auf dem Weg zu -15");
+  gleich("ein einzelnes Komma auch", wertLesen(","), null);
+  gleich("Buchstaben ergeben kein Gewicht", wertLesen("schwer"), null);
+  gleich("und nichts Übergebenes auch nicht", wertLesen(null), null);
+  gleich("zwei Kommas sind keine Zahl", wertLesen("7,2,5"), null);
+
+  /* Die Grenzen fangen Unsinn ab, ohne Echtes zu beschneiden */
+  gleich("absurd viel wird auf das Maximum begrenzt", wertLesen("99999"), KG_MAX);
+  gleich("absurd wenig auf das Minimum", wertLesen("-9999"), KG_MIN);
+  pruefe("die Grenzen lassen alles Reale zu",
+    KG_MAX >= 300 && KG_MIN <= -30,
+    "oben Kreuzheben, unten die Bandhilfe");
+  gleich("eigene Grenzen gehen auch", wertLesen("50", 0, 20), 20);
+
   /* ── Routinen ins Raster ziehen ──
      Beim Loslassen zählt, wo der Finger war. Die Uhrzeit wird auf das
      Raster gerundet und so geschoben, dass die halbe Stunde ganz in
