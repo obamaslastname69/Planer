@@ -1330,7 +1330,8 @@ function gcEtwasImWeg() {
         if (!a)
             return false;
         const t = (a.tagName || "").toLowerCase();
-        return t === "input" || t === "textarea" || !!a.isContentEditable;
+        /* iframe: Im Prüfungstrainer läuft gerade eine Fragerunde */
+        return t === "input" || t === "textarea" || t === "iframe" || !!a.isContentEditable;
     }
     catch (e) {
         return false;
@@ -3817,6 +3818,46 @@ function listeMischen(la, lb, weg) {
     }
     return raus;
 }
+/* ── Prüfungstrainer ────────────────────────────────────────
+   Er liegt als fertige Seite im Ordner pruefungstrainer/ und schreibt
+   seinen Lernstand unter diesem Namen in den Gerätespeicher
+   (pruefungstrainer/bruecke.js). Hier kommt er in den Stand des Planers
+   und damit in den Abgleich zwischen Handy und PC. */
+const TRAINER_ABLAGE = "pruefungstrainer-ablage";
+function trainerLesen() {
+    try {
+        return JSON.parse(localStorage.getItem(TRAINER_ABLAGE)) || {};
+    }
+    catch (e) {
+        return {};
+    }
+}
+/* Zwei Lernstände zusammenlegen, es geht nichts verloren: Ein Gespräch mit
+   Claude (hat z) zählt als Ganzes, sonst gewinnt je Eintrag der jüngere
+   Stempel t. */
+function trainerMischen(a, b) {
+    const erg = { ...(a || {}) };
+    for (const id of Object.keys(b || {})) {
+        const x = erg[id], y = b[id];
+        if (!x)
+            erg[id] = y;
+        else if (x.z || y.z)
+            erg[id] = (y.t || 0) > (x.t || 0) ? y : x;
+        else {
+            const zus = { ...x };
+            for (const gruppe of Object.keys(y)) {
+                zus[gruppe] = { ...(x[gruppe] || {}) };
+                for (const k of Object.keys(y[gruppe] || {})) {
+                    const alt = zus[gruppe][k], neu = y[gruppe][k];
+                    if (!alt || (neu.t || 0) > (alt.t || 0))
+                        zus[gruppe][k] = neu;
+                }
+            }
+            erg[id] = zus;
+        }
+    }
+    return erg;
+}
 /* Zwei Stände zu einem verschmelzen, ohne dass eine Seite verschwindet */
 function zusammenfuehren(a, b) {
     const aA = (a && a.updatedAt) || 0;
@@ -3892,6 +3933,10 @@ function zusammenfuehren(a, b) {
             zuletzt: sNeu.zuletzt,
         };
     }
+    /* Prüfungstrainer: je Eintrag, sonst löschte das Handy, was am PC
+       gelernt wurde */
+    if ((a || {}).trainer || (b || {}).trainer)
+        erg.trainer = trainerMischen((a || {}).trainer, (b || {}).trainer);
     const jetzt = Date.now();
     erg._weg = Object.keys(weg)
         .filter((id) => jetzt - weg[id] < WEG_FRIST)
@@ -4195,6 +4240,8 @@ function PlannerApp() {
     const [external, setExternal] = useState([]);
     const [sync, setSync] = useState({ status: "idle", msg: "" });
     const [view, setView] = useState(START_BEREICH);
+    /* Lernen-Tab: "trainer" (Prüfungstrainer) oder "plan" (Lernplan) */
+    const [lernTeil, setLernTeil] = useState("trainer");
     const [weekIdx, setWeekIdx] = useState(() => {
         const t = dayKey(new Date());
         const i = STUDY_WEEKS.findIndex((w) => t >= w.from && t <= w.to);
@@ -4456,6 +4503,38 @@ function PlannerApp() {
             return next;
         });
     }, []);
+    /* Prüfungstrainer: Schreibt er etwas in den Gerätespeicher, kommt es in
+       den Stand und wird mit abgeglichen. Er läuft in einem eigenen Rahmen,
+       deshalb meldet der Browser das hier als "storage". */
+    useEffect(() => {
+        let uhr = 0;
+        const gemeldet = (e) => {
+            if (e.key !== TRAINER_ABLAGE)
+                return;
+            clearTimeout(uhr);
+            uhr = setTimeout(() => persist((prev) => ({
+                ...prev, trainer: trainerMischen(prev.trainer, trainerLesen()),
+            }), { undo: false }), 1500);
+        };
+        window.addEventListener("storage", gemeldet);
+        return () => {
+            clearTimeout(uhr);
+            window.removeEventListener("storage", gemeldet);
+        };
+    }, [persist]);
+    /* Und umgekehrt: Was vom anderen Gerät kommt, bekommt der Trainer. */
+    useEffect(() => {
+        if (!loaded || !state.trainer)
+            return;
+        const hier = trainerLesen();
+        const neu = trainerMischen(hier, state.trainer);
+        if (stabil(neu) !== stabil(hier)) {
+            try {
+                localStorage.setItem(TRAINER_ABLAGE, JSON.stringify(neu));
+            }
+            catch (e) { }
+        }
+    }, [loaded, state.trainer]);
     /* Kalender holen */
     const fetchCal = useCallback(async () => {
         setSync({ status: "loading", msg: "Kalender wird gelesen…" });
@@ -4931,8 +5010,10 @@ function PlannerApp() {
         }
         if (ziel.panel)
             setPanel(ziel.panel);
-        if (ziel.woche !== undefined && ziel.woche !== null)
+        if (ziel.woche !== undefined && ziel.woche !== null) {
             setWeekIdx(ziel.woche);
+            setLernTeil("plan");
+        }
         if (ziel.view)
             goView(ziel.view);
         if (ziel.block)
@@ -6233,6 +6314,14 @@ function PlannerApp() {
         /* Am großen Schirm schwebt die Leiste 18px über dem Rand und
            braucht deshalb etwas mehr Luft unter dem Inhalt. */
         @media(min-width:768px){.pl-unterrand{padding-bottom:92px;}}
+        /* Prüfungstrainer: füllt den Platz zwischen dem Umschalter (--oben)
+           und der unteren Leiste, gescrollt wird nur in ihm */
+        .pl-trainer{height:calc(100vh - var(--oben) - 60px - env(safe-area-inset-bottom));
+          height:calc(100dvh - var(--oben) - 60px - env(safe-area-inset-bottom));min-height:320px;}
+        .pl-trainer iframe{display:block;width:100%;height:100%;border:0;background:#f2f9ff;}
+        @media(min-width:768px){
+          .pl-trainer{height:calc(100vh - var(--oben) - 92px);margin:0 24px;border-radius:16px;overflow:hidden;}
+        }
         /* Zugliste: waagrecht schiebbar, aber ohne sichtbaren Balken -
            der zerschnitte die schmale Zeile. */
         .pl-zugliste{scrollbar-width:none;-ms-overflow-style:none;scroll-behavior:smooth;}
@@ -6463,8 +6552,7 @@ function PlannerApp() {
                         est: (ty.routine === "Bouldern" ? 90 : /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75),
                     }),
                 }))),
-            view === "lernen" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" },
-                React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }))),
+            React.createElement(LernBereich, { sichtbar: view === "lernen", teil: lernTeil, onTeil: setLernTeil, plan: () => React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }) }),
             view === "rezepte" && (React.createElement(RecipeList, { recipes: state.recipes || [], filter: recipeFilter, query: recipeQuery, onFilter: setRecipeFilter, onQuery: setRecipeQuery, onAdd: addRecipe, onOpen: (id) => setRecipeOpen(id), onKi: () => setRecipeKi(true), onEinfuegen: () => setRecipePaste(true) })),
             view === "bibel" && (React.createElement(BibelView, { heute: tagesVers, gelesen: bibel.gelesen || [], onOeffnen: () => setVersOffen(true) })),
             view === "schach" && (React.createElement(SchachBereich, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon, onAnalyseStufe: schachAnalyseStufe })),
@@ -9544,6 +9632,42 @@ function StudyRow({ task, kind, done, edit, weekIdx, onEditTask, onDeleteTask, o
                 React.createElement("div", { className: "h-1 rounded-full pl-bar", style: { width: `${anteil}%`, background: c } })))),
         !on && task.t && (React.createElement("button", { onClick: () => onPlanTask(task), className: "pl-btn mono text-xs px-2 py-1 rounded shrink-0" },
             geschafft > 0 ? "weiter" : "einplanen"))));
+}
+/* ── Lernen: Prüfungstrainer und Lernplan ───────────────────
+   Der Trainer läuft in einem eigenen Rahmen (iframe). So sieht er genau
+   aus wie das Original, und die beiden Stylesheets kommen sich nicht in
+   die Quere. Einmal geöffnet bleibt der Rahmen im Hintergrund stehen:
+   Eine angefangene Fragerunde ist noch da, wenn man zurückkommt. */
+function LernBereich({ sichtbar, teil, onTeil, plan }) {
+    const [offen, setOffen] = useState(false);
+    const [oben, setOben] = useState(100);
+    const rahmen = useRef(null);
+    const zeigt = sichtbar && teil === "trainer";
+    useEffect(() => {
+        if (zeigt)
+            setOffen(true);
+    }, [zeigt]);
+    /* Er füllt genau den Platz zwischen Umschalter und unterer Leiste.
+       Gemessen statt fest eingetragen, weil die obere Zeile je nach
+       Schrift und Meldung unterschiedlich hoch ist. */
+    useLayoutEffect(() => {
+        if (!zeigt)
+            return;
+        const messen = () => rahmen.current
+            && setOben(Math.round(rahmen.current.getBoundingClientRect().top + window.scrollY));
+        messen();
+        window.addEventListener("resize", messen);
+        return () => window.removeEventListener("resize", messen);
+    }, [zeigt]);
+    return (React.createElement("div", { style: sichtbar ? undefined : { display: "none" } },
+        React.createElement("div", { className: "px-4 md:px-6 pb-3 md:max-w-2xl md:mx-auto flex gap-1" },
+            React.createElement(TabBtn, { active: teil === "trainer", onClick: () => onTeil("trainer"), icon: Hut, label: "Prüfungstrainer" }),
+            React.createElement(TabBtn, { active: teil === "plan", onClick: () => onTeil("plan"), icon: Target, label: "Lernplan" })),
+        React.createElement("div", {
+            ref: rahmen, className: "pl-trainer",
+            style: { "--oben": oben + "px", display: teil === "trainer" ? "block" : "none" },
+        }, (offen || zeigt) && React.createElement("iframe", { src: "pruefungstrainer/index.html", title: "Prüfungstrainer" })),
+        sichtbar && teil === "plan" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" }, plan()))));
 }
 function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, weekIdx, setWeekIdx, today, onWeekField, onAddTask, onEditTask, onDeleteTask, onExamField, onAddExam, onDeleteExam, onDeleteVorbei, onReset, lernProjekte = [], projectStats, onPlanProject, minuten = {} }) {
     const [openSubject, setOpenSubject] = useState(null);

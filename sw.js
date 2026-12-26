@@ -3,10 +3,11 @@
    Fremde Bibliotheken: Cache zuerst, die ändern sich nie.
    Dadurch siehst du Änderungen sofort, bleibst aber offline nutzbar. */
 
-const CACHE = 'planer-v16';
+const CACHE = 'planer-v17';
 
 const CORE = [
   './', './index.html', './style.css', './app.js', './verse.js', './chess.min.js', './aufgaben.js', './eigene-aufgaben.js', './config.js', './manifest.json', './icon.svg',
+  './pruefungstrainer/index.html', './pruefungstrainer/bruecke.js', './pruefungstrainer/zeichnen.js', './pruefungstrainer/symbole.js', './pruefungstrainer/bilder-apa.js', './pruefungstrainer/stoff-apa.js', './pruefungstrainer/rechnen-apa.js', './pruefungstrainer/app.js',
   'https://unpkg.com/react@18.3.1/umd/react.production.min.js',
   'https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js',
 ];
