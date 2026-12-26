@@ -20,6 +20,13 @@ function lift(hex) {
 /* Flächen: heller Grund braucht andere Grautöne als dunkler */
 function surf(hell, dunkel) { return DARK ? dunkel : hell; }
 
+/* Die Hausfarbe der App - sie trägt "heute", den Fokusring und den
+   aktiven Reiter. Hell ein tiefes Korallrot: der Grundton selbst wäre
+   auf der weißen Karte zu blass. Nachts umgekehrt die hellere Koralle.
+   Eine Funktion, keine Konstante: DARK wechselt zur Laufzeit, eine
+   einmal berechnete Konstante bliebe auf dem Startwert stehen. */
+function akzent() { return DARK ? "#F0907A" : "#C4523D"; }
+
 
 /* ── Icons: lucide-Pfade, lokal eingebettet ── */
 const ICONS = { "ChevronLeft": "<path d=\"m15 18-6-6 6-6\"/>", "ChevronRight": "<path d=\"m9 18 6-6-6-6\"/>", "Plus": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>", "Check": "<path d=\"M20 6 9 17l-5-5\"/>", "X": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>", "ArrowRight": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>", "Trash2": "<path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/>", "RefreshCw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>", "Calendar": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M8 2v4\"/><path d=\"M3 10h18\"/>", "List": "<path d=\"M8 6h13\"/><path d=\"M8 12h13\"/><path d=\"M8 18h13\"/><path d=\"M3 6h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 18h.01\"/>", "Repeat": "<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/><path d=\"m7 22-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>", "UploadCloud": "<path d=\"M12 13v8\"/><path d=\"M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24\"/><path d=\"m8 17 4-4 4 4\"/>", "AlertCircle": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 8v4\"/><path d=\"M12 16h.01\"/>", "LayoutGrid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\"/>", "Target": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"12\" r=\"6\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>", "Undo2": "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>", "Moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>", "Sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/>", "Timer": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2\"/><path d=\"M9 2h6\"/>", "Flame": "<path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/>" };
@@ -6162,16 +6169,26 @@ function PlannerApp() {
         React.createElement("style", null, `
         @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
         .pl-root{
-          --paper:#E4E6E1; --card:#FAFAF8; --ink:#191D1A; --muted:#6F7A72;
-          --line:#CBD0C9; --line-soft:#DDE0DA;
-          --hover:#F0F1EE; --stripe:rgba(255,255,255,.5);
+          /* "Koralle & Karte": der Grund ist warm und farbig, der Inhalt
+             liegt als weisse Karte darauf. Frueher war beides fast gleich
+             hell - dadurch verschwamm alles zu einer Flaeche. Jetzt traegt
+             der Grund die Stimmung, die Karte die Information. */
+          --paper:#EFA99D; --card:#FFFFFF; --ink:#241A17; --muted:#6B4B44;
+          --line:#E4D7D3; --line-soft:#F1E8E5;
+          --hover:#FAF4F2; --stripe:rgba(255,255,255,.55);
+          /* Akzent fuer alles, was die App selbst ist (heute, Fokus,
+             aktiver Reiter). Dunkler als der Grund, damit er auf Weiss
+             lesbar bleibt - der Grundton selbst waere dort zu blass. */
+          --akzent:#C4523D;
           /* Weiche Kurve fuer alle Uebergaenge - laesst Bewegung ausrollen
              statt abrupt zu stoppen */
           --weich:cubic-bezier(.22,.8,.28,1);
-          /* Tiefe kommt ueber Schatten statt ueber harte Kanten */
-          --schein:0 1px 2px rgba(25,29,26,.04), 0 3px 10px -3px rgba(25,29,26,.07);
-          --schein-hoch:0 2px 4px rgba(25,29,26,.05), 0 8px 20px -6px rgba(25,29,26,.12);
-          --schein-sheet:0 2px 6px rgba(25,29,26,.06), 0 28px 56px -18px rgba(25,29,26,.30);
+          /* Tiefe kommt ueber Schatten statt ueber harte Kanten. Auf dem
+             farbigen Grund muss der Schatten warm sein, ein neutralgrauer
+             saehe darauf schmutzig aus. */
+          --schein:0 1px 2px rgba(92,36,26,.06), 0 4px 14px -4px rgba(92,36,26,.13);
+          --schein-hoch:0 2px 5px rgba(92,36,26,.08), 0 10px 26px -8px rgba(92,36,26,.20);
+          --schein-sheet:0 2px 8px rgba(92,36,26,.10), 0 30px 60px -18px rgba(92,36,26,.38);
           background:var(--paper); color:var(--ink); min-height:100vh;
           font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;
           -webkit-font-smoothing:antialiased;
@@ -6182,14 +6199,14 @@ function PlannerApp() {
         /* Flaechen tragen eine zarte Kante plus weichen Schein - die harte
            1px-Linie allein wirkte kantig */
         .pl-card{background:var(--card);border:1px solid var(--line-soft);
-          box-shadow:var(--schein);}
+          border-radius:14px;box-shadow:var(--schein);}
         .pl-hair{border-color:var(--line-soft);}
-        /* Das Raster ist eine Flaeche, keine Karte: kein Schlagschatten,
-           keine abgesetzte Fuellung, nur eine Haarlinie aussen herum.
-           Als Karte sah der Kalender aus wie ein Zettel auf dem Tisch -
-           gemeint ist aber der Tisch selbst. */
+        /* Das Raster ist jetzt die Karte, die auf dem farbigen Grund liegt -
+           deshalb Schlagschatten und runde Ecken. Frueher, als der Grund
+           fast weiss war, waere das ein Zettel auf einem Zettel gewesen;
+           auf Koralle ist die Karte genau das, was sie sein soll. */
         .pl-raster{background:var(--card);border:1px solid var(--line-soft);
-          overflow:clip;}
+          border-radius:16px;box-shadow:var(--schein);overflow:clip;}
         .pl-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);
           transition:background .2s var(--weich),border-color .2s var(--weich),
             box-shadow .2s var(--weich),transform .2s var(--weich);}
@@ -6201,9 +6218,14 @@ function PlannerApp() {
         }
         .pl-btn:active{transform:translateY(0);box-shadow:var(--schein);}
         .pl-dark{
-          --paper:#15181A; --card:#1E2225; --ink:#E7EAE5; --muted:#939C95;
-          --line:#353C3D; --line-soft:#272C2E;
-          --hover:#282E30; --stripe:rgba(255,255,255,.09);
+          /* Nachts kippt die Koralle ins Dunkle, statt dass Weiss zu
+             Schwarz wird: derselbe warme Ton, nur erloschen. Ein neutrales
+             Grau daneben saehe aus wie eine andere App. */
+          --paper:#1C1513; --card:#271D1A; --ink:#F3E6E2; --muted:#B08F88;
+          --line:#45302B; --line-soft:#352723;
+          --hover:#33251F; --stripe:rgba(255,255,255,.09);
+          /* Nachts traegt der Akzent, was tags der Grund tat */
+          --akzent:#F0907A;
           --schein:0 1px 2px rgba(0,0,0,.30), 0 3px 10px -3px rgba(0,0,0,.40);
           --schein-hoch:0 2px 4px rgba(0,0,0,.35), 0 8px 20px -6px rgba(0,0,0,.50);
           --schein-sheet:0 2px 6px rgba(0,0,0,.40), 0 28px 56px -18px rgba(0,0,0,.65);
@@ -6211,11 +6233,11 @@ function PlannerApp() {
         }
         .pl-dark input,.pl-dark textarea{color:var(--ink);}
         .pl-dark input::placeholder,.pl-dark textarea::placeholder{color:var(--muted);}
-        .pl-btn:focus-visible,.pl-tap:focus-visible{outline:2px solid #2B4B8F;outline-offset:2px;}
+        .pl-btn:focus-visible,.pl-tap:focus-visible{outline:2px solid var(--akzent);outline-offset:2px;}
         .pl-slot{transition:background .18s var(--weich);}
-        .pl-slot:hover{background:rgba(43,75,143,.07);}
+        .pl-slot:hover{background:rgba(196,82,61,.08);}
         .pl-arm .pl-slot:hover{background:rgba(30,110,90,.14);}
-        .pl-block{border-radius:7px;overflow:hidden;text-align:left;width:100%;
+        .pl-block{border-radius:9px;overflow:hidden;text-align:left;width:100%;
           transition:filter .2s var(--weich),box-shadow .2s var(--weich);}
         @media (hover:hover){
           .pl-block:hover{filter:brightness(.97);box-shadow:var(--schein-hoch);}
@@ -6271,7 +6293,7 @@ function PlannerApp() {
         }
         .pl-input{background:var(--card);border:1px solid var(--line);color:var(--ink);width:100%;
           transition:border-color .2s var(--weich),box-shadow .2s var(--weich);}
-        .pl-input:focus{outline:2px solid #2B4B8F;outline-offset:-1px;}
+        .pl-input:focus{outline:2px solid var(--akzent);outline-offset:-1px;}
         /* Der Dialog stand vorher in einer harten fast schwarzen Linie -
            jetzt hebt ihn ein weicher Schatten von der Seite ab */
         .pl-sheet{background:var(--card);border:1px solid var(--line-soft);
@@ -6499,9 +6521,9 @@ function PlannerApp() {
                             } },
                             React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
                                 React.createElement("span", { className: "mono pl-muted", style: { fontSize: 9 } }, DAY_NAMES[i]),
-                                React.createElement("span", { className: "mono font-medium", style: { fontSize: 13, color: isToday ? lift("#2B4B8F") : "var(--ink)" } }, d.getDate())),
+                                React.createElement("span", { className: "mono font-medium", style: { fontSize: 13, color: isToday ? akzent() : "var(--ink)" } }, d.getDate())),
                             React.createElement("div", { className: "mt-1 rounded-full", style: { height: 2, background: "var(--line)" } },
-                                React.createElement("div", { className: "rounded-full pl-bar", style: { width: `${fill}%`, height: 2, background: isToday ? lift("#2B4B8F") : "var(--muted)" } }))));
+                                React.createElement("div", { className: "rounded-full pl-bar", style: { width: `${fill}%`, height: 2, background: isToday ? akzent() : "var(--muted)" } }))));
                     }))),
                 React.createElement("div", { className: "px-4 md:px-6 pt-1 pb-3 flex flex-col lg:flex-row gap-4" },
                     React.createElement("div", { className: "flex-1 min-w-0" },
@@ -8558,7 +8580,11 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                        und muss aus dem Augenwinkel zu sehen sein. Steht
                        das Wochensoll, bleibt es getönt: erledigt, aber
                        nicht heute. */
-                    background: stufe === "voll" ? c : stufe === "satt" ? hexA(c, 0.16) : "transparent",
+                    /* Offene Routinen liegen als helle Plättchen auf dem
+                       farbigen Grund. Durchsichtig ließ die Koralle
+                       durchscheinen - der Text stand dann auf einem
+                       Mittelton und war kaum zu lesen. */
+                    background: stufe === "voll" ? c : stufe === "satt" ? hexA(c, 0.16) : "var(--card)",
                     color: stufe === "voll" ? "#FFF" : stufe === "satt" ? c : "var(--ink)",
                     border: `1px solid ${stufe === "voll" ? c
                         : stufe === "satt" ? hexA(c, 0.5)
@@ -9170,7 +9196,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
     const tpl = `${compact ? 32 : 40}px repeat(${n},1fr)`;
     /* Der Ton für "heute" an einer Stelle, damit Kopfzeile, Lastbalken
        und Jetzt-Linie nicht auseinanderlaufen. */
-    const heuteTon = lift("#2B4B8F");
+    const heuteTon = akzent();
     /* Schmaler Schirm: dort gelten andere Regeln als am großen - kein
        eigenes Scrollfenster, flachere Kopfzeile. */
     const [schmal, setSchmal] = useState(false);
@@ -9498,7 +9524,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                     /* Die data-Werte sind der Griff, an dem das Routinenband
                        beim Ziehen den Tag und die Uhrzeit abliest - siehe
                        rasterTreffer. */
-                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", "data-rastertag": k, "data-von": von, "data-bis": bis, "data-ppm": ppm, style: { height, background: k === todayKey ? hexA(lift("#2B4B8F"), .05) : "transparent" } },
+                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", "data-rastertag": k, "data-von": von, "data-bis": bis, "data-ppm": ppm, style: { height, background: k === todayKey ? hexA(akzent(), surf(.09, .055)) : "transparent" } },
                         React.createElement("div", { className: "pl-slot absolute inset-0 cursor-copy", onClick: (e) => handleClick(e, k) }),
                         hours.map((h) => (React.createElement(React.Fragment, { key: h },
                             React.createElement("div", { className: "absolute left-0 right-0 border-t pl-hair pointer-events-none", style: { top: (h - von) * 60 * ppm } }),
