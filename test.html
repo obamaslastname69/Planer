@@ -2085,6 +2085,133 @@ window.PLANER_CLIENT_ID = "";
     "nur 20 min, Zeit knapp",
     "ein Update darf nicht aufräumen, was jemand selbst hingeschrieben hat");
 
+  /* ── Farben: jede muss lesbar sein, bei Tag und bei Nacht ──
+     Geprüft wird, was wirklich gezeichnet wird: die Palette, die
+     Grundfarben und die Töne von früher, die noch in gespeicherten
+     Kategorien stehen. 4,5 zu 1 ist die Grenze für gut lesbare Schrift. */
+  gruppe("Bergkamm — Farben bleiben lesbar");
+  (function () {
+    var vorherDunkel = DARK;
+    var toene = PALETTE.concat(Object.keys(FRUEHER), Object.keys(FRUEHER).map(function (k) { return FRUEHER[k]; }),
+      ["#FFFFFF", "#000000", "#FFD54F", "#039BE5", "#7986CB", "#33B679"]);
+    var schwach = function (rechnen) {
+      return toene.filter(function (f) { return rechnen(f) < 4.5; });
+    };
+    [false, true].forEach(function (nacht) {
+      DARK = nacht;
+      var wann = nacht ? " (Nacht)" : " (Tag)";
+      gleich("Termine im Raster" + wann,
+        schwach(function (f) { var b = blockTon(f); return kontrast(b.flaeche, b.schrift); }), []);
+      gleich("Erledigtes, obwohl es blass ist" + wann,
+        schwach(function (f) { var b = blockTon(f); return kontrast(b.fertig, b.fertigSchrift); }), []);
+      gleich("farbige Schrift auf der Karte" + wann,
+        schwach(function (f) { return kontrast(lift(f), kartenTon()); }), []);
+      gleich("weiße Schrift auf farbigen Knöpfen" + wann,
+        schwach(function (f) { return kontrast(satt(f), "#FFFFFF"); }), []);
+    });
+    DARK = false;
+    gleich("eine Farbe von früher sieht aus wie ihre neue",
+      Object.keys(FRUEHER).filter(function (k) {
+        return blockTon(k).flaeche !== blockTon(FRUEHER[k]).flaeche;
+      }), []);
+    pruefe("Tag und Nacht werden nicht verwechselt", (function () {
+      DARK = false; var hell = blockTon("#2B6296").flaeche;
+      DARK = true; var dunkel = blockTon("#2B6296").flaeche;
+      DARK = false;
+      return hell !== dunkel && blockTon("#2B6296").flaeche === hell;
+    })());
+    pruefe("Unsinn als Farbe stürzt nicht ab",
+      istHex(blockTon(undefined).flaeche) && lift("var(--muted)") === "var(--muted)" && satt(undefined) === undefined);
+    DARK = vorherDunkel;
+  })();
+
+  gruppe("Bergkamm — wie hoch ein Berg ist");
+  gleich("ein leerer Tag ist flach", bergHoehe(0, 600), 3);
+  gleich("der vollste Tag reicht ganz hinauf", bergHoehe(600, 600), BERG_HOCH);
+  pruefe("mehr Stunden, höherer Berg",
+    bergHoehe(120, 600) < bergHoehe(300, 600) && bergHoehe(300, 600) < bergHoehe(480, 600));
+  pruefe("ein einzelner Kaffee ist noch kein Gipfel", bergHoehe(30, 30) < BERG_HOCH / 2);
+  gleich("der Punkt beginnt am Fuß", bergPunkt(0, 0), [6, 86]);
+  pruefe("und endet auf jedem Berg genau am Gipfel",
+    BERG_FORMEN.every(function (f, i) { var p = bergPunkt(i, 1); return p[0] === f[0] && p[1] === 0; }));
+  pruefe("bergab geht es nur kurz, auf dem Absatz zwischen den Schultern",
+    BERG_FORMEN.every(function (f, i) {
+      for (var a = 0, davor = 101; a <= 1; a += 0.02) {
+        var hier = bergPunkt(i, a)[1];
+        if (hier > davor && !(a > 0.5 && a < 0.65)) return false;
+        davor = hier;
+      }
+      return true;
+    }));
+
+  gruppe("Bergkamm — was an einem Tag gegangen wird");
+  var berg = function (start, dur, status, mehr) {
+    return Object.assign({ id: "b" + start + "-" + dur, start: start, dur: dur, status: status || null, title: "T" }, mehr);
+  };
+  gleich("Stunden zusammengezählt", tagesLauf([berg(480, 60), berg(600, 90)], -1).minuten, 150);
+  gleich("Überschneidungen zählen nur einmal", tagesLauf([berg(480, 120), berg(540, 120)], -1).minuten, 180);
+  gleich("Ausgefallenes und Verschobenes zählt nicht",
+    [tagesLauf([berg(480, 60), berg(600, 60, "skipped"), berg(700, 60, "moved")], -1).minuten,
+      tagesLauf([berg(480, 60), berg(600, 60, "skipped"), berg(700, 60, "moved")], -1).ausgelassen], [60, 2]);
+  gleich("Ganztägiges hat keine Höhe", tagesLauf([berg(0, 0, null, { allDay: true })], -1).minuten, 0);
+  gleich("die Hälfte abgehakt ist halb oben", tagesLauf([berg(480, 60, "done"), berg(600, 60)], 500).anteil, 0.5);
+  gleich("ein Termin aus Google gilt als gegangen, sobald er vorbei ist",
+    tagesLauf([berg(480, 60, null, { external: true })], 600).anteil, 1);
+  gleich("ein eigener erst, wenn er abgehakt ist",
+    [tagesLauf([berg(480, 60)], 600).anteil, tagesLauf([berg(480, 60)], 600).ungehakt], [0, 1]);
+  pruefe("der laufende Termin wird erkannt",
+    (tagesLauf([berg(480, 60), berg(600, 60)], 610).laufend || {}).start === 600);
+
+  gruppe("Bergkamm — der Satz über dem Kamm");
+  (function () {
+    var montag = new Date("2027-01-11T00:00:00");
+    var tage = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(montag, i); });
+    var satz = function (heute, sichtbar, laeufe, gewaehlt) {
+      return bergSatz({ laeufe: laeufe, days: tage, visibleDays: sichtbar, todayKey: heute, selectedDay: gewaehlt || heute });
+    };
+    var voll = function (minuten, mehr) { return Object.assign({}, LEERER_TAG, { minuten: minuten, stationen: 1 }, mehr); };
+    var mi = [tage[2]];
+    gleich("nichts geplant", satz("2027-01-13", mi, {}), "Heute ist alles flach.");
+    gleich("einer kommt noch", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 1 }) }), "Noch ein Anstieg heute.");
+    gleich("zwei kommen noch", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 2 }) }), "Noch zwei Anstiege heute.");
+    gleich("mittendrin", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 1, laufend: { title: "HACCP" } }) }), "Im Anstieg: HACCP.");
+    gleich("vorbei, aber nicht abgehakt", satz("2027-01-13", mi, { "2027-01-13": voll(60, { ungehakt: 3 }) }), "Noch drei abhaken.");
+    gleich("alles geschafft", satz("2027-01-13", mi, { "2027-01-13": voll(60) }), "Gipfel erreicht.");
+    gleich("ein anderer Tag sagt seine Stunden",
+      satz("2027-01-13", [tage[3]], { "2027-01-14": voll(435) }, "2027-01-14"), "Donnerstag: 7:15 Std.");
+    var woche = {};
+    [300, 300, 500, 480, 90, 400, 60].forEach(function (m, i) { woche[dayKey(tage[i])] = voll(m); });
+    gleich("die Woche nennt die ruhigen Tage", satz("2027-01-13", tage, woche), "Flach: Freitag und Sonntag.");
+    gleich("eine leere Woche", satz("2027-01-13", tage, {}), "Noch alles flach.");
+    gleich("eine vergangene Woche zieht Bilanz",
+      satz("2027-02-01", tage, { "2027-01-11": voll(60, { stationen: 5, ungehakt: 1 }) }), "4 von 5 geschafft.");
+    /* Alle Paare von Tagen: Der Satz muss am Handy in eine Zeile passen */
+    var zuLang = 0;
+    for (var a = 0; a < 7; a++) for (var b = a + 1; b < 7; b++) {
+      var w = {};
+      tage.forEach(function (d, i) { w[dayKey(d)] = voll(i === a || i === b ? 60 : 600); });
+      if (satz("2027-01-10", tage, w).length > SATZ_MAX) zuLang++;
+    }
+    gleich("er bleibt immer kurz genug", zuLang, 0);
+  })();
+  gleich("eine Woche in einem Monat", wochenSpanne(new Date("2027-01-11T00:00:00")), "11.–17. Jänner");
+  gleich("eine Woche über den Monatswechsel", wochenSpanne(new Date("2027-01-25T00:00:00")), "25.–31. Jänner");
+  pruefe("dann stehen beide Monate da", /Jän.*–.*Feb/.test(wochenSpanne(new Date("2026-01-26T00:00:00"))),
+    wochenSpanne(new Date("2026-01-26T00:00:00")));
+
+  gruppe("Bergkamm — geht sich das aus?");
+  var plan = [berg(480, 60), berg(540, 60), berg(720, 60)];
+  gleich("freie Zeit", gehtSichAus(plan, 600, 60).frei, true);
+  gleich("direkt im Anschluss ist kein Konflikt", gehtSichAus(plan, 600, 120).frei, true);
+  gleich("belegte Zeit nennt das Ende und den nächsten freien Beginn",
+    [gehtSichAus(plan, 510, 60).frei, gehtSichAus(plan, 510, 60).danach], [false, 600]);
+  gleich("passt es in die Lücke nicht hinein, geht es dahinter weiter", gehtSichAus(plan, 510, 180).danach, 780);
+  gleich("der Termin steht sich nicht selbst im Weg",
+    gehtSichAus(plan, 480, 60, plan[0].id).frei, true);
+  gleich("Ausgefallenes macht Platz", gehtSichAus([berg(480, 60, "skipped")], 480, 60).frei, true);
+  gleich("ist der Tag voll, wird nichts vorgeschlagen",
+    gehtSichAus([berg(480, DAY_END * 60 - 480)], 500, 60).danach, null);
+
   /* ── Der Abdruck des Geheimworts (PKCE) ──
      Hier steht das Beispiel aus RFC 7636 Anhang B. Das ist die einzige
      Prüfung, die den Abdruck wirklich belegt: Rechnet die Funktion

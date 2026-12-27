@@ -46,8 +46,14 @@ Verweis auf die Partie.
 
 ## Schriften
 
-Space Grotesk und IBM Plex Mono, geladen von Google Fonts,
-**SIL Open Font License 1.1**.
+Overpass von The Overpass Project Authors, liegt als
+`schrift/overpass.woff2` im Projekt, **SIL Open Font License 1.1**.
+<https://github.com/RedHatOfficial/Overpass>
+
+Der Lizenztext steht daneben in `schrift/OFL.txt` und muss dort bleiben.
+
+Der Prüfungstrainer lädt zusätzlich Manrope und Source Sans 3 von Google
+Fonts, ebenfalls **SIL Open Font License 1.1**.
 
 ## React
 

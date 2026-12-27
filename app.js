@@ -1,35 +1,168 @@
 "use strict";
 /* ── Erscheinungsbild ──────────────────────────────────────
-   Farben sind für helles Papier gewählt. Auf dunklem Grund
-   werden sie aufgehellt, sonst sind sie als Text unlesbar. */
+   "Bergkamm": oben der Himmel, darunter die Karte, und die Karte selbst
+   wächst als Kamm in den Himmel hinein. Jeder Tag ist ein Berg, so hoch
+   wie seine geplanten Stunden.
+
+   Farben kommen aus gespeicherten Kategorien, aus Google und aus der
+   Palette - auch in Tönen, die auf dem jeweiligen Grund niemand lesen
+   kann. Deshalb wird keine davon roh gezeichnet: lift() macht sie als
+   Schrift lesbar, satt() als Fläche unter weißer Schrift, blockTon()
+   als Termin im Raster. */
 let DARK = true;
 
+/* Gerechnet wird in OKLCH: Nur dort heißt gleiche Helligkeit auch fürs
+   Auge gleich hell. In RGB wäre ein Gelb mit denselben Zahlen viel
+   heller als ein Blau, und jede Kategorie bräuchte ihren Sonderfall. */
+const lichtAn = (v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+const lichtAus = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+function hexLicht(hex) {
+    const n = parseInt(hex.slice(1, 7), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => lichtAn(v / 255));
+}
+function leuchtdichte(hex) {
+    const c = hexLicht(hex);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+function kontrast(a, b) {
+    const x = leuchtdichte(a), y = leuchtdichte(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+function inOklch(hex) {
+    const c = hexLicht(hex), r = c[0], g = c[1], b = c[2];
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+    const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, Math.hypot(A, B), Math.atan2(B, A)];
+}
+/* Zurück nach Hex. Was der Bildschirm nicht zeigen kann, verliert so
+   lange Sättigung, bis es geht - Farbton und Helligkeit bleiben. */
+function ausOklch(L, C, h) {
+    for (let c = Math.max(0, C); ; c = Math.max(0, c - 0.004)) {
+        const A = c * Math.cos(h), B = c * Math.sin(h);
+        const l = Math.pow(L + 0.3963377774 * A + 0.2158037573 * B, 3);
+        const m = Math.pow(L - 0.1055613458 * A - 0.0638541728 * B, 3);
+        const s = Math.pow(L - 0.0894841775 * A - 1.291485548 * B, 3);
+        const rgb = [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+        ];
+        if (c === 0 || rgb.every((v) => v > -0.0005 && v < 1.0005))
+            return "#" + rgb.map((v) => ("0" + Math.round(lichtAus(Math.max(0, Math.min(1, v))) * 255).toString(16)).slice(-2)).join("");
+    }
+}
+const istHex = (hex) => typeof hex === "string" && /^#[0-9a-f]{6}/i.test(hex);
+/* So wenig wie möglich verschieben, bis der Kontrast reicht */
+function lesbarAuf(hex, grund, ziel) {
+    if (kontrast(hex, grund) >= ziel)
+        return hex;
+    const f = inOklch(hex), abdunkeln = leuchtdichte(grund) > 0.18;
+    let gut = abdunkeln ? 0 : 1, schlecht = f[0];
+    for (let i = 0; i < 12; i++) {
+        const mitte = (gut + schlecht) / 2;
+        if (kontrast(ausOklch(mitte, f[1], f[2]), grund) >= ziel)
+            gut = mitte;
+        else
+            schlecht = mitte;
+    }
+    return ausOklch(gut, f[1], f[2]);
+}
+function mischen(a, b, anteil) {
+    const x = parseInt(a.slice(1, 7), 16), y = parseInt(b.slice(1, 7), 16);
+    return "#" + [16, 8, 0].map((v) => {
+        const p = (x >> v) & 255, q = (y >> v) & 255;
+        return ("0" + Math.round(p + (q - p) * anteil).toString(16)).slice(-2);
+    }).join("");
+}
+/* Dieselben paar Farben werden bei jedem Zeichnen hundertfach gebraucht */
+const farbSpeicher = {};
+function einmal(art, hex, rechnen) {
+    const k = art + (DARK ? "d" : "h") + hex.toLowerCase();
+    return farbSpeicher[k] || (farbSpeicher[k] = rechnen());
+}
+const kartenTon = () => (DARK ? "#1A2B3E" : "#FFFFFF");
+/* Die Grundfarben von früher, so wie sie in gespeicherten Kategorien
+   stehen: einmal wie gedacht und einmal in der aufgehellten Fassung, die
+   beim ersten Ändern einer Kategorie mitgesichert wurde. Umgerechnet
+   wird nur beim Zeichnen - was gespeichert ist, bleibt, wie es ist. */
+const FRUEHER = {
+    "#2b4b8f": "#2B6296", "#8497be": "#2B6296",
+    "#5b3fa0": "#5F4F9C", "#a090c8": "#5F4F9C",
+    "#8a4e1c": "#80541F", "#bb987b": "#80541F",
+    "#1e6e5a": "#2B6C44", "#7dab9f": "#2B6C44",
+    "#a03a5e": "#8D3B48", "#c88da2": "#8D3B48",
+    "#12657f": "#246A70", "#76a6b5": "#246A70",
+    "#6f7a72": "#5F7388",
+};
+const grundton = (hex) => FRUEHER[hex.toLowerCase()] || hex;
+/* Nachts liegen Fenster eine Stufe heller als die Karte dahinter -
+   farbige Schrift muss auf beiden zu lesen sein */
+const schriftGrund = () => (DARK ? "#23384F" : "#FFFFFF");
+
+/* Als Schrift oder dünne Linie auf der Karte. Nachts wird aufgehellt,
+   tags abgedunkelt - vorher nur das Erste, und eine einmal aufgehellte
+   Farbe stand am Tag als blasser Titel auf Weiß. */
 function lift(hex) {
-    if (!DARK || typeof hex !== "string" || hex.charAt(0) !== "#" || hex.length < 7) return hex;
-    const n = parseInt(hex.slice(1), 16);
-    let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    if (lum > 0.62) return hex;
-    const f = 0.42;
-    r = Math.round(r + (255 - r) * f);
-    g = Math.round(g + (255 - g) * f);
-    b = Math.round(b + (255 - b) * f);
-    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+    return istHex(hex) ? einmal("schrift", hex, () => lesbarAuf(grundton(hex), schriftGrund(), 5.4)) : hex;
+}
+/* Als Fläche, auf der weiße Schrift steht. Nachts so hell, wie die
+   weiße Schrift es erlaubt, sonst versänke der Knopf in der Karte. */
+function satt(hex) {
+    if (!istHex(hex))
+        return hex;
+    return einmal("satt", hex, () => {
+        const f = inOklch(grundton(hex));
+        return lesbarAuf(DARK ? ausOklch(0.62, f[1], f[2]) : grundton(hex), "#FFFFFF", 4.7);
+    });
+}
+/* Ein Termin im Raster. Tags helle Fläche mit dunkler Schrift, nachts
+   umgekehrt - und zwar aus jeder Farbe, die daherkommt: Übernommen wird
+   der Farbton, die Helligkeit gehört dem Raster. So passen Kategorien,
+   eigene Farben und die aus Google von selbst zusammen. */
+function blockTon(hex) {
+    const roh = istHex(hex) ? hex : "#5F7388";
+    return einmal("block", roh, () => {
+        const f = inOklch(grundton(roh));
+        const grad = ((f[2] * 180) / Math.PI + 360) % 360;
+        /* Ein Grau bleibt grau, statt einen Farbstich zu bekommen */
+        const bunt = Math.min(1, f[1] / 0.05);
+        /* Gelb und Orange wirken bei gleicher Sättigung matter */
+        const warm = grad > 45 && grad < 115 ? 1.25 : 1;
+        /* Ein Rest der eigenen Helligkeit bleibt, damit zwei Töne
+           derselben Farbe auseinanderzuhalten sind */
+        const eigen = Math.max(-0.035, Math.min(0.04, (f[0] - 0.475) * 0.32));
+        const flaeche = DARK
+            ? ausOklch(0.48 + eigen, (0.035 + 0.62 * Math.min(f[1], 0.16)) * bunt, f[2])
+            : ausOklch(0.84 + eigen, (0.043 + 0.24 * Math.min(f[1], 0.17)) * bunt * warm, f[2]);
+        return {
+            flaeche: flaeche,
+            schrift: DARK ? "#FFFFFF" : "#132A42",
+            /* Erledigt tritt zurück, bleibt aber in seiner Farbe. Der
+               feine Rand hält ihn auch auf der getönten Spalte von heute
+               als Kästchen zusammen. */
+            fertig: mischen(flaeche, kartenTon(), DARK ? 0.74 : 0.72),
+            fertigRand: mischen(flaeche, kartenTon(), DARK ? 0.48 : 0.42),
+            fertigSchrift: DARK ? "#B3C5D7" : "#4B6076",
+        };
+    });
 }
 
 /* Flächen: heller Grund braucht andere Grautöne als dunkler */
 function surf(hell, dunkel) { return DARK ? dunkel : hell; }
 
-/* Die Hausfarbe der App - sie trägt "heute", den Fokusring und den
-   aktiven Reiter. Hell ein tiefes Korallrot: der Grundton selbst wäre
-   auf der weißen Karte zu blass. Nachts umgekehrt die hellere Koralle.
+/* Die Hausfarbe der App: das Rot der Wegmarken. Sie heißt immer "hier
+   bist du" - der Punkt am Berg, die Jetzt-Linie, der heutige Tag - und
+   steht deshalb sonst nirgends.
    Eine Funktion, keine Konstante: DARK wechselt zur Laufzeit, eine
    einmal berechnete Konstante bliebe auf dem Startwert stehen. */
-function akzent() { return DARK ? "#F0907A" : "#C4523D"; }
+function akzent() { return DARK ? "#F0525A" : "#D6242C"; }
 
 
 /* ── Icons: lucide-Pfade, lokal eingebettet ── */
-const ICONS = { "ChevronLeft": "<path d=\"m15 18-6-6 6-6\"/>", "ChevronRight": "<path d=\"m9 18 6-6-6-6\"/>", "Plus": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>", "Check": "<path d=\"M20 6 9 17l-5-5\"/>", "X": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>", "ArrowRight": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>", "Trash2": "<path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/>", "RefreshCw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>", "Calendar": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M8 2v4\"/><path d=\"M3 10h18\"/>", "List": "<path d=\"M8 6h13\"/><path d=\"M8 12h13\"/><path d=\"M8 18h13\"/><path d=\"M3 6h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 18h.01\"/>", "Repeat": "<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/><path d=\"m7 22-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>", "UploadCloud": "<path d=\"M12 13v8\"/><path d=\"M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24\"/><path d=\"m8 17 4-4 4 4\"/>", "AlertCircle": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 8v4\"/><path d=\"M12 16h.01\"/>", "LayoutGrid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\"/>", "Target": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"12\" r=\"6\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>", "Undo2": "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>", "Moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>", "Sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/>", "Timer": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2\"/><path d=\"M9 2h6\"/>", "Flame": "<path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/>" };
+const ICONS = { "ChevronLeft": "<path d=\"m15 18-6-6 6-6\"/>", "ChevronRight": "<path d=\"m9 18 6-6-6-6\"/>", "Plus": "<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>", "Check": "<path d=\"M20 6 9 17l-5-5\"/>", "X": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>", "ArrowRight": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>", "Trash2": "<path d=\"M3 6h18\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/><path d=\"M10 11v6\"/><path d=\"M14 11v6\"/>", "RefreshCw": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>", "Calendar": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M8 2v4\"/><path d=\"M3 10h18\"/>", "List": "<path d=\"M8 6h13\"/><path d=\"M8 12h13\"/><path d=\"M8 18h13\"/><path d=\"M3 6h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 18h.01\"/>", "Repeat": "<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/><path d=\"m7 22-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>", "UploadCloud": "<path d=\"M12 13v8\"/><path d=\"M4 14.9A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.24\"/><path d=\"m8 17 4-4 4 4\"/>", "AlertCircle": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 8v4\"/><path d=\"M12 16h.01\"/>", "LayoutGrid": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\"/><rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\"/>", "Target": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"12\" r=\"6\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>", "Undo2": "<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>", "Moon": "<path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/>", "Sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/>", "Hoehe": "<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>", "Timer": "<circle cx=\"12\" cy=\"13\" r=\"8\"/><path d=\"M12 9v4l2 2\"/><path d=\"M9 2h6\"/>", "Flame": "<path d=\"M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z\"/>" };
 function mkIcon(name) {
     return function Icon(props) {
         const p = props || {};
@@ -58,6 +191,7 @@ const AlertCircle = mkIcon("AlertCircle");
 const LayoutGrid = mkIcon("LayoutGrid");
 const Target = mkIcon("Target");
 const Flame = mkIcon("Flame");
+const Hoehe = mkIcon("Hoehe");
 /* Lupe für die Suche - nachgetragen, damit die lange Icon-Zeile oben
    nicht angefasst werden muss */
 ICONS.Search = "<circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/>";
@@ -89,18 +223,20 @@ const Sun = mkIcon("Sun");
 const { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } = React;
 /* ────────────────────────────────────────────────────────────
    Design-Tokens
-   Kalk & Tinte: kühles Kalkgrau-Papier, Tannentinte, Kategorie-
-   farben tragen die Information. Zeiten immer in Mono (Messwert-
-   Logik), Titel in Space Grotesk.
+   Die Kategoriefarben tragen die Information. Hier stehen die reinen
+   Grundtöne; wie sie im Raster, als Schrift oder als Knopf aussehen,
+   rechnen blockTon(), lift() und satt() je nach Erscheinungsbild aus.
 ──────────────────────────────────────────────────────────── */
 const DEFAULT_CATS = {
-    uni: { label: "Uni", color: lift("#2B4B8F") },
-    fokus: { label: "Lernen", color: lift("#5B3FA0") },
-    arbeit: { label: "Arbeit", color: lift("#8A4E1C") },
-    training: { label: "Training", color: lift("#1E6E5A") },
-    privat: { label: "Privat", color: lift("#A03A5E") },
-    glaube: { label: "Glauben", color: lift("#12657F") },
+    uni: { label: "Uni", color: "#2B6296" },
+    fokus: { label: "Lernen", color: "#5F4F9C" },
+    arbeit: { label: "Arbeit", color: "#80541F" },
+    training: { label: "Training", color: "#2B6C44" },
+    privat: { label: "Privat", color: "#8D3B48" },
+    glaube: { label: "Glauben", color: "#246A70" },
 };
+/* Farbe einer Kategorie, auch wenn es sie nicht mehr gibt */
+const katFarbe = (k) => (CATS[k] && CATS[k].color) || "#6F7A72";
 /* Wird beim Laden aus den gespeicherten Daten befüllt */
 let CATS = { ...DEFAULT_CATS };
 let CAT_KEYS = Object.keys(CATS);
@@ -110,9 +246,9 @@ function applyCats(custom) {
 }
 /* Farbpalette zur Auswahl */
 const PALETTE = [
-    "#2B4B8F", "#3F51B5", "#5B3FA0", "#7A3F9E", "#A03A5E", "#C2185B",
-    "#B3261E", "#D14343", "#C2410C", "#8A4E1C", "#A8761A", "#8C7211",
-    "#5E7A1E", "#3F8A1E", "#1E6E5A", "#0F7A6C", "#12657F", "#0B6E8F",
+    "#2B6296", "#3F51B5", "#5F4F9C", "#7A3F9E", "#8D3B48", "#C2185B",
+    "#B3261E", "#D14343", "#C2410C", "#80541F", "#A8761A", "#8C7211",
+    "#5E7A1E", "#3F8A1E", "#2B6C44", "#0F7A6C", "#246A70", "#0B6E8F",
     "#546E7A", "#5D4037", "#6D4C6E", "#37474F", "#7A5C3E", "#4A5D23",
 ];
 const DAY_START = 6; // 06:00
@@ -434,7 +570,7 @@ function datumLang(schluessel) {
     const d = new Date(teile[0], teile[1] - 1, teile[2]);
     return `${WOCHENTAGE_LANG[d.getDay()]}, ${teile[2]}. ${MONATE_LANG[teile[1] - 1]} ${teile[0]}`;
 }
-const APP_VERSION = "2026-08-15b · To-dos und Termine verbunden";
+const APP_VERSION = "2026-12-27 · Bergkamm";
 const STORE_KEY = "planner:v1";
 const TIMER_KEY = "planer:timer";
 const FOCUS_MIN = 25;
@@ -1248,8 +1384,8 @@ function gcBrauchtWeiterleitung() {
 }
 /* ── Stille Verlängerung ────────────────────────────────────
    Googles Zugang gilt genau eine Stunde. Wer die App am nächsten Tag
-   aufmachte, stand deshalb jedes Mal vor "Abgleich schläft — zum
-   Anmelden antippen". Dabei würde Google den Zugang ohne jede
+   aufmachte, stand deshalb jedes Mal vor "Abgleich schläft —
+   antippen". Dabei würde Google den Zugang ohne jede
    Rückfrage erneuern: Die Erlaubnis liegt vor, das Konto ist bekannt,
    die Google-Sitzung im Gerät besteht weiter. Genau dafür gibt es
    prompt=none — die Seite geht zu Google und ist mit einem frischen
@@ -4353,33 +4489,6 @@ function PlannerApp() {
        und Projekte stehen darunter und sind einen Daumen weit entfernt,
        das Raster dagegen ist der Grund, warum man die Seite aufmacht. */
     const gridMaxH = Math.round(Math.max(320, viewH * 0.72));
-    /* Ansicht (Tag/5 Tage/Woche) und Rasterhöhe. Einmal geschrieben,
-       zweimal eingesetzt: am großen Schirm oben in der Kopfzeile, am
-       Handy in einer schmalen Zeile über dem Raster. Welche der beiden
-       Stellen sichtbar ist, entscheidet das Stylesheet. */
-    const rasterWerkzeuge = React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "flex", style: {
-                gap: 2, padding: 2, borderRadius: 999,
-                background: hexA(surf("#191D1A", "#000000"), .07),
-                border: "1px solid var(--line)",
-            } },
-            [[1, "Tag"], viewW < 600 ? [3, "3 Tage"] : [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => React.createElement("button", {
-                key: k, onClick: () => setCols(k), className: "mono",
-                style: {
-                    cursor: "pointer", border: "none", borderRadius: 999,
-                    padding: "4px 10px", fontSize: 10,
-                    fontWeight: cols === k ? 600 : 400,
-                    background: cols === k ? "var(--card)" : "transparent",
-                    color: cols === k ? "var(--ink)" : "var(--muted)",
-                    boxShadow: cols === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
-                    transition: "background .18s ease, color .18s ease",
-                },
-            }, lbl))),
-        React.createElement("button", {
-            onClick: () => setZoom(zoom === "klein" ? "normal" : zoom === "normal" ? "gross" : "klein"),
-            className: "pl-btn px-2 py-1.5 rounded mono", style: { fontSize: 10 },
-            title: "Höhe des Rasters umschalten",
-        }, zoom === "klein" ? "eng" : zoom === "normal" ? "normal" : "groß"));
     /* Laden */
     useEffect(() => {
         (async () => {
@@ -5259,7 +5368,34 @@ function PlannerApp() {
         ...external.filter((b) => b.day === key && !eigeneGcalIds[b.gcalRawId])
             .map((b) => mitKurs(b, state.kurse)),
     ].sort((a, b) => a.start - b.start), [state.blocks, external, eigeneGcalIds, state.kurse]);
-    const plannedMinutes = useCallback((key) => blocksFor(key).reduce((s, b) => s + b.dur, 0), [blocksFor]);
+    /* Was an jedem Tag der Woche ansteht - daraus werden die Berge, der
+       Punkt am Hang und der Satz darüber */
+    const laeufe = useMemo(() => {
+        const jetzt = now.getHours() * 60 + now.getMinutes(), map = {};
+        for (const d of days) {
+            const k = dayKey(d);
+            map[k] = tagesLauf(blocksFor(k), k < todayKey ? 1440 : k > todayKey ? -1 : jetzt);
+        }
+        return map;
+    }, [days, blocksFor, now, todayKey]);
+    /* Eben Eingetragenes bestätigt der Satz ganz kurz, sobald das
+       Fenster zugeht: Dann sieht man wieder die Karte, um die es geht. */
+    const neuRef = useRef(null);
+    const [bestaetigt, setBestaetigt] = useState("");
+    useEffect(() => {
+        if (detailId || editor || !neuRef.current)
+            return;
+        const b = state.blocks.find((x) => x.id === neuRef.current);
+        neuRef.current = null;
+        if (b && b.title)
+            setBestaetigt((b.title + " ist auf der Karte.").length <= SATZ_MAX ? b.title + " ist auf der Karte." : "Ist auf der Karte.");
+    }, [detailId, editor]);
+    useEffect(() => {
+        if (!bestaetigt)
+            return;
+        const t = setTimeout(() => setBestaetigt(""), 4500);
+        return () => clearTimeout(t);
+    }, [bestaetigt]);
     /* Wecker für die Termine von heute stellen. Steht hier, weil es
        blocksFor braucht. Wird neu gestellt, sobald die App wieder sichtbar
        wird: im Hintergrund bremsen Browser die Zeitgeber aus, danach
@@ -5404,8 +5540,10 @@ function PlannerApp() {
         /* Von Hand angelegt will man den Termin gleich ausfüllen. Legt ihn
            dagegen der Assistent an, schöbe sich das Detailfenster über das
            Gespräch - und bei mehreren Terminen gleich mehrfach. */
-        if (!patch.stillAnlegen)
+        if (!patch.stillAnlegen) {
+            neuRef.current = b.id;
             setDetailId(b.id);
+        }
         return b;
     };
     /* patch darf eine Funktion sein, die den aktuellen Block bekommt. Nur so
@@ -5797,7 +5935,7 @@ function PlannerApp() {
             /* Ging es nicht still, bleibt es beim deutlichen Hinweis:
                Stillschweigend nichts mehr hochzuladen hieße, dass alles
                Eingetragene unbemerkt auf dem Gerät liegen bleibt. */
-            setCloud({ state: "schlaeft", msg: "Abgleich schläft — zum Anmelden antippen" });
+            setCloud({ state: "schlaeft", msg: "Abgleich schläft — antippen" });
             return;
         }
         const zurueckVonAnmeldung = gcAbsichtNachRueckkehr === "sync";
@@ -5836,7 +5974,7 @@ function PlannerApp() {
                 cloudRef.current.armed = false;
                 setCloud((c) => (c && c.state === "schlaeft"
                     ? c
-                    : { state: "schlaeft", msg: "Abgleich schläft — zum Anmelden antippen" }));
+                    : { state: "schlaeft", msg: "Abgleich schläft — antippen" }));
                 return;
             }
             /* Zugang wieder gültig: Hochladen scharf schalten, damit auch das
@@ -5872,6 +6010,13 @@ function PlannerApp() {
         setDetailId(null);
         setManualPick({ ...item, est: item.est || 60 });
         goView("woche");
+        /* Am Handy stehen die To-dos unter dem Raster, Dauer und Hinweis
+           aber darüber - ohne das hier sähe der Tipper wirkungslos aus. */
+        setTimeout(() => {
+            const el = document.querySelector(".pl-legen");
+            if (el && el.getBoundingClientRect().top < 0)
+                window.scrollTo({ top: 0, behavior: "smooth" });
+        }, 60);
     };
     /* ── Training ───────────────────────────────────────── */
     const trainingNow = state.training || initTraining();
@@ -6113,6 +6258,24 @@ function PlannerApp() {
         persist((prev) => ({ ...prev, theme: dark ? "light" : "dark" }));
         buzz(8);
     };
+    /* Statusleiste und der Grund, der beim Überziehen hinter der App
+       vorschaut, gehören zum Himmel. Gemerkt wird die Farbe für den
+       nächsten Start: Der Startschirm steht, bevor diese Datei hier
+       geladen ist, und wüsste sonst nicht, ob es Tag oder Nacht ist. */
+    useEffect(() => {
+        if (typeof document === "undefined" || !loaded)
+            return;
+        const himmel = dark ? "#0E1B2A" : "#1F5A93";
+        document.documentElement.style.background = himmel;
+        document.body.style.background = himmel;
+        const m = document.querySelector('meta[name="theme-color"]');
+        if (m)
+            m.setAttribute("content", himmel);
+        try {
+            window.localStorage.setItem("planer-himmel", himmel);
+        }
+        catch (e) { /* kein Speicher - dann eben in der Grundfarbe */ }
+    }, [dark, loaded]);
 
     const catsNow = state.cats || DEFAULT_CATS;
     const saveCats = (next) => {
@@ -6158,55 +6321,70 @@ function PlannerApp() {
         }));
     };
     /* ── Render ── */
-    const weekLabel = `${weekStart.getDate()}.${pad(weekStart.getMonth() + 1)}. – ${addDays(weekStart, 6).getDate()}.${pad(addDays(weekStart, 6).getMonth() + 1)}.`;
     /* Welchen Tag hakt das Routinenband ab */
     const routinenZielTag = abhakTag(selectedDay, weekStart, todayKey);
     if (!loaded) {
         return (React.createElement("div", { className: "pl-root flex items-center justify-center", style: { minHeight: "100vh" } },
-            React.createElement("span", { className: "mono text-sm pl-muted" }, "Plan wird geladen\u2026")));
+            React.createElement("span", { className: "text-sm" }, "Plan wird geladen\u2026")));
     }
+    const satz = view !== "woche" ? "" : bestaetigt
+        || bergSatz({ laeufe: laeufe, days: days, visibleDays: visibleDays, todayKey: todayKey, selectedDay: selectedDay });
     return (React.createElement("div", { className: "pl-root" + (dark ? " pl-dark" : "") },
         React.createElement("style", null, `
-        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
         .pl-root{
-          /* "Koralle & Karte": der Grund ist warm und farbig, der Inhalt
-             liegt als weisse Karte darauf. Frueher war beides fast gleich
-             hell - dadurch verschwamm alles zu einer Flaeche. Jetzt traegt
-             der Grund die Stimmung, die Karte die Information. */
-          --paper:#EFA99D; --card:#FFFFFF; --ink:#241A17; --muted:#6B4B44;
-          --line:#E4D7D3; --line-soft:#F1E8E5;
-          --hover:#FAF4F2; --stripe:rgba(255,255,255,.55);
-          /* Akzent fuer alles, was die App selbst ist (heute, Fokus,
-             aktiver Reiter). Dunkler als der Grund, damit er auf Weiss
-             lesbar bleibt - der Grundton selbst waere dort zu blass. */
-          --akzent:#C4523D;
+          /* "Bergkamm": Oben ist Himmel, darunter liegt Schnee, und die
+             Karte mit dem Raster wächst als Kamm in den Himmel hinein.
+             Der Himmel trägt die Stimmung und alles, was die App sagt;
+             die Karte trägt die Information. */
+          --himmel:#1F5A93; --himmel-ink:#FFFFFF; --himmel-leise:#CFE2F4; --himmel-warn:#FFD6D3;
+          --fern:#417DB6; --ferner:#2A68A3; --fels:#E1EBF5;
+          --paper:#E9F0F7; --card:#FFFFFF; --feld:#ECF2F8; --ink:#132A42; --muted:#53677C;
+          --line:#D0DDE9; --line-soft:#E3EAF1;
+          --hover:#F4F8FC;
+          /* Das Rot der Wegmarken, siehe akzent(): nur für "hier bist du" */
+          --akzent:#D6242C;
+          /* Fokusrahmen: blau, weil ein roter nach Fehler aussieht */
+          --fokus:#1F5A93;
+          --wahl:#FFFFFF; --wahl-ink:#132A42;
+          --leiste:rgba(255,255,255,.95);
+          --schleier:rgba(11,26,42,.44);
           /* Weiche Kurve fuer alle Uebergaenge - laesst Bewegung ausrollen
              statt abrupt zu stoppen */
           --weich:cubic-bezier(.22,.8,.28,1);
-          /* Tiefe kommt ueber Schatten statt ueber harte Kanten. Auf dem
-             farbigen Grund muss der Schatten warm sein, ein neutralgrauer
-             saehe darauf schmutzig aus. */
-          --schein:0 1px 2px rgba(92,36,26,.06), 0 4px 14px -4px rgba(92,36,26,.13);
-          --schein-hoch:0 2px 5px rgba(92,36,26,.08), 0 10px 26px -8px rgba(92,36,26,.20);
-          --schein-sheet:0 2px 8px rgba(92,36,26,.10), 0 30px 60px -18px rgba(92,36,26,.38);
+          /* Tiefe kommt ueber Schatten statt ueber harte Kanten. Der
+             Schatten hat den Ton der Schrift, ein neutralgrauer saehe
+             auf dem blaeulichen Schnee schmutzig aus. */
+          --schein:0 1px 2px rgba(19,42,66,.05), 0 4px 14px -5px rgba(19,42,66,.12);
+          --schein-hoch:0 2px 5px rgba(19,42,66,.07), 0 10px 26px -8px rgba(19,42,66,.20);
+          --schein-sheet:0 2px 8px rgba(19,42,66,.10), 0 30px 60px -18px rgba(19,42,66,.40);
           background:var(--paper); color:var(--ink); min-height:100vh;
-          font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;
+          font-family:'Overpass',ui-sans-serif,system-ui,sans-serif;font-weight:500;
           -webkit-font-smoothing:antialiased;
         }
         .pl-root *{box-sizing:border-box;}
-        .mono{font-family:'IBM Plex Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;}
+        /* Zeiten und Zahlen: gleich breite Ziffern, damit nichts zappelt,
+           wenn eine Uhr weiterspringt. Eine eigene Schreibmaschinen-
+           schrift braucht es dafür nicht mehr. */
+        .mono{font-variant-numeric:tabular-nums;}
+        .pl-root .font-medium{font-weight:600;}
+        .pl-root .font-semibold{font-weight:700;}
+        /* Die kleinen Überschriften stehen in normaler Schreibung: In
+           Versalien las man sie Buchstabe für Buchstabe. */
+        .pl-root .uppercase{text-transform:none;}
+        .pl-root .tracking-widest{letter-spacing:0;}
         .pl-muted{color:var(--muted);}
         /* Flaechen tragen eine zarte Kante plus weichen Schein - die harte
            1px-Linie allein wirkte kantig */
         .pl-card{background:var(--card);border:1px solid var(--line-soft);
           border-radius:14px;box-shadow:var(--schein);}
         .pl-hair{border-color:var(--line-soft);}
-        /* Das Raster ist jetzt die Karte, die auf dem farbigen Grund liegt -
-           deshalb Schlagschatten und runde Ecken. Frueher, als der Grund
-           fast weiss war, waere das ein Zettel auf einem Zettel gewesen;
-           auf Koralle ist die Karte genau das, was sie sein soll. */
-        .pl-raster{background:var(--card);border:1px solid var(--line-soft);
-          border-radius:16px;box-shadow:var(--schein);overflow:clip;}
+        /* Das Raster ist die Karte, aus der die Berge wachsen. Oben hat sie
+           deshalb keinen Rand und keine Ecken - dort ist sie der Kamm. Am
+           Handy geht sie ganz an den Rand: Jeder Pixel Breite ist einer
+           mehr fuer die Titel. */
+        .pl-raster{overflow:clip;}
+        .pl-rasterkarte{background:var(--card);}
+        @media(min-width:1024px){.pl-raster{border-radius:0 0 16px 16px;}}
         .pl-btn{border:1px solid var(--line);background:var(--card);color:var(--ink);
           transition:background .2s var(--weich),border-color .2s var(--weich),
             box-shadow .2s var(--weich),transform .2s var(--weich);}
@@ -6218,31 +6396,38 @@ function PlannerApp() {
         }
         .pl-btn:active{transform:translateY(0);box-shadow:var(--schein);}
         .pl-dark{
-          /* Nachts kippt die Koralle ins Dunkle, statt dass Weiss zu
-             Schwarz wird: derselbe warme Ton, nur erloschen. Ein neutrales
-             Grau daneben saehe aus wie eine andere App. */
-          --paper:#1C1513; --card:#271D1A; --ink:#F3E6E2; --muted:#B08F88;
-          --line:#45302B; --line-soft:#352723;
-          --hover:#33251F; --stripe:rgba(255,255,255,.09);
-          /* Nachts traegt der Akzent, was tags der Grund tat */
-          --akzent:#F0907A;
-          --schein:0 1px 2px rgba(0,0,0,.30), 0 3px 10px -3px rgba(0,0,0,.40);
+          /* Nachts steht derselbe Berg im Dunkeln: Himmel fast schwarzblau,
+             die Karte davor eine Stufe heller. */
+          --himmel:#0E1B2A; --himmel-ink:#EEF5FC; --himmel-leise:#A3B8CD; --himmel-warn:#FF9298;
+          --fern:#17334E; --ferner:#122639; --fels:#223850;
+          --paper:#13212F; --card:#1A2B3E; --feld:#27405A; --ink:#EEF5FC; --muted:#A3B8CD;
+          --line:#374D64; --line-soft:#2A3E54;
+          --hover:#223649;
+          --akzent:#F0525A;
+          --fokus:#7FB6EA;
+          --wahl:#27405A; --wahl-ink:#EEF5FC;
+          --leiste:rgba(22,37,54,.95);
+          --schleier:rgba(4,10,17,.58);
+          --schein:0 1px 2px rgba(0,0,0,.25), 0 3px 10px -4px rgba(0,0,0,.35);
           --schein-hoch:0 2px 4px rgba(0,0,0,.35), 0 8px 20px -6px rgba(0,0,0,.50);
           --schein-sheet:0 2px 6px rgba(0,0,0,.40), 0 28px 56px -18px rgba(0,0,0,.65);
           color-scheme:dark;
         }
         .pl-dark input,.pl-dark textarea{color:var(--ink);}
         .pl-dark input::placeholder,.pl-dark textarea::placeholder{color:var(--muted);}
-        .pl-btn:focus-visible,.pl-tap:focus-visible{outline:2px solid var(--akzent);outline-offset:2px;}
+        .pl-btn:focus-visible,.pl-tap:focus-visible{outline:2px solid var(--fokus);outline-offset:2px;}
         .pl-slot{transition:background .18s var(--weich);}
-        .pl-slot:hover{background:rgba(196,82,61,.08);}
-        .pl-arm .pl-slot:hover{background:rgba(30,110,90,.14);}
-        .pl-block{border-radius:9px;overflow:hidden;text-align:left;width:100%;
+        /* Nur wo es wirklich ein Darüberfahren gibt: Am Handy bliebe die
+           Spalte nach dem Antippen sonst eingefärbt stehen */
+        @media(hover:hover){
+          .pl-slot:hover{background:rgba(65,125,182,.09);}
+          .pl-arm .pl-slot:hover{background:rgba(65,125,182,.2);}
+        }
+        .pl-block{border-radius:5px;overflow:hidden;text-align:left;width:100%;
           transition:filter .2s var(--weich),box-shadow .2s var(--weich);}
         @media (hover:hover){
           .pl-block:hover{filter:brightness(.97);box-shadow:var(--schein-hoch);}
         }
-        .pl-ext{background-image:repeating-linear-gradient(135deg,transparent 0 5px,var(--stripe) 5px 6px);}
         /* ── Scrollbalken ───────────────────────────────────────
            Eine graue Rinne mit Daumen ist ein Fenstergriff aus den
            Neunzigern: sie nimmt Breite weg, steht immer da und sagt
@@ -6283,21 +6468,169 @@ function PlannerApp() {
           background:linear-gradient(to bottom,var(--card) 10%,transparent);}
         .pl-kante-unten{bottom:0;
           background:linear-gradient(to top,var(--card) 10%,transparent);}
-        /* Am Handy scrollt die Seite statt des Rasters - dann soll
-           wenigstens die Tageszeile oben stehen bleiben, sonst weiß man
-           am Abend nicht mehr, welche Spalte welcher Tag ist. Deshalb
-           auch clip statt hidden am Rahmen: hidden macht aus ihm ein
-           eigenes Scrollfeld, und darin klebt nichts mehr. */
-        @media(max-width:1023px){
-          .pl-tagkopf{position:sticky;top:0;z-index:14;background:var(--card);}
+        /* ── Am Himmel ──────────────────────────────────────────
+           Hier steht, was die App sagt und womit man blättert. Knöpfe
+           haben oben keinen Kasten: Acht weiße Plättchen nebeneinander
+           waren lauter als der Kalender darunter. Nur das Plus ist
+           gefüllt, weil es das ist, wofür man herkommt. */
+        .pl-himmel{background:var(--himmel);color:var(--himmel-ink);
+          padding-top:env(safe-area-inset-top);}
+        .pl-wolke{display:inline-flex;align-items:center;justify-content:center;gap:7px;
+          flex-shrink:0;min-width:42px;min-height:42px;padding:0 11px;border-radius:999px;
+          color:var(--himmel-leise);font-size:14px;font-weight:600;white-space:nowrap;
+          transition:background .2s var(--weich),color .2s var(--weich);}
+        .pl-wolke:disabled{opacity:.45;cursor:default;}
+        @media(hover:hover){.pl-wolke:not(:disabled):hover{background:rgba(255,255,255,.13);color:var(--himmel-ink);}}
+        .pl-wolke:focus-visible,.pl-wahl button:focus-visible,.pl-kettentag:focus-visible,
+        .pl-plus:focus-visible{outline:2px solid var(--himmel-ink);outline-offset:-3px;}
+        .pl-plus:focus-visible{outline-offset:2px;}
+        .pl-plus{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;
+          width:44px;height:44px;border-radius:999px;background:var(--himmel-ink);color:#132A42;
+          font-size:14.5px;font-weight:700;transition:transform .2s var(--weich);}
+        .pl-plus:active{transform:scale(.95);}
+        /* Der eine Satz, der sagt, wo man steht. Die Schrift folgt der
+           Breite des Schirms, damit er auf jedem Handy in eine Zeile passt. */
+        .pl-satz{font-weight:800;letter-spacing:-.01em;line-height:1.2;
+          font-size:clamp(20px,6.6vw,26px);
+          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+        .pl-obenzeile{display:flex;align-items:center;gap:2px;min-height:44px;padding:3px 8px 0 16px;}
+        .pl-obenzeile .pl-satz{display:none;}
+        .pl-stand{display:flex;align-items:center;gap:7px;flex:1;min-width:0;min-height:40px;
+          text-align:left;color:var(--himmel-leise);font-size:13px;}
+        .pl-stand.schlecht{color:var(--himmel-warn);}
+        /* Zwei Teile, eine Zeile hoch: Passt der Nachsatz nicht mehr,
+           rutscht er in die zweite Zeile und damit aus dem Bild. */
+        .pl-stand-text{display:flex;flex-wrap:wrap;min-width:0;height:1.35em;line-height:1.35;overflow:hidden;text-align:left;}
+        .pl-stand-text span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:pre;}
+        /* Am Handy drei Zeilen: Woche und Plus, der Satz, die Ansicht. Am
+           großen Schirm steht alles in einer, und der Satz rückt nach oben
+           neben den Abgleich - sonst fehlte dem Raster seine Höhe. */
+        .pl-kopf{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;
+          grid-template-areas:"nav nav plus" "satz satz satz" "wahl werk werk" "legen legen legen";padding:0 10px;}
+        .pl-kopf-nav{grid-area:nav;display:flex;align-items:center;min-width:0;}
+        .pl-kopf-nav .pl-wolke{min-width:38px;padding:0 9px;}
+        .pl-spanne{display:flex;align-items:baseline;gap:7px;min-width:0;white-space:nowrap;
+          font-size:15px;color:var(--himmel-leise);}
+        .pl-spanne b{font-size:16.5px;font-weight:800;color:var(--himmel-ink);}
+        .pl-kopf .pl-plus{grid-area:plus;justify-self:end;}
+        .pl-kopf .pl-satz{grid-area:satz;padding:3px 6px 0;}
+        .pl-kopf .pl-wahl{grid-area:wahl;}
+        .pl-kopf-werk{grid-area:werk;display:flex;justify-self:end;}
+        .pl-kopf-werk .pl-wolke{min-width:40px;padding:0 9px;}
+        .pl-legen{grid-area:legen;margin:4px 6px 10px;padding:12px 14px;border-radius:14px;
+          background:var(--card);color:var(--ink);display:flex;flex-direction:column;gap:10px;}
+        .pl-wahl{display:flex;}
+        .pl-wahl button{min-height:44px;padding:0 1px;}
+        .pl-wahl span{display:flex;align-items:center;height:32px;padding:0 13px;border-radius:999px;
+          color:var(--himmel-leise);font-size:14.5px;font-weight:600;white-space:nowrap;
+          transition:background .2s var(--weich),color .2s var(--weich);}
+        .pl-wahl button[aria-pressed=true] span{background:var(--wahl);color:var(--wahl-ink);font-weight:700;}
+        @media(max-width:359px){.pl-wahl span{padding:0 9px;font-size:13.5px;}}
+        @media(min-width:768px){
+          .pl-obenzeile{padding:6px 16px 0 24px;}
+          .pl-obenzeile .pl-satz{display:block;flex:1;min-width:0;font-size:25px;}
+          .pl-obenzeile .pl-satz + .pl-stand{flex:0 1 auto;padding:0 8px;}
+          .pl-kopf{display:flex;flex-wrap:wrap;padding:0 16px 0 15px;min-height:50px;}
+          .pl-kopf .pl-satz{display:none;}
+          .pl-kopf .pl-wahl{margin-left:10px;}
+          .pl-kopf-werk{margin-left:auto;margin-right:8px;}
+          .pl-kopf .pl-plus{width:auto;height:40px;padding:0 18px 0 13px;}
+          .pl-legen{flex:0 0 560px;margin-right:calc(100% - 572px);}
         }
+
+        /* ── Der Kamm ───────────────────────────────────────────
+           Kopfzeile des Rasters. Die weißen Berge gehören zur Karte und
+           sind so hoch wie die geplanten Stunden ihres Tages; dahinter
+           steht, blauer, die ganze Woche. Am Handy bleibt er beim
+           Scrollen oben stehen - sonst weiß man am Abend nicht mehr,
+           welche Spalte welcher Tag ist. Nur der leere Himmel darüber
+           rutscht hinaus (--weg). Deshalb auch clip statt hidden am
+           Rahmen: hidden macht aus ihm ein eigenes Scrollfeld, und
+           darin klebt nichts mehr. */
+        .pl-tagkopf{position:relative;--namen:27px;height:calc(var(--tal) + var(--namen));}
+        .pl-tagkopf::after{content:"";position:absolute;left:0;right:0;bottom:0;
+          height:calc(var(--namen) + .5px);background:var(--card);}
+        .pl-fernkamm{position:absolute;left:0;right:0;bottom:var(--namen);height:36px;overflow:hidden;
+          color:var(--fern);pointer-events:none;}
+        .pl-fernkamm svg{display:block;}
+        .pl-fernberge{position:absolute;left:0;right:0;bottom:var(--namen);display:grid;
+          grid-template-columns:repeat(7,1fr);align-items:end;color:var(--fern);
+          border-bottom:13px solid var(--fern);padding:0 4px;overflow:hidden;pointer-events:none;}
+        .pl-fernberge > span{position:relative;display:block;margin:0 -16%;
+          transition:height .55s var(--weich);}
+        .pl-kette{position:absolute;left:0;right:0;top:0;z-index:4;padding:0 4px;display:grid;
+          grid-template-columns:repeat(7,1fr);}
+        .pl-kettentag{height:46px;padding-top:1px;line-height:22px;align-self:start;
+          display:block;color:var(--himmel-leise);font-size:13px;font-weight:600;white-space:nowrap;}
+        .pl-kettentag.vorn{color:var(--himmel-ink);font-weight:800;}
+        .pl-gipfelzeile{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;}
+        .pl-gipfel{position:relative;display:block;height:calc(36px + var(--namen));padding:36px 0 0;}
+        .pl-berg{position:absolute;left:50%;bottom:var(--namen);
+          width:calc(100% + 1px);max-width:220px;transform:translateX(-50%);
+          transition:height .55s var(--weich);}
+        .pl-berg svg,.pl-fernberge svg{position:absolute;inset:0;width:100%;height:100%;
+          display:block;overflow:visible;}
+        .pl-wanderer{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;
+          background:var(--akzent);box-shadow:0 0 0 2px var(--card);
+          transition:left .7s var(--weich),top .7s var(--weich);}
+        .pl-wanderer.klein{width:9px;height:9px;margin:-4.5px 0 0 -4.5px;}
+        .pl-wanderer.fern{box-shadow:0 0 0 2px var(--himmel);}
+        .pl-tagname{position:relative;display:inline-block;line-height:var(--namen);
+          font-size:15.5px;font-weight:600;color:var(--ink);white-space:nowrap;}
+        .pl-tagname.heute{font-weight:800;}
+        .pl-tagname.gewaehlt::after{content:"";position:absolute;left:0;right:0;bottom:3px;
+          height:2px;border-radius:2px;background:var(--ink);}
+        .pl-tagname.eng{font-size:13px;}
+        .pl-gipfel:focus-visible{outline:2px solid var(--fokus);outline-offset:-2px;}
+        @media(max-width:1023px){
+          .pl-tagkopf{position:sticky;top:calc(-1 * var(--weg));z-index:22;background:var(--himmel);}
+        }
+        /* Himmel und fernster Kamm hinter Raster und Seitenspalte: am
+           großen Schirm über die ganze Breite, dort steht das Raster nur
+           links. Am Handy bringt die Kopfzeile ihren Himmel selbst mit,
+           weil sie beim Scrollen kleben bleibt. */
+        .pl-landschaft{position:relative;display:flex;flex-direction:column;gap:16px;}
+        .pl-landschaft > .pl-luft{display:none;}
+        .pl-unten{padding-left:16px;padding-right:16px;}
+        @media(min-width:768px){.pl-unten{padding-left:24px;padding-right:24px;}}
+        @media(min-width:1024px){
+          .pl-landschaft{flex-direction:row;padding:4px 24px 12px;}
+          .pl-landschaft > .pl-luft{display:block;position:absolute;left:0;right:0;top:0;
+            height:calc(var(--tal) + 4px);background:var(--himmel);overflow:hidden;--namen:0px;}
+          .pl-landschaft > *:not(.pl-luft){position:relative;}
+          .pl-tagkopf .pl-fernkamm{display:none;}
+          .pl-unten{padding-left:0;padding-right:0;}
+        }
+        @media(min-width:1024px){.pl-seite{padding-top:calc(var(--tal) + 14px);}}
+        /* Die anderen Bereiche haben denselben Himmel, nur niedriger */
+        .pl-horizont{position:relative;height:30px;overflow:hidden;color:var(--fern);}
+        .pl-horizont svg{position:absolute;left:0;bottom:0;display:block;}
         .pl-input{background:var(--card);border:1px solid var(--line);color:var(--ink);width:100%;
           transition:border-color .2s var(--weich),box-shadow .2s var(--weich);}
-        .pl-input:focus{outline:2px solid var(--akzent);outline-offset:-1px;}
+        .pl-input:focus{outline:2px solid var(--fokus);outline-offset:-1px;}
         /* Der Dialog stand vorher in einer harten fast schwarzen Linie -
            jetzt hebt ihn ein weicher Schatten von der Seite ab */
         .pl-sheet{background:var(--card);border:1px solid var(--line-soft);
           box-shadow:var(--schein-sheet);}
+        /* Nachts liegt ein Blatt eine Stufe über der Karte - der Schatten
+           allein ist im Dunkeln nicht zu sehen */
+        .pl-dark .pl-sheet,.pl-dark .pl-blatt{--card:#23384F;--feld:#2F465F;--line:#435B74;--line-soft:#33495F;--hover:#2B425A;}
+        /* Kategorie wählen: kleine Gipfel */
+        .pl-gipfelwahl{display:grid;gap:2px 0;margin:0 -6px;max-width:520px;}
+        .pl-gipfelwahl button{min-width:0;padding:2px 1px 5px;
+          display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:12px;
+          color:var(--muted);font-size:12.5px;line-height:1.25;transition:color .2s var(--weich);}
+        .pl-gipfelwahl button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .pl-gipfelwahl button[aria-pressed=true]{color:var(--ink);font-weight:700;}
+        .pl-gipfelwahl button:focus-visible{outline:2px solid var(--fokus);outline-offset:-1px;}
+        @media(hover:hover){.pl-gipfelwahl button:hover{color:var(--ink);}}
+        .pl-tonkopf .pl-feld,.pl-tonkopf .pl-btn{background:var(--card);}
+        /* Zeit und Dauer: ein gefülltes Feld statt drei Kästchen */
+        .pl-feld{display:flex;align-items:center;border-radius:14px;background:var(--feld);}
+        .pl-feld button.pl-schritt{width:44px;height:46px;font-size:20px;font-weight:700;line-height:1;
+          border-radius:14px;transition:background .2s var(--weich);}
+        @media(hover:hover){.pl-feld button.pl-schritt:hover{background:rgba(65,125,182,.16);}}
+        .pl-feld button:focus-visible{outline:2px solid var(--fokus);outline-offset:-2px;}
         @media (prefers-reduced-motion:reduce){.pl-root *{transition:none!important;animation:none!important;}}
 
         /* Bewegung */
@@ -6315,8 +6648,8 @@ function PlannerApp() {
           100%{opacity:0;transform:translate3d(var(--dx),102vh,0) rotate(var(--rot))}}
         .pl-confetti{position:fixed;top:-14px;z-index:100;pointer-events:none;
           animation:pl-fall linear forwards;}
-        @keyframes pl-glow{0%,100%{box-shadow:0 0 0 0 rgba(30,110,90,0)}
-          45%{box-shadow:0 0 0 6px rgba(30,110,90,.20)}}
+        @keyframes pl-glow{0%,100%{box-shadow:0 0 0 0 rgba(65,125,182,0)}
+          45%{box-shadow:0 0 0 6px rgba(65,125,182,.28)}}
         .pl-glow{animation:pl-glow 1.2s ease-out;}
         @keyframes pl-zoom{from{opacity:0;transform:scale(.9) translateY(10px)}
           to{opacity:1;transform:scale(1) translateY(0)}}
@@ -6408,14 +6741,7 @@ function PlannerApp() {
         /* Beschriftungen, die nur am großen Schirm Platz haben */
         .pl-nur-breit{display:none;}
         @media(min-width:768px){.pl-nur-breit{display:inline;}}
-        /* Dieselben Knöpfe, zwei Plätze: oben in der Kopfzeile, wenn
-           dort Platz ist - sonst in einer eigenen schmalen Zeile. */
-        .pl-nur-breit-flex{display:none;}
-        .pl-nur-schmal{display:flex;align-items:center;gap:8px;}
-        @media(min-width:768px){
-          .pl-nur-breit-flex{display:flex;align-items:center;gap:8px;margin-left:4px;}
-          .pl-nur-schmal{display:none;}
-        }
+        @media(min-width:768px) and (max-width:899px){.pl-kopf-werk .pl-nur-breit{display:none;}}
         /* Die untere Leiste: am Handy am Rand festgeklebt, am großen
            Schirm freischwebend - über die volle Breite sähe sie dort
            aus wie ein abgeschnittener Fuß. */
@@ -6430,107 +6756,50 @@ function PlannerApp() {
         }
       `),
         React.createElement(ObereLeiste, {
-            sync: sync, cloud: cloud, canUndo: canUndo, onUndo: undo,
+            satz: satz, sync: sync, cloud: cloud, canUndo: canUndo, onUndo: undo,
             onSuche: () => setSucheOffen(true),
             onAssi: () => setAssiOffen(true),
             onAbgleich: () => syncCloud(false),
         }),
+        /* Außerhalb des Bereichs, der beim Wechseln hereinrutscht: Die
+           Landschaft bleibt stehen, nur der Inhalt davor wechselt. */
+        view !== "woche" && React.createElement(Horizont, null),
         React.createElement("div", { className: "pl-unterrand", ref: inhaltRef },
             view === "woche" && (React.createElement(React.Fragment, null,
-                React.createElement("header", { className: "px-4 pb-3 md:px-6" },
-                    React.createElement("div", { className: "flex flex-wrap items-center justify-between gap-2" },
+                React.createElement(Wochenkopf, {
+                    weekStart: weekStart, satz: satz, cols: cols, zoom: zoom, schmal: viewW < 600,
+                    beschaeftigt: sync.status === "loading",
+                    onWoche: (n) => setWeekStart(addDays(weekStart, n)),
+                    onHeute: () => { setWeekStart(mondayOf(new Date())); setSelectedDay(todayKey); },
+                    onCols: setCols,
+                    onZoom: () => setZoom(zoom === "klein" ? "normal" : zoom === "normal" ? "gross" : "klein"),
+                    onTermin: addTerminHere, onHolen: fetchCal, onSichern: syncWeek,
+                },
+                    /* Etwas aus der Liste wird gerade von Hand gelegt */
+                    manualPick && (React.createElement("div", { className: "pl-rise pl-legen" },
                         React.createElement("div", { className: "flex items-center gap-2" },
-                            React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, -7)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
-                                React.createElement(ChevronLeft, { size: 16 })),
-                            /* Eine Zeile statt zwei: "KW 47" und der Zeitraum
-                               standen untereinander und machten den Kopf
-                               unnötig hoch. */
-                            React.createElement("div", { className: "flex items-baseline gap-2 min-w-0" },
-                                React.createElement("span", { className: "mono text-sm font-medium", style: { whiteSpace: "nowrap" } }, weekLabel),
-                                React.createElement("span", { className: "mono text-xs pl-muted shrink-0" },
-                                    "KW " + isoWeek(weekStart))),
-                            React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, 7)), className: "pl-btn p-2 rounded", "aria-label": "Woche vor" },
-                                React.createElement(ChevronRight, { size: 16 })),
-                            /* Der Weg zurück in die laufende Woche. Früher
-                               war das der Heute-Tab; ohne ihn müsste man
-                               sich sonst Pfeil für Pfeil zurückklicken.
-                               Steht nur da, wenn man wirklich woanders ist. */
-                            dayKey(weekStart) !== dayKey(mondayOf(new Date())) && (React.createElement("button", { onClick: () => { setWeekStart(mondayOf(new Date())); setSelectedDay(todayKey); }, className: "pl-btn px-2.5 py-2 rounded mono text-xs shrink-0" }, "Heute")),
-                            /* Ansicht und Rasterhöhe stehen am großen Schirm
-                               hier oben statt in einer eigenen Zeile über dem
-                               Raster - eine Leiste weniger heißt dreißig Pixel
-                               mehr Kalender. Am Handy ist dafür kein Platz;
-                               dort steht dasselbe weiter unten in einer
-                               schmalen Zeile. */
-                            React.createElement("div", { className: "pl-nur-breit-flex" }, rasterWerkzeuge)),
-                        React.createElement("div", { className: "flex items-center gap-2" },
-                            React.createElement("button", { onClick: addTerminHere, className: "px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } },
-                                React.createElement(Plus, { size: 13 }),
-                                " Termin"),
-                            /* Auf dem Handy nur die Sinnbilder: mit Beschriftung
-                               brach die Zeile um und der Kopf wurde doppelt
-                               so hoch. Am großen Schirm steht der Text dabei. */
-                            React.createElement("button", { onClick: fetchCal, disabled: sync.status === "loading", className: "pl-btn px-2.5 py-2 rounded flex items-center gap-2 mono text-xs", title: "Termine aus dem Google-Kalender holen" },
-                                React.createElement(RefreshCw, { size: 14, className: sync.status === "loading" ? "animate-spin" : "" }),
-                                React.createElement("span", { className: "pl-nur-breit" }, "Kalender")),
-                            React.createElement("button", { onClick: syncWeek, disabled: sync.status === "loading", className: "pl-btn px-2.5 py-2 rounded flex items-center gap-2 mono text-xs", title: "Diese Woche in den Google-Kalender schreiben" },
-                                React.createElement(UploadCloud, { size: 14 }),
-                                React.createElement("span", { className: "pl-nur-breit" }, "sichern")))),
-                    manualPick && (React.createElement("div", { className: "pl-rise mt-2 px-3 py-2.5 rounded flex flex-col gap-2", style: { background: hexA(((_a = CATS[manualPick.cat]) === null || _a === void 0 ? void 0 : _a.color) || "#6F7A72", 0.14) } },
-                        React.createElement("div", { className: "flex items-center gap-2" },
-                            React.createElement("span", { className: "text-sm font-medium truncate flex-1", style: { color: (_b = CATS[manualPick.cat]) === null || _b === void 0 ? void 0 : _b.color } }, manualPick.title),
-                            React.createElement("button", { onClick: () => setManualPick(null), className: "pl-btn px-2 py-1 rounded mono text-xs" }, "Abbrechen")),
+                            React.createElement("span", { className: "font-semibold truncate flex-1", style: { color: lift((CATS[manualPick.cat] || {}).color) } }, manualPick.title),
+                            React.createElement("button", { onClick: () => setManualPick(null), className: "pl-btn px-3 py-2 rounded text-xs" }, "Abbrechen")),
                         React.createElement("div", { className: "flex items-center gap-1" },
-                            React.createElement("span", { className: "mono text-xs pl-muted shrink-0" }, "Dauer"),
+                            React.createElement("span", { className: "text-xs pl-muted shrink-0 pr-1" }, "Dauer"),
                             [30, 60, 90, 120, 180].map((m) => {
-                                var _a, _b;
-                                return (React.createElement("button", { key: m, onClick: () => setManualPick({ ...manualPick, est: m }), className: "pl-btn flex-1 py-1 rounded mono text-xs", style: manualPick.est === m
-                                        ? { background: (_a = CATS[manualPick.cat]) === null || _a === void 0 ? void 0 : _a.color, color: "#FFF", borderColor: (_b = CATS[manualPick.cat]) === null || _b === void 0 ? void 0 : _b.color }
-                                        : {} }, m >= 60 ? `${m / 60}h` : `${m}m`));
+                                const farbe = satt((CATS[manualPick.cat] || {}).color || "#5F7388");
+                                return (React.createElement("button", { key: m, onClick: () => setManualPick({ ...manualPick, est: m }), "aria-pressed": manualPick.est === m, className: "pl-btn flex-1 py-2 rounded mono text-xs", style: manualPick.est === m
+                                        ? { background: farbe, color: "#FFF", borderColor: farbe }
+                                        : {} }, m >= 60 ? `${m / 60}h`.replace(".", ",") : `${m}m`));
                             })),
-                        React.createElement("span", { className: "mono text-xs pl-muted" }, "Tippe jetzt die Startzeit im Raster an")))),
-                /* Am Handy stehen Ansicht und Rasterhöhe hier, nicht oben */
-                React.createElement("div", { className: "pl-nur-schmal px-4 pb-2" }, rasterWerkzeuge),
-                /* Der Tagesstreifen erscheint nur, wenn das Raster NICHT
-                   schon alle sieben Tage zeigt. In der Wochenansicht stand
-                   dieselbe Woche sonst zweimal untereinander - einmal hier
-                   und einmal als Kopfzeile des Rasters. */
-                cols < 7 && React.createElement("div", { className: "px-4 md:px-6 pb-1" },
-                    React.createElement("div", { className: "grid grid-cols-7 gap-1" }, days.map((d, i) => {
-                        const k = dayKey(d);
-                        const fill = Math.min(100, (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100);
-                        const isSel = k === selectedDay;
-                        const isToday = k === todayKey;
-                        /* Welche Tage das Raster darunter gerade zeigt: Bei
-                           drei Spalten und sieben Tagen im Streifen muss man
-                           sonst raten, welcher Ausschnitt unten steht. Die
-                           übrigen treten zurück, statt dass die drei sich
-                           aufdrängen - ein Streifen voller Hervorhebungen
-                           hebt nichts mehr hervor. */
-                        const imFenster = visibleDays.some((x) => dayKey(x) === k);
-                        /* Flacher als früher: Wochentag und Zahl nebeneinander
-                           statt untereinander. Der Streifen ist eine Auswahl,
-                           kein Schaustück - und jeder Pixel, den er nicht
-                           braucht, gehört dem Raster darunter. */
-                        return (React.createElement("button", { key: k, onClick: () => setSelectedDay(k), className: "pl-tap rounded text-center", style: {
-                                padding: "3px 2px 4px",
-                                background: isSel ? "var(--card)" : "transparent",
-                                border: `1px solid ${isSel ? "var(--ink)" : "transparent"}`,
-                                opacity: imFenster ? 1 : 0.45,
-                                transition: "opacity .18s linear",
-                            } },
-                            React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
-                                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 9 } }, DAY_NAMES[i]),
-                                React.createElement("span", { className: "mono font-medium", style: { fontSize: 13, color: isToday ? akzent() : "var(--ink)" } }, d.getDate())),
-                            React.createElement("div", { className: "mt-1 rounded-full", style: { height: 2, background: "var(--line)" } },
-                                React.createElement("div", { className: "rounded-full pl-bar", style: { width: `${fill}%`, height: 2, background: isToday ? akzent() : "var(--muted)" } }))));
-                    }))),
-                React.createElement("div", { className: "px-4 md:px-6 pt-1 pb-3 flex flex-col lg:flex-row gap-4" },
+                        React.createElement("span", { className: "text-xs pl-muted" }, "Tippe jetzt die Startzeit im Raster an.")))),
+                /* --tal: wie viel Himmel über den Tagesnamen steht. Mit der
+                   Kette aller sieben Tage dahinter braucht es mehr davon. */
+                React.createElement("div", { className: "pl-landschaft", style: { "--tal": cols < 7 ? "68px" : "46px" } },
+                    React.createElement("div", { className: "pl-luft", "aria-hidden": "true" },
+                        React.createElement("div", { className: "pl-fernkamm", style: cols < 7 ? { color: "var(--ferner)" } : undefined },
+                            React.createElement(Kette, { pfad: KETTE_FERN, hoch: 36 }))),
                     React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: `pl-raster rounded ${manualPick ? "pl-arm" : ""}` },
+                        React.createElement("div", { className: `pl-raster ${manualPick ? "pl-arm" : ""}` },
                             React.createElement(Grid, { visibleDays: visibleDays, todayKey: todayKey, now: now, blocksFor: blocksFor, onSlot: handleSlotClick, onBlock: (b) => setDetailId(b.id), onMove: moveBlock, gridRef: gridRef, ppm: ppm, maxH: gridMaxH,
+                                woche: days, laeufe: laeufe, offenId: detailId,
                                 selectedDay: selectedDay, onSelectDay: setSelectedDay,
-                                tagesLast: (k) => (plannedMinutes(k) / ((DAY_END - DAY_START) * 60)) * 100,
                                 /* Unter dem Raster kommt am großen Schirm nichts
                                    mehr - also darf es die restliche Höhe nehmen. */
                                 fuellen: true,
@@ -6548,7 +6817,7 @@ function PlannerApp() {
                             weekStart: weekStart, zielTag: routinenZielTag,
                             heuteKey: todayKey, today: today,
                             onToggle: toggleCheck, onEinplanen: routineEinplanen, bandRef: bandRef })),
-                    React.createElement("aside", { className: "lg:w-80 shrink-0 flex flex-col gap-3" },
+                    React.createElement("aside", { className: "pl-unten pl-seite lg:w-80 shrink-0 flex flex-col gap-3" },
                         React.createElement("div", { className: "flex gap-1" },
                             React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
                             React.createElement(TabBtn, { active: panel === "projekte", onClick: () => setPanel("projekte"), icon: Target, label: "Projekte" }),
@@ -6583,10 +6852,8 @@ function PlannerApp() {
                     React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, -7)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
                         React.createElement(ChevronLeft, { size: 16 })),
                     React.createElement("span", { className: "mono text-sm" },
-                        "KW ",
-                        isoWeek(weekStart),
-                        " \u00B7 ",
-                        weekLabel),
+                        React.createElement("b", null, "KW " + isoWeek(weekStart)),
+                        " " + wochenSpanne(weekStart)),
                     React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, 7)), className: "pl-btn p-2 rounded", "aria-label": "Woche vor" },
                         React.createElement(ChevronRight, { size: 16 }))),
                 React.createElement(TrainingSummary, {
@@ -6616,12 +6883,13 @@ function PlannerApp() {
             onAlle: () => { setVersOffen(false); goView("bibel"); },
         })),
         React.createElement(Confetti, { trigger: celebration === null || celebration === void 0 ? void 0 : celebration.id }),
-        celebration && (React.createElement("button", { onClick: () => setCelebration(null), className: "fixed inset-0 z-50 flex items-center justify-center p-6", style: { background: "rgba(25,29,26,.28)" } },
+        celebration && (React.createElement("button", { onClick: () => setCelebration(null), className: "fixed inset-0 z-50 flex items-center justify-center p-6", style: { background: "var(--schleier)" } },
             React.createElement("div", { className: "pl-sheet pl-rise rounded-lg px-8 py-6 text-center" },
                 React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest mb-1" }, "geschafft"),
                 React.createElement("div", { className: "text-4xl font-semibold", style: { color: lift(celebration.color) } }, celebration.title),
                 React.createElement("div", { className: "text-sm pl-muted mt-1" }, celebration.sub)))),
         detailBlock && (React.createElement(BlockDetail, { block: detailBlock, now: now, projects: state.projects || [],
+            frisch: neuRef.current === detailBlock.id, nachbarn: blocksFor(detailBlock.day),
             /* Training direkt am Termin: eintragen, abhaken, Gewicht
                stellen - ohne den Bereich zu wechseln. */
             training: trainingNow,
@@ -6732,33 +7000,31 @@ const BEREICHS_FOLGE = [...HAUPT_BEREICHE, ...MEHR_BEREICHE].map((b) => b[0]);
 
 function LeistenKnopf({ aktiv, icon: Icon, label, hinweis, onClick }) {
     return (React.createElement("button", {
-        onClick: onClick,
-        className: "flex flex-col items-center justify-center gap-1 relative",
+        onClick: onClick, "aria-current": aktiv ? "page" : undefined,
+        className: "flex flex-col items-center justify-center relative",
         style: {
             flex: 1, border: "none", background: "transparent", cursor: "pointer",
-            padding: "7px 2px 6px", minHeight: 52,
+            padding: "8px 2px 6px", minHeight: 54, gap: 5,
             color: aktiv ? "var(--ink)" : "var(--muted)",
             transition: "color .15s linear",
         },
     },
-        React.createElement(Icon, { size: 19, style: { strokeWidth: aktiv ? 2.1 : 1.7 } }),
-        React.createElement("span", { className: "mono", style: {
-                fontSize: 9.5, letterSpacing: ".06em", lineHeight: 1,
-                fontWeight: aktiv ? 600 : 400,
+        React.createElement(Icon, { size: 20, style: { strokeWidth: aktiv ? 2.1 : 1.7 } }),
+        React.createElement("span", { style: {
+                fontSize: 12.5, lineHeight: 1, fontWeight: aktiv ? 700 : 500,
             } }, label),
-        hinweis > 0 && React.createElement("span", { style: {
-                position: "absolute", top: 5, right: "50%", marginRight: -17,
-                minWidth: 15, height: 15, borderRadius: 999, padding: "0 4px",
-                background: lift("#A03A5E"), color: "#FAFAF8",
-                fontSize: 9, lineHeight: "15px", textAlign: "center",
-                fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
+        hinweis > 0 && React.createElement("span", { className: "mono", style: {
+                position: "absolute", top: 4, right: "50%", marginRight: -21,
+                minWidth: 17, height: 17, borderRadius: 999, padding: "0 4px",
+                background: satt("#8D3B48"), color: "#FFFFFF",
+                fontSize: 12.5, fontWeight: 700, lineHeight: "18px", textAlign: "center",
             } }, hinweis)));
 }
 
 function UntereLeiste({ view, mehrOffen, onView, onMehr, offen }) {
     const imMehr = MEHR_BEREICHE.some(([k]) => k === view);
     return (React.createElement("nav", { className: "pl-leiste", style: {
-            background: hexA(surf("#FAFAF8", "#1B1F1C"), .94),
+            background: "var(--leiste)",
             backdropFilter: "saturate(1.4) blur(10px)",
             WebkitBackdropFilter: "saturate(1.4) blur(10px)",
         } },
@@ -6776,39 +7042,33 @@ function UntereLeiste({ view, mehrOffen, onView, onMehr, offen }) {
 /* Die schmale Zeile oben: nur was täglich gebraucht wird. Der Zustand
    des Abgleichs steht links - aber nur, wenn es etwas zu sagen gibt.
    Läuft alles, soll dort nichts stehen. */
-function ObereLeiste({ sync, cloud, canUndo, onUndo, onSuche, onAssi, onAbgleich }) {
+function ObereLeiste({ satz, sync, cloud, canUndo, onUndo, onSuche, onAssi, onAbgleich }) {
     const meldung = (cloud && cloud.msg) || (sync && sync.msg) || "";
     const schlecht = (cloud && cloud.state === "error") || (sync && sync.status === "error");
-    const laeuft = cloud && cloud.state === "busy";
-    return (React.createElement("div", { className: "px-4 md:px-6 pt-3 pb-2 flex items-center gap-2" },
-        React.createElement("button", {
-            onClick: onAbgleich,
-            className: "flex items-center gap-1.5 min-w-0 mono text-xs",
-            style: {
-                border: "none", background: "transparent", padding: "2px 0",
-                cursor: "pointer", flex: 1, textAlign: "left",
-                color: schlecht ? lift("#A03A5E") : "var(--muted)",
+    const laeuft = (cloud && cloud.state === "busy") || (sync && sync.status === "loading");
+    return (React.createElement("div", { className: "pl-himmel" },
+        React.createElement("div", { className: "pl-obenzeile" },
+            /* Nur am großen Schirm; am Handy steht er im Wochenkopf */
+            satz && React.createElement("div", { className: "pl-satz", title: satz }, satz),
+            React.createElement("button", {
+                onClick: onAbgleich, className: "pl-stand" + (schlecht ? " schlecht" : ""),
+                title: meldung || "Geräte abgleichen",
             },
-            title: "Geräte abgleichen",
-        },
-            React.createElement(schlecht ? AlertCircle : RefreshCw, {
-                size: 13, className: laeuft ? "animate-spin" : "",
-                style: { flexShrink: 0 },
-            }),
-            React.createElement("span", { className: "truncate", style: { minWidth: 0 } },
-                meldung || "Abgleichen")),
-        canUndo && React.createElement("button", {
-            onClick: onUndo, className: "pl-btn px-2 py-1.5 rounded flex items-center gap-1 mono text-xs",
-            title: "Letzte Änderung zurücknehmen",
-        }, React.createElement(Undo2, { size: 12 }), "Zurück"),
-        React.createElement("button", {
-            onClick: onSuche, className: "pl-btn px-2 py-1.5 rounded flex items-center",
-            title: "Suchen",
-        }, React.createElement(Lupe, { size: 14 })),
-        React.createElement("button", {
-            onClick: onAssi, className: "pl-btn px-2.5 py-1.5 rounded mono text-xs",
-            title: "Assistent fragen",
-        }, "Claude")));
+                React.createElement(schlecht ? AlertCircle : RefreshCw, {
+                    size: 14, className: laeuft ? "animate-spin" : "",
+                    style: { flexShrink: 0 },
+                }),
+                React.createElement("span", { className: "pl-stand-text" },
+                    (meldung || "Abgleichen").split(/(?= — )/).map((teil, i) => React.createElement("span", { key: i }, teil)))),
+            canUndo && React.createElement("button", {
+                onClick: onUndo, className: "pl-wolke", title: "Letzte Änderung zurücknehmen",
+            }, React.createElement(Undo2, { size: 17 }), "Zurück"),
+            React.createElement("button", {
+                onClick: onSuche, className: "pl-wolke", title: "Suchen", "aria-label": "Suchen",
+            }, React.createElement(Lupe, { size: 19 })),
+            React.createElement("button", {
+                onClick: onAssi, className: "pl-wolke", title: "Assistent fragen",
+            }, "Claude"))));
 }
 
 /* „Mehr": die selteneren Bereiche als große Felder, darunter die
@@ -6820,18 +7080,18 @@ function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
     return (React.createElement("div", {
         onClick: onClose,
         className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6",
-        style: { background: "rgba(25,29,26,.42)" },
+        style: { background: "var(--schleier)" },
     },
         React.createElement("div", {
             onClick: (e) => e.stopPropagation(),
-            className: "pl-card w-full md:max-w-md pl-zoom",
+            className: "pl-sheet w-full md:max-w-md pl-zoom rounded-t-lg md:rounded-lg",
             style: {
-                borderRadius: "14px 14px 0 0", maxHeight: "86vh", overflowY: "auto",
+                maxHeight: "86vh", overflowY: "auto",
                 paddingBottom: "calc(18px + env(safe-area-inset-bottom))",
             },
         },
             React.createElement("div", { className: "px-5 pt-4 pb-3 flex items-center justify-between" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } }, "Bereiche"),
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 13 } }, "Bereiche"),
                 React.createElement("button", { onClick: onClose, className: "pl-btn p-1.5 rounded flex items-center" },
                     React.createElement(X, { size: 14 }))),
 
@@ -6842,16 +7102,16 @@ function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
                     className: "rounded flex flex-col items-center justify-center gap-2",
                     style: {
                         padding: "16px 4px", cursor: "pointer",
-                        border: "1px solid " + (view === k ? "var(--ink)" : "var(--line)"),
-                        background: view === k ? "var(--ink)" : "transparent",
-                        color: view === k ? "var(--paper)" : "var(--ink)",
+                        border: "none",
+                        background: view === k ? "var(--ink)" : "var(--feld)",
+                        color: view === k ? "var(--card)" : "var(--ink)",
                     },
                 },
                     React.createElement(Icon, { size: 20 }),
-                    React.createElement("span", { className: "mono", style: { fontSize: 10 } }, lbl)))),
+                    React.createElement("span", { style: { fontSize: 13.5, fontWeight: 600 } }, lbl)))),
 
             React.createElement("div", { className: "px-5 pt-5 pb-2" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } }, "Einstellungen")),
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 13 } }, "Einstellungen")),
 
             React.createElement("div", { className: "px-4 flex flex-col gap-2" },
                 React.createElement("button", {
@@ -6948,13 +7208,16 @@ function GeschlagenReihe({ arten, farbe, vorsprung }) {
             style: { width: 15, height: 15, marginLeft: i === 0 ? 0 : -4, opacity: .72 },
         }, React.createElement("svg", {
             viewBox: "0 0 45 45",
-            style: { display: "block", width: "100%", height: "100%" },
+            /* Schwarz auf Nachtblau sähe man nicht - dort bekommt die
+               Figur einen hellen Saum. */
+            style: { display: "block", width: "100%", height: "100%",
+                filter: DARK && farbe !== "w" ? "drop-shadow(0 0 .6px #E4EEF8) drop-shadow(0 0 .6px #E4EEF8)" : undefined },
             /* farbe ist die Farbe der gezeichneten Figuren: Großbuchstaben
                sind in FIGUREN_SVG die weißen. */
             dangerouslySetInnerHTML: { __html: FIGUREN_SVG[farbe === "w" ? a.toUpperCase() : a] || "" },
         }))),
         vorsprung > 0 && React.createElement("span", { className: "mono", style: {
-                fontSize: 10, marginLeft: 5, color: "var(--muted)",
+                fontSize: 12, marginLeft: 5, color: "var(--muted)",
             } }, "+" + vorsprung)));
 }
 
@@ -7183,14 +7446,12 @@ function Brett({ figuren, unten, gewaehlt, ziele, letzter, imSchach, fehlerFeld,
                 c === 0 && React.createElement("span", { style: {
                         position: "absolute", top: "3%", left: "5%",
                         fontSize: "min(2.3vw, 13px)", fontWeight: 600, lineHeight: 1,
-                        fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
                         color: hell ? BRETT_DUNKEL : BRETT_HELL, opacity: .85,
                         pointerEvents: "none",
                     } }, reihe),
                 r === 7 && React.createElement("span", { style: {
                         position: "absolute", bottom: "3%", right: "5%",
                         fontSize: "min(2.3vw, 13px)", fontWeight: 600, lineHeight: 1,
-                        fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
                         color: hell ? BRETT_DUNKEL : BRETT_HELL, opacity: .85,
                         pointerEvents: "none",
                     } }, linie)));
@@ -7361,7 +7622,7 @@ function SchachBereich(eigenschaften) {
         className: "mono",
         style: {
             flex: 1, cursor: "pointer", border: "none", borderRadius: 999,
-            padding: "5px 12px", fontSize: 11,
+            padding: "5px 12px", fontSize: 12.5,
             fontWeight: teil === k ? 600 : 400,
             background: teil === k ? "var(--card)" : "transparent",
             color: teil === k ? "var(--ink)" : "var(--muted)",
@@ -7373,7 +7634,7 @@ function SchachBereich(eigenschaften) {
         React.createElement("div", { className: "px-4 md:px-6 pb-3 pl-schach" },
             React.createElement("div", { className: "flex", style: {
                     gap: 2, padding: 3, borderRadius: 999,
-                    background: hexA(surf("#191D1A", "#000000"), .07),
+                    background: hexA(surf("#132A42", "#000000"), .05),
                     border: "1px solid var(--line)",
                 } },
                 knopf("aufgaben", "Aufgaben"),
@@ -7478,7 +7739,7 @@ function AnalyseView({ stufe, onStufe }) {
             className: "mono",
             style: {
                 cursor: "pointer", border: "none", borderRadius: 999,
-                padding: "4px 11px", fontSize: 10,
+                padding: "4px 11px", fontSize: 12,
                 fontWeight: stufe === k ? 600 : 400,
                 background: stufe === k ? "var(--card)" : "transparent",
                 color: stufe === k ? "var(--ink)" : "var(--muted)",
@@ -7499,11 +7760,11 @@ function AnalyseView({ stufe, onStufe }) {
 
         return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
             React.createElement("div", { className: "flex items-center justify-between gap-2" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } },
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } },
                     "Deine letzten Partien"),
                 React.createElement("div", { className: "flex", style: {
                         gap: 2, padding: 2, borderRadius: 999,
-                        background: hexA(surf("#191D1A", "#000000"), .07),
+                        background: hexA(surf("#132A42", "#000000"), .05),
                         border: "1px solid var(--line)",
                     } },
                     Object.keys(ANALYSE_STUFEN).map(stufenKnopf))),
@@ -7512,7 +7773,7 @@ function AnalyseView({ stufe, onStufe }) {
                 : React.createElement("div", { className: "flex flex-col gap-3" },
                     tage.map((tag, ti) => React.createElement("div", { key: ti, className: "flex flex-col gap-1.5" },
                         React.createElement("div", { className: "mono pl-muted uppercase tracking-widest",
-                            style: { fontSize: 9, paddingLeft: 3 } }, datumLesbar(tag.datum) || "ohne Datum"),
+                            style: { fontSize: 12, paddingLeft: 3 } }, datumLesbar(tag.datum) || "ohne Datum"),
                         tag.partien.map((p, i) => React.createElement("button", {
                             key: i, onClick: () => analysieren(p),
                             className: "pl-card rounded px-3 py-2.5 flex items-center gap-3 text-left pl-partie",
@@ -7528,10 +7789,10 @@ function AnalyseView({ stufe, onStufe }) {
                                 } }),
                             React.createElement("div", { className: "min-w-0 flex-1" },
                                 React.createElement("div", { className: "text-sm truncate" }, "gegen " + p.gegner),
-                                React.createElement("div", { className: "mono pl-muted", style: { fontSize: 10 } },
+                                React.createElement("div", { className: "mono pl-muted", style: { fontSize: 12 } },
                                     p.art + (p.gegnerWertung ? " · " + p.gegnerWertung : ""))),
                             React.createElement("span", { className: "mono shrink-0", style: {
-                                    fontSize: 10, padding: "2px 8px", borderRadius: 999,
+                                    fontSize: 12, padding: "2px 8px", borderRadius: 999,
                                     background: hexA(ergebnisTon(p.ergebnis), .14),
                                     color: ergebnisTon(p.ergebnis),
                                 } }, p.ergebnis)))))),
@@ -7562,7 +7823,7 @@ function AnalyseView({ stufe, onStufe }) {
 
         React.createElement("div", { className: "pl-card rounded px-4 py-3 flex items-end justify-between gap-3 pl-k-kennzahlen" },
             React.createElement("div", { className: "flex flex-col gap-0.5 min-w-0" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } },
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } },
                     "Deine Genauigkeit"),
                 React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05 } },
                     genauIch === null ? "—" : Math.round(genauIch * 10) / 10 + " %"),
@@ -7578,7 +7839,7 @@ function AnalyseView({ stufe, onStufe }) {
                             background: lift(genauIch >= 80 ? "#1E6E5A" : genauIch >= 60 ? "#A8761A" : "#C2410C"),
                             transition: "width .4s cubic-bezier(.2,.8,.25,1)",
                         } })),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10, marginTop: 4 } },
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12, marginTop: 4 } },
                     "gegen " + (gewaehlt ? gewaehlt.gegner : "")
                         + (genauGegner === null ? "" : " · " + Math.round(genauGegner) + " %"))),
             React.createElement("button", { onClick: () => { abbruch.current = true; setLage("liste"); },
@@ -7596,7 +7857,7 @@ function AnalyseView({ stufe, onStufe }) {
                 /* Restzeit aus dem, was bisher gebraucht wurde - das ist
                    ehrlicher als eine feste Schätzung, weil ein Handy
                    deutlich langsamer rechnet als ein Rechner. */
-                React.createElement("span", { className: "mono pl-muted shrink-0", style: { fontSize: 10 } },
+                React.createElement("span", { className: "mono pl-muted shrink-0", style: { fontSize: 12 } },
                     "Zug " + gerechnet + " von " + gesamt
                         + (gerechnet >= 2 && begonnen
                             ? " · noch etwa " + Math.max(1, Math.round(
@@ -7614,14 +7875,14 @@ function AnalyseView({ stufe, onStufe }) {
                             React.createElement("span", { className: "mono shrink-0",
                                 style: { fontSize: 13, fontWeight: 600 } }, note.san),
                             React.createElement("span", { className: "mono truncate", style: {
-                                    fontSize: 10, padding: "3px 9px", borderRadius: 999, fontWeight: 600,
+                                    fontSize: 12, padding: "3px 9px", borderRadius: 999, fontWeight: 600,
                                     background: hexA(lift(note.note.farbe), .16),
                                     color: lift(note.note.farbe),
                                 } }, note.note.name))
                         : React.createElement("span", { className: "text-sm font-medium truncate" },
                             "Anfangsstellung")),
                 note && note.note.schluessel !== "bester" && React.createElement("span", {
-                    className: "mono pl-muted shrink-0", style: { fontSize: 10 } },
+                    className: "mono pl-muted shrink-0", style: { fontSize: 12 } },
                     "besser: " + note.besterSan)),
 
         React.createElement("div", { className: "pl-k-brett" },
@@ -7654,7 +7915,7 @@ function AnalyseView({ stufe, onStufe }) {
                     className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
                     "aria-label": "einen Zug vor",
                 }, React.createElement(ChevronRight, { size: 13 })),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } },
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } },
                     blick === 0 ? "vor dem ersten Zug" : "Zug " + blick + " von " + gesamt)),
             React.createElement("div", { className: "flex flex-wrap gap-1" },
                 schritte.map((s, i) => {
@@ -7664,7 +7925,7 @@ function AnalyseView({ stufe, onStufe }) {
                         key: i, onClick: () => setBlick(i + 1),
                         className: "mono rounded flex items-center gap-1",
                         style: {
-                            fontSize: 11, padding: "3px 6px", border: "none", cursor: "pointer",
+                            fontSize: 12.5, padding: "3px 6px", border: "none", cursor: "pointer",
                             whiteSpace: "nowrap",
                             background: hier ? "var(--ink)" : "transparent",
                             color: hier ? "var(--paper)" : "var(--ink)",
@@ -7681,7 +7942,7 @@ function AnalyseView({ stufe, onStufe }) {
                 : React.createElement("span", {
                     key: n.schluessel, className: "mono flex items-center gap-1.5",
                     style: {
-                        fontSize: 10, padding: "3px 9px", borderRadius: 999,
+                        fontSize: 12, padding: "3px 9px", borderRadius: 999,
                         border: "1px solid " + hexA(lift(n.farbe), .45),
                         background: hexA(lift(n.farbe), .12),
                         color: "var(--ink)",
@@ -7696,7 +7957,7 @@ function AnalyseView({ stufe, onStufe }) {
                 className: "pl-btn w-full py-2.5 rounded mono text-xs text-center",
                 style: { textDecoration: "none" },
             }, "Partie auf chess.com ansehen"),
-            React.createElement("p", { className: "mono pl-muted leading-relaxed", style: { fontSize: 10 } },
+            React.createElement("p", { className: "mono pl-muted leading-relaxed", style: { fontSize: 12 } },
                 "Die Noten kommen vom eingebauten Rechner, nicht von chess.com — bei schwierigen Stellungen urteilt er gröber."))));
 }
 
@@ -7712,7 +7973,7 @@ function letzteStellung(schritte) {
 
 function SchachKachel({ titel, wert }) {
     return (React.createElement("div", { className: "flex flex-col items-end gap-0.5" },
-        React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } }, titel),
+        React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } }, titel),
         React.createElement("span", { style: { fontSize: 19, fontWeight: 600, lineHeight: 1 } }, wert)));
 }
 
@@ -8024,7 +8285,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
         /* Kennzahlen: eine Hauptzahl, daneben zwei kleine */
         React.createElement("div", { className: "pl-card rounded px-4 py-3 flex items-end justify-between gap-3 pl-k-kennzahlen" },
             React.createElement("div", { className: "flex flex-col gap-0.5 min-w-0" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9 } }, "Deine Wertung"),
+                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } }, "Deine Wertung"),
                 React.createElement("div", { className: "flex items-baseline gap-2" },
                     React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05, letterSpacing: "-.01em" } },
                         stand.wertung || SCHACH_START),
@@ -8032,7 +8293,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                             fontSize: 12, fontWeight: 600,
                             color: zuletzt.delta >= 0 ? gruen : rot,
                         } }, (zuletzt.delta >= 0 ? "+" : "") + zuletzt.delta)),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } },
+                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } },
                     (stand.geloest || 0) + " von " + (stand.versucht || 0) + " gelöst")),
             React.createElement("div", { className: "flex gap-5 shrink-0" },
                 React.createElement(SchachKachel, { titel: "Serie", wert: stand.serie || 0 }),
@@ -8064,7 +8325,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                            wichtiger als die Wertung - und sie steht an
                            derselben Stelle, damit nichts breiter wird. */
                         React.createElement("div", { className: "flex items-center gap-2 shrink-0" },
-                            React.createElement("span", { className: "mono pl-muted", style: { fontSize: 11 } },
+                            React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12.5 } },
                                 aufgabe.eigen
                                     ? "Deine Partie · " + datumLesbar(aufgabe.datum)
                                     : "Wertung " + aufgabe.wertung),
@@ -8114,7 +8375,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                                 onClick: () => blaettern(v.nr),
                                 className: "mono shrink-0 rounded",
                                 style: {
-                                    fontSize: 11, padding: "3px 6px", border: "none", cursor: "pointer",
+                                    fontSize: 12.5, padding: "3px 6px", border: "none", cursor: "pointer",
                                     whiteSpace: "nowrap",
                                     background: hier ? "var(--ink)" : "transparent",
                                     color: hier ? "var(--paper)" : "var(--ink)",
@@ -8143,7 +8404,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                     themen.length > 0 && lage === "geloest" && React.createElement("div", { className: "flex gap-1 flex-wrap justify-end items-center" },
                         themen.map((t) => React.createElement("span", {
                             key: t, className: "mono", style: {
-                                fontSize: 10, padding: "2px 7px", borderRadius: 999,
+                                fontSize: 12, padding: "2px 7px", borderRadius: 999,
                                 border: "1px solid var(--line)", color: "var(--muted)",
                             } }, t)),
                         /* Bei der eigenen Partie der Weg zurück zur Partie -
@@ -8151,7 +8412,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                         aufgabe.eigen && aufgabe.adresse && React.createElement("a", {
                             href: aufgabe.adresse, target: "_blank", rel: "noreferrer noopener",
                             className: "mono", style: {
-                                fontSize: 10, padding: "2px 7px", borderRadius: 999,
+                                fontSize: 12, padding: "2px 7px", borderRadius: 999,
                                 border: "1px solid var(--line)", color: "var(--ink)",
                                 textDecoration: "none", whiteSpace: "nowrap",
                             } }, "Partie ansehen"))),
@@ -8163,13 +8424,13 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                                wer merkt, dass es zu schwer ist, soll nicht
                                erst von vorne anfangen müssen. */
                             React.createElement("div", { className: "flex items-center gap-2" },
-                                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 10 } }, "Stufe"),
+                                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } }, "Stufe"),
                                 React.createElement("div", { className: "flex gap-1 flex-1" },
                                     Object.keys(BOT_STUFEN).map((k) => React.createElement("button", {
                                         key: k, onClick: () => onStufe(k),
                                         className: "flex-1 py-1.5 rounded mono",
                                         style: {
-                                            fontSize: 10, cursor: "pointer",
+                                            fontSize: 12, cursor: "pointer",
                                             border: "1px solid " + (stufe === k ? "var(--ink)" : "var(--line)"),
                                             background: stufe === k ? "var(--ink)" : "transparent",
                                             color: stufe === k ? "var(--paper)" : "var(--ink)",
@@ -8184,7 +8445,7 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                                     className: "w-full py-2.5 rounded mono text-xs pl-btn" },
                                     "Gegen den Computer weiterspielen"),
                                 React.createElement("button", { onClick: laden, className: "w-full py-3 rounded mono text-xs",
-                                    style: { background: "var(--ink)", color: "var(--paper)", fontWeight: 600 } }, "Nächste Aufgabe"))
+                                    style: { background: "var(--ink)", color: "var(--card)", fontWeight: 600 } }, "Nächste Aufgabe"))
                             : React.createElement("div", { className: "flex gap-2" },
                                 React.createElement("button", { onClick: loesungZeigen, disabled: gezeigt,
                                     className: "flex-1 py-2.5 rounded mono text-xs pl-btn" }, "Lösung zeigen"),
@@ -8288,7 +8549,7 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
         setLaeuft(false);
     };
 
-    return (React.createElement("div", { onClick: onClose, className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.42)" } },
+    return (React.createElement("div", { onClick: onClose, className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" } },
         React.createElement("div", { className: "pl-sheet pl-rise w-full md:max-w-lg rounded-t-lg md:rounded-lg flex flex-col", style: { maxHeight: "92vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "p-4 pb-2 flex items-center justify-between gap-2 shrink-0" },
                 React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, "Assistent"),
@@ -8301,7 +8562,7 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
                 React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Der Assistent braucht einen eigenen Schlüssel von platform.claude.com. Er bleibt nur auf diesem Gerät."),
                 React.createElement("div", { className: "flex gap-2" },
                     React.createElement("input", { value: schluessel, onChange: (e) => setSchluessel(e.target.value), type: "password", placeholder: "sk-ant-…", className: "pl-input px-2 py-1.5 rounded text-sm flex-1" }),
-                    React.createElement("button", { onClick: () => { aiSetKey(schluessel); setSchluesselOffen(false); }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } }, "Sichern")))),
+                    React.createElement("button", { onClick: () => { aiSetKey(schluessel); setSchluesselOffen(false); }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Sichern")))),
 
             React.createElement("div", { className: "px-4 flex-1 overflow-y-auto pl-scroll overscroll-contain flex flex-col gap-3" },
                 verlauf.length === 0 && !schluesselOffen && (React.createElement("div", { className: "flex flex-col gap-2 py-2" },
@@ -8312,7 +8573,7 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
 
                 verlauf.map((n, i) => (React.createElement("div", { key: i, className: "flex flex-col gap-1" },
                     n.rolle === "ich"
-                        ? React.createElement("div", { className: "self-end rounded-lg px-3 py-2 text-sm", style: { background: "var(--ink)", color: "var(--paper)", maxWidth: "85%" } }, n.text)
+                        ? React.createElement("div", { className: "self-end rounded-lg px-3 py-2 text-sm", style: { background: "var(--ink)", color: "var(--card)", maxWidth: "85%" } }, n.text)
                         : React.createElement("div", { className: "text-sm leading-relaxed", style: { whiteSpace: "pre-wrap" } }, n.text),
                     (n.getan || []).length > 0 && (React.createElement("div", { className: "flex flex-col gap-0.5 mt-0.5" }, n.getan.map((g, j) => (React.createElement("span", { key: j, className: "mono text-xs flex items-center gap-1.5", style: { color: lift("#1E6E5A") } },
                         React.createElement(Check, { size: 11 }),
@@ -8325,7 +8586,7 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
             React.createElement("div", { className: "p-4 pt-3 flex gap-2 shrink-0" },
                 React.createElement("input", { value: frage, onChange: (e) => setFrage(e.target.value), onKeyDown: (e) => { if (e.key === "Enter")
                         senden(); }, placeholder: "Frag etwas oder sag, was du geplant haben willst", className: "pl-input px-3 py-2 rounded text-sm flex-1", disabled: laeuft }),
-                React.createElement("button", { onClick: senden, disabled: laeuft || !frage.trim(), className: "px-3 py-2 rounded mono text-xs shrink-0", style: { background: "var(--ink)", color: "var(--paper)", opacity: laeuft || !frage.trim() ? 0.5 : 1 } }, "Senden")))));
+                React.createElement("button", { onClick: senden, disabled: laeuft || !frage.trim(), className: "px-3 py-2 rounded mono text-xs shrink-0", style: { background: "var(--ink)", color: "var(--card)", opacity: laeuft || !frage.trim() ? 0.5 : 1 } }, "Senden")))));
 }
 /* ════════════════ Rezept von Claude ════════════════ */
 function RecipeAiSheet({ onClose, onFertig }) {
@@ -8356,7 +8617,7 @@ function RecipeAiSheet({ onClose, onFertig }) {
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex items-start justify-between gap-2" },
                 React.createElement("div", { className: "mono text-xs pl-muted" }, "Rezept von Claude"),
@@ -8365,12 +8626,12 @@ function RecipeAiSheet({ onClose, onFertig }) {
             React.createElement("textarea", { value: wunsch, onChange: (e) => setWunsch(e.target.value), placeholder: "Was möchtest du kochen? Zum Beispiel: etwas mit roten Linsen und Kokosmilch, für 2, unter 30 Minuten", rows: 3, className: "pl-input px-2 py-2 rounded text-sm", style: { resize: "vertical" }, autoFocus: true }),
             fehler && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#A03A5E") } }, fehler)),
             React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("button", { onClick: los, disabled: laeuft || !wunsch.trim() || !schluessel, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)", opacity: laeuft || !wunsch.trim() || !schluessel ? 0.5 : 1 } }, laeuft ? "Claude kocht…" : "Rezept erzeugen"),
+                React.createElement("button", { onClick: los, disabled: laeuft || !wunsch.trim() || !schluessel, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)", opacity: laeuft || !wunsch.trim() || !schluessel ? 0.5 : 1 } }, laeuft ? "Claude kocht…" : "Rezept erzeugen"),
                 React.createElement("button", { onClick: () => setSchluesselOffen((o) => !o), className: "pl-btn px-2.5 py-2 rounded mono text-xs ml-auto" }, schluessel ? "Schlüssel ändern" : "Schlüssel eintragen")),
             schluesselOffen && (React.createElement("div", { className: "border-t pl-hair pt-3 flex flex-col gap-2" },
                 React.createElement("input", { type: "password", value: schluessel, onChange: (e) => setSchluessel(e.target.value), onBlur: () => aiSetKey(schluessel), placeholder: "sk-ant-…", className: "pl-input px-2 py-1.5 rounded mono text-xs", autoComplete: "off" }),
                 React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Dein Schlüssel von console.anthropic.com. Er bleibt im Browser dieses Geräts und wandert nie ins Repository — das ist öffentlich. Gesendet wird nur dein Kochwunsch, nichts aus deinem Planer."),
-                schluessel && (React.createElement("button", { onClick: () => { aiSetKey(""); setSchluessel(""); }, className: "pl-btn px-2.5 py-1 rounded mono text-xs self-start", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" } }, "Schlüssel löschen")))),
+                schluessel && (React.createElement("button", { onClick: () => { aiSetKey(""); setSchluessel(""); }, className: "pl-btn px-2.5 py-1 rounded mono text-xs self-start", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } }, "Schlüssel löschen")))),
             React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Das Rezept öffnet sich danach zum Nachbessern. Die Nährwerte rechnet der Planer selbst aus den Zutaten."))));
 }
 /* ════════════════ Rezept einfügen ════════════════
@@ -8386,7 +8647,7 @@ function RecipePasteSheet({ onClose, onFertig }) {
         return () => { document.body.style.overflow = prev; };
     }, []);
     const genug = erkannt && (erkannt.ingredients.length > 0 || erkannt.steps.length > 0);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex items-start justify-between gap-2" },
                 React.createElement("div", { className: "mono text-xs pl-muted" }, "Rezept einfügen"),
@@ -8412,7 +8673,7 @@ function RecipePasteSheet({ onClose, onFertig }) {
                     + (erkannt.ingredients.length > 6 ? "  ·  …" : ""))))),
             text.trim() && !genug && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#A03A5E") } }, "Daraus wird nichts erkannt. Braucht es eine Zutatenliste mit Mengen? Sonst lieber über „Neu\" von Hand anlegen.")),
             React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("button", { onClick: () => genug && onFertig(erkannt), disabled: !genug, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)", opacity: genug ? 1 : 0.5 } }, "Rezept eintragen")),
+                React.createElement("button", { onClick: () => genug && onFertig(erkannt), disabled: !genug, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)", opacity: genug ? 1 : 0.5 } }, "Rezept eintragen")),
             React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Der Text bleibt im Gerät - nichts wird verschickt, nichts kostet etwas. Das Rezept öffnet sich danach zum Nachbessern; schau die Mengen kurz durch. Die Nährwerte rechnet der Planer selbst aus den Zutaten."))));
 }
 /* ════════════════ Abendplanung ════════════════
@@ -8539,7 +8800,7 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
             setTimeout(() => setPopped(null), 340);
         }
     };
-    return (React.createElement("div", { ref: bandRef, className: "flex items-center flex-wrap gap-1.5 pt-2" },
+    return (React.createElement("div", { ref: bandRef, className: "pl-unten flex items-center flex-wrap gap-1.5 pt-3" },
         /* Am Handy fällt die Überschrift weg. Die Knöpfe sagen selbst,
            was sie sind, und ohne sie passt das Band dort in zwei Zeilen
            statt in drei - unter einem bildschirmhohen Raster zählt jede
@@ -8548,7 +8809,7 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
         alle.map((r) => {
             var _a;
             const s = routineStand(r, checks, weekStart, today);
-            const c = ((_a = CATS[r.cat]) === null || _a === void 0 ? void 0 : _a.color) || "#6F7A72";
+            const c = satt(katFarbe(r.cat));
             /* Am Zieltag schon abgehakt? Dann ist der Knopf auch ein
                Rückgängig - sonst wäre ein Fehltipp nicht zu heilen. */
             const amZiel = (checks[zielTag] || []).includes(r.id);
@@ -8581,11 +8842,9 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                        das Wochensoll, bleibt es getönt: erledigt, aber
                        nicht heute. */
                     /* Offene Routinen liegen als helle Plättchen auf dem
-                       farbigen Grund. Durchsichtig ließ die Koralle
-                       durchscheinen - der Text stand dann auf einem
-                       Mittelton und war kaum zu lesen. */
+                       Schnee, sonst fehlte ihnen die Kante. */
                     background: stufe === "voll" ? c : stufe === "satt" ? hexA(c, 0.16) : "var(--card)",
-                    color: stufe === "voll" ? "#FFF" : stufe === "satt" ? c : "var(--ink)",
+                    color: stufe === "voll" ? "#FFF" : stufe === "satt" ? lift(c) : "var(--ink)",
                     border: `1px solid ${stufe === "voll" ? c
                         : stufe === "satt" ? hexA(c, 0.5)
                             : stufe === "linie" ? "var(--line)" : hexA(c, 0.55)}`,
@@ -8602,9 +8861,9 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                 /* Der Punkt trägt die Farbe, solange der Knopf sie nicht
                    selbst trägt - sonst wäre nicht zu sehen, wozu etwas
                    gehört, bevor es erledigt ist. */
-                !gefaerbt && React.createElement("span", { className: "rounded-full shrink-0", style: { width: 5, height: 5, background: c } }),
+                !gefaerbt && React.createElement("span", { className: "rounded-full shrink-0", style: { width: 7, height: 7, background: c } }),
                 React.createElement("span", { className: "text-sm" }, r.title),
-                React.createElement("span", { className: "mono text-xs", style: { opacity: stufe === "voll" ? 0.85 : 1, color: stufe === "voll" ? "#FFF" : stufe === "satt" ? c : "var(--muted)" } },
+                React.createElement("span", { className: "mono text-xs", style: { opacity: stufe === "voll" ? 0.85 : 1, color: stufe === "voll" ? "#FFF" : stufe === "satt" ? lift(c) : "var(--muted)" } },
                     s.hits, "/", s.soll),
                 s.serie > 1 && (React.createElement("span", { className: "mono text-xs flex items-center gap-0.5", style: { color: stufe === "voll" ? "#FFF" : lift("#8A4E1C"), opacity: stufe === "voll" ? 0.85 : 1 } },
                     React.createElement(Flame, { size: 10 }),
@@ -8627,15 +8886,15 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
         zug && zug.r && (React.createElement("div", { className: "fixed z-50 px-2.5 py-1.5 rounded-full flex items-center gap-1.5 mono text-xs pointer-events-none", style: {
                 left: zug.x, top: zug.y,
                 transform: "translate(-50%, -190%)",
-                background: zug.ziel ? "var(--ink)" : "var(--paper)",
-                color: zug.ziel ? "var(--paper)" : "var(--muted)",
+                background: zug.ziel ? "var(--ink)" : "var(--card)",
+                color: zug.ziel ? "var(--card)" : "var(--muted)",
                 border: "1px solid var(--ink)",
-                boxShadow: "0 4px 14px rgba(0,0,0,.18)",
+                boxShadow: "var(--schein-hoch)",
                 whiteSpace: "nowrap",
             } },
             React.createElement("span", null, zug.r.title),
             zug.ziel
-                ? React.createElement("span", { style: { opacity: 0.75 } },
+                ? React.createElement("span", { style: { opacity: 0.9 } },
                     datumKurz(zug.ziel.tag),
                     " ",
                     minsToLabel(ablegeZeit(zug.ziel.minute, zug.ziel.von, zug.ziel.bis, ROUTINE_DAUER)),
@@ -8645,12 +8904,12 @@ function RoutinenBand({ routines, checks, weekStart, zielTag, heuteKey, today, o
                 : React.createElement("span", null, "ins Raster ziehen")))));
 }
 /* ════════════════ Bibelverse ════════════════ */
-const BIBEL_FARBE = "#12657F"; /* dieselbe Farbe wie die Kategorie "Glauben" */
+const BIBEL_FARBE = "#246A70"; /* dieselbe Farbe wie die Kategorie "Glauben" */
 /* Der Vers, der beim ersten Öffnen des Tages aufgeht. Ein Tippen daneben
    schliesst ihn - er ist da schon gesichert und steht im Bibel-Tab. */
 function VersSheet({ vers, onClose, onAlle }) {
     const c = lift(BIBEL_FARBE);
-    return (React.createElement("div", { onClick: onClose, className: "fixed inset-0 z-50 flex items-center justify-center p-5", style: { background: "rgba(25,29,26,.34)" } },
+    return (React.createElement("div", { onClick: onClose, className: "fixed inset-0 z-50 flex items-center justify-center p-5", style: { background: "var(--schleier)" } },
         React.createElement("div", { className: "pl-sheet pl-rise pl-scroll rounded-lg w-full md:max-w-md px-6 py-6 flex flex-col gap-4 overflow-y-auto", style: { maxHeight: "86vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex flex-col gap-1" },
                 React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, "Vers des Tages"),
@@ -8658,7 +8917,7 @@ function VersSheet({ vers, onClose, onAlle }) {
             React.createElement("p", { className: "text-lg leading-relaxed" }, vers.text),
             React.createElement("div", { className: "mono text-sm", style: { color: c } }, vers.stelle),
             React.createElement("div", { className: "flex items-center gap-2 pt-1" },
-                React.createElement("button", { onClick: onClose, className: "flex-1 py-2.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)", border: "1px solid var(--ink)" } }, "Amen"),
+                React.createElement("button", { onClick: onClose, className: "flex-1 py-2.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)", border: "1px solid var(--ink)" } }, "Amen"),
                 React.createElement("button", { onClick: onAlle, className: "pl-btn px-3 py-2.5 rounded mono text-xs shrink-0" }, "Alle Verse")))));
 }
 /* Die Sammlung: oben der heutige Vers, darunter die gelesenen Tage.
@@ -8674,7 +8933,7 @@ function BibelView({ heute, gelesen, onOeffnen }) {
     return (React.createElement("div", { className: "px-4 md:px-6 pb-6 flex flex-col gap-3 md:max-w-2xl md:mx-auto" },
         !heute && (React.createElement("div", { className: "pl-card rounded p-5 text-center" },
             React.createElement("p", { className: "text-sm pl-muted leading-relaxed" }, "Die Verse konnten nicht geladen werden. Die Datei „verse.js\" muss im selben Ordner wie „app.js\" liegen."))),
-        heute && (React.createElement("button", { onClick: onOeffnen, className: "pl-card rounded p-5 text-left flex flex-col gap-2", style: { borderLeft: `3px solid ${BIBEL_FARBE}` } },
+        heute && (React.createElement("button", { onClick: onOeffnen, className: "pl-card rounded p-5 text-left flex flex-col gap-2", style: { borderLeft: `3px solid ${satt(BIBEL_FARBE)}` } },
             React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, "Vers des Tages"),
             React.createElement("span", { className: "text-base leading-relaxed" }, heute.text),
             React.createElement("span", { className: "mono text-xs", style: { color: c } }, heute.stelle))),
@@ -8716,10 +8975,10 @@ function RecipeList({ recipes, filter, query, onFilter, onQuery, onAdd, onOpen, 
             onKi && React.createElement("button", { onClick: onKi, className: "pl-btn px-3 py-2 rounded mono text-xs shrink-0", title: "Rezept von Claude erzeugen lassen" }, "Claude")),
         belegt.length > 0 && (React.createElement("div", { className: "flex flex-wrap gap-1.5" }, [["alle", "alle"], ...belegt.map((k) => [k, RECIPE_CATS[k].label])].map(([k, lbl]) => {
             const an = filter === k;
-            const farbe = k === "alle" ? "var(--ink)" : RECIPE_CATS[k].color;
+            const farbe = k === "alle" ? "var(--ink)" : satt(RECIPE_CATS[k].color);
             return (React.createElement("button", { key: k, onClick: () => onFilter(k), className: "px-2.5 py-1 rounded-full mono text-xs", style: {
                     background: an ? farbe : "transparent",
-                    color: an ? "#FFF" : "var(--muted)",
+                    color: !an ? "var(--muted)" : k === "alle" ? "var(--card)" : "#FFF",
                     border: `1px solid ${an ? farbe : "var(--line)"}`,
                 } }, lbl));
         }))),
@@ -8734,7 +8993,7 @@ function RecipeList({ recipes, filter, query, onFilter, onQuery, onAdd, onOpen, 
             const eigenKcal = String(r.kcal || "").trim();
             const kcalZeile = eigenKcal || (rechneMakros(r).jePortion.kcal || "");
             return (React.createElement("button", { key: r.id, onClick: () => onOpen(r.id), className: "pl-card rounded p-3 text-left flex items-center gap-3" },
-                React.createElement("span", { className: "w-1 self-stretch rounded-full shrink-0", style: { background: k.color, minHeight: 34 } }),
+                React.createElement("span", { className: "w-1 self-stretch rounded-full shrink-0", style: { background: satt(k.color), minHeight: 34 } }),
                 React.createElement("span", { className: "flex-1 min-w-0" },
                     React.createElement("span", { className: "text-sm font-medium block truncate" }, r.title || "Ohne Titel"),
                     React.createElement("span", { className: "mono text-xs pl-muted" },
@@ -8777,9 +9036,9 @@ function RecipeView({ recipe, onClose, onEdit }) {
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
-            React.createElement("div", { style: { background: hexA(k.color, 0.14), borderBottom: `2px solid ${k.color}` }, className: "px-5 pt-4 pb-4" },
+            React.createElement("div", { style: { background: hexA(satt(k.color), 0.12) }, className: "px-5 pt-4 pb-4" },
                 React.createElement("div", { className: "flex items-start justify-between gap-3" },
                     React.createElement("div", { className: "min-w-0" },
                         React.createElement("div", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, k.label),
@@ -8819,7 +9078,7 @@ function RecipeView({ recipe, onClose, onEdit }) {
                 schritte.length > 0 && (React.createElement("div", null,
                     React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Zubereitung"),
                     React.createElement("ol", { className: "flex flex-col gap-2" }, schritte.map((s, i) => (React.createElement("li", { key: i, className: "flex gap-2.5" },
-                        React.createElement("span", { className: "mono text-xs shrink-0 rounded-full flex items-center justify-center", style: { width: 20, height: 20, background: hexA(k.color, 0.18), color: c, marginTop: 1 } }, i + 1),
+                        React.createElement("span", { className: "mono text-xs shrink-0 rounded-full flex items-center justify-center", style: { width: 20, height: 20, background: hexA(satt(k.color), 0.14), color: c, marginTop: 1 } }, i + 1),
                         React.createElement("span", { className: "text-sm leading-snug flex-1 min-w-0 break-words" }, s))))))),
                 kcalWert && ziel !== basis
                     ? React.createElement("p", { className: "mono text-xs pl-muted" }, `Gesamt bei ${ziel} ${ziel === 1 ? "Portion" : "Portionen"}: ${Math.round(kcalWert.zahl * ziel)} kcal`)
@@ -8863,7 +9122,7 @@ function RecipeEditor({ recipe, onClose, onSave, onDelete }) {
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: commit },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: commit },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex items-start justify-between gap-2" },
                 React.createElement("div", { className: "mono text-xs pl-muted" }, "Rezept bearbeiten"),
@@ -8875,9 +9134,9 @@ function RecipeEditor({ recipe, onClose, onSave, onDelete }) {
                 React.createElement("div", { className: "flex flex-wrap gap-1.5" }, RECIPE_CAT_KEYS.map((k) => {
                     const an = recipe.cat === k;
                     return (React.createElement("button", { key: k, onClick: () => onSave({ cat: k }), className: "px-2.5 py-1 rounded-full mono text-xs", style: {
-                            background: an ? RECIPE_CATS[k].color : "transparent",
+                            background: an ? satt(RECIPE_CATS[k].color) : "transparent",
                             color: an ? "#FFF" : "var(--muted)",
-                            border: `1px solid ${an ? RECIPE_CATS[k].color : "var(--line)"}`,
+                            border: `1px solid ${an ? satt(RECIPE_CATS[k].color) : "var(--line)"}`,
                         } }, RECIPE_CATS[k].label));
                 }))),
             React.createElement("div", { className: "flex flex-wrap items-end gap-4" },
@@ -8922,11 +9181,11 @@ function RecipeEditor({ recipe, onClose, onSave, onDelete }) {
                     "Schritt")),
             React.createElement("div", { className: "flex items-center gap-2 pt-1" },
                 React.createElement("button", { onClick: () => (confirmDel ? onDelete() : setConfirmDel(true)), className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: confirmDel
-                        ? { background: "#A03A5E", color: "#FFF", borderColor: "#A03A5E" }
-                        : { color: lift("#A03A5E"), borderColor: "#A03A5E" } },
+                        ? { background: satt("#A03A5E"), color: "#FFF", borderColor: satt("#A03A5E") }
+                        : { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } },
                     React.createElement(Trash2, { size: 13 }),
                     confirmDel ? "sicher?" : "Löschen"),
-                React.createElement("button", { onClick: commit, className: "px-4 py-2 rounded mono text-xs ml-auto", style: { background: "var(--ink)", color: "var(--paper)" } }, "Fertig")))));
+                React.createElement("button", { onClick: commit, className: "px-4 py-2 rounded mono text-xs ml-auto", style: { background: "var(--ink)", color: "var(--card)" } }, "Fertig")))));
 }
 /* Termine, die sich zeitlich überschneiden, nebeneinander legen. Vorher
    lagen sie exakt übereinander und der hintere war schlicht unsichtbar -
@@ -8982,6 +9241,320 @@ function tagesFenster(days, cols, selectedDay) {
     const idx = Math.max(0, days.findIndex((d) => dayKey(d) === selectedDay));
     const start = Math.min(idx, Math.max(0, days.length - cols));
     return days.slice(start, start + cols);
+}
+
+/* ════════════════ Bergkamm ════════════════
+   Jeder Tag ist ein Berg. Das ist die alte Lastanzeige in einer Form,
+   die man ohne Hinsehen versteht: Wo es hoch ist, ist es voll, und wo
+   es flach ist, passt noch etwas hin. Heute steht ein roter Punkt am
+   Hang und steigt mit jedem erledigten Termin ein Stück höher. */
+const TAGE_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+const MONATE = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const MONATE_KURZ = ["Jän.", "Feb.", "März", "April", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
+const ZAHLWORT = ["null", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf"];
+const zahlwort = (n) => ZAHLWORT[n] || String(n);
+const wochentagIdx = (d) => (d.getDay() + 6) % 7;
+/* "11.–17. Jänner" - der Monat nur zweimal, wenn es zwei sind */
+function wochenSpanne(montag) {
+    const s = addDays(montag, 6);
+    return montag.getMonth() === s.getMonth()
+        ? `${montag.getDate()}.–${s.getDate()}. ${MONATE[s.getMonth()]}`
+        : `${montag.getDate()}. ${MONATE_KURZ[montag.getMonth()]} – ${s.getDate()}. ${MONATE_KURZ[s.getMonth()]}`;
+}
+/* 435 -> "7:15 Std.", 45 -> "45 Min." */
+function stundenText(min) {
+    const h = Math.floor(min / 60), m = Math.round(min % 60);
+    return h === 0 ? m + " Min." : h + (m ? ":" + pad(m) : "") + " Std.";
+}
+const zeitKurz = (min) => Math.floor(min / 60) + ":" + pad(min % 60);
+
+/* Was an einem Tag wirklich gegangen wird.
+
+   Ganztägiges hat keine Höhe, Ausgefallenes und Verschobenes wird nicht
+   gegangen. Überschneiden sich zwei Termine, zählt die Zeit einmal: Der
+   Tag wird davon nicht länger.
+
+   jetztMin ist die Uhrzeit in Minuten; für vergangene Tage 1440, für
+   kommende -1. */
+const LEERER_TAG = { minuten: 0, anteil: 0, stationen: 0, ausgelassen: 0, offen: 0, ungehakt: 0, laufend: null };
+function tagesLauf(blocks, jetztMin) {
+    const mitZeit = blocks.filter((b) => !b.allDay && b.dur > 0);
+    const weg = mitZeit.filter((b) => b.status !== "skipped" && b.status !== "moved")
+        .sort((a, b) => a.start - b.start);
+    let minuten = 0, bis = -1, summe = 0, geschafft = 0, offen = 0, ungehakt = 0, laufend = null;
+    for (const b of weg) {
+        const ende = b.start + b.dur;
+        minuten += Math.max(0, ende - Math.max(bis, b.start));
+        bis = Math.max(bis, ende);
+        summe += b.dur;
+        /* Termine aus Google lassen sich hier nicht abhaken - vorbei
+           heißt bei ihnen gegangen, sonst käme man an Unitagen nie oben
+           an. */
+        if (b.status === "done" || (b.external && ende <= jetztMin))
+            geschafft += b.dur;
+        else if (ende <= jetztMin)
+            ungehakt++;
+        else {
+            offen++;
+            if (b.start <= jetztMin)
+                laufend = b;
+        }
+    }
+    return {
+        minuten: minuten, anteil: summe ? geschafft / summe : 0, stationen: weg.length,
+        ausgelassen: mitZeit.length - weg.length, offen: offen, ungehakt: ungehakt, laufend: laufend,
+    };
+}
+/* Der vollste Tag der Woche ist der höchste Berg, die übrigen stehen im
+   Verhältnis dazu. Unter vier Stunden wird nicht weiter gestreckt: Sonst
+   wäre in einer ruhigen Woche ein einzelner Kaffee schon der Gipfel. */
+const BERG_HOCH = 30;
+function bergHoehe(minuten, hoechste) {
+    if (!minuten)
+        return 3;
+    const teil = Math.min(1, minuten / Math.max(240, hoechste || 0));
+    return Math.round((5 + (BERG_HOCH - 5) * Math.pow(teil, 1.2)) * 10) / 10;
+}
+/* Der eine Satz über dem Kamm. In der Woche sagt er, wo noch Luft ist,
+   sonst, was heute noch kommt. Länger als SATZ_MAX passt er am Handy
+   nicht in eine Zeile. */
+const SATZ_MAX = 27;
+function bergSatz({ laeufe, days, visibleDays, todayKey, selectedDay }) {
+    const keys = days.map(dayKey);
+    const l = (k) => (laeufe && laeufe[k]) || LEERER_TAG;
+    const name = (k, kurz) => (kurz ? DAY_NAMES : TAGE_LANG)[keys.indexOf(k)] || "";
+    if (visibleDays.length >= 7) {
+        if (keys[6] < todayKey) {
+            const z = keys.reduce((s, k) => {
+                const t = l(k);
+                return { alle: s.alle + t.stationen + t.ausgelassen, da: s.da + t.stationen - t.ungehakt };
+            }, { alle: 0, da: 0 });
+            return z.alle ? `${z.da} von ${z.alle} geschafft.` : "Eine flache Woche.";
+        }
+        const kommend = keys.filter((k) => k > todayKey);
+        if (kommend.length) {
+            const hoechste = Math.max.apply(null, keys.map((k) => l(k).minuten));
+            if (!hoechste)
+                return "Noch alles flach.";
+            const flach = kommend.filter((k) => l(k).minuten <= hoechste * 0.6)
+                .sort((a, b) => l(a).minuten - l(b).minuten || (a < b ? -1 : 1))
+                .slice(0, 2).sort();
+            if (!flach.length)
+                return "Steil bis " + name(kommend[kommend.length - 1]) + ".";
+            const satz = "Flach: " + flach.map((k) => name(k)).join(" und ") + ".";
+            return satz.length <= SATZ_MAX ? satz : "Flach: " + flach.map((k) => name(k, true)).join(" und ") + ".";
+        }
+    }
+    const k = visibleDays.some((d) => dayKey(d) === todayKey) ? todayKey : selectedDay;
+    const t = l(k);
+    if (k !== todayKey) {
+        if (!t.minuten)
+            return name(k) + (k < todayKey ? " war flach." : " ist noch flach.");
+        return name(k) + ": " + stundenText(t.minuten);
+    }
+    if (t.laufend)
+        return "Im Anstieg: " + (t.laufend.title || "Termin") + ".";
+    if (t.offen)
+        return t.offen === 1 ? "Noch ein Anstieg heute." : `Noch ${zahlwort(t.offen)} Anstiege heute.`;
+    if (t.ungehakt)
+        return `Noch ${zahlwort(t.ungehakt)} abhaken.`;
+    return t.stationen ? "Gipfel erreicht." : "Heute ist alles flach.";
+}
+/* Geht sich das aus? Sagt, was im Weg steht, bis wann, und ab wann es
+   stattdessen ginge (danach). */
+function gehtSichAus(blocks, start, dur, ohneId) {
+    const belegt = blocks.filter((b) => !b.allDay && b.id !== ohneId && b.status !== "skipped" && b.status !== "moved");
+    const imWeg = (t) => belegt.filter((b) => t < b.start + b.dur && t + dur > b.start)
+        .sort((a, b) => (b.start + b.dur) - (a.start + a.dur))[0] || null;
+    const wer = imWeg(start);
+    if (!wer)
+        return { frei: true, wer: null, bis: null, danach: null };
+    const bis = wer.start + wer.dur;
+    let t = bis;
+    for (let naechster = wer; naechster; naechster = imWeg(t))
+        t = Math.max(t, Math.ceil((naechster.start + naechster.dur) / SLOT) * SLOT);
+    return { frei: false, wer: wer, bis: bis, danach: t + dur <= DAY_END * 60 ? t : null };
+}
+
+/* Sieben Berge, für jeden Wochentag einer - der Montag sieht immer aus
+   wie der Montag. Angaben in Hundertsteln der Spalte und der Höhe:
+   Gipfel, dann je zwei Schultern links und rechts. Der Fuß liegt immer
+   in den unteren Ecken, dadurch schließen sie nahtlos aneinander an. */
+const BERG_FORMEN = [
+    [48, 24, 40, 31, 48, 67, 44, 73, 36],
+    [53, 25, 48, 32, 56, 68, 52, 74, 44],
+    [46, 21, 46, 28, 52, 62, 40, 69, 47],
+    [55, 27, 37, 35, 45, 71, 47, 78, 39],
+    [44, 18, 50, 25, 56, 60, 38, 66, 29],
+    [52, 26, 45, 34, 52, 69, 56, 77, 48],
+    [49, 22, 41, 30, 50, 66, 46, 74, 53],
+];
+const bergForm = (i) => BERG_FORMEN[((i % 7) + 7) % 7];
+/* Wo der Punkt am Hang steht: 0 am Einstieg, 1 am Gipfel. Die Marken
+   dazwischen folgen der Länge des Weges, nicht der Höhe - auf dem Absatz
+   zwischen den Schultern geht es eben kurz flach dahin. */
+function bergPunkt(i, anteil) {
+    const f = bergForm(i);
+    const weg = [[6, 86], [f[1], f[2]], [f[3], f[4]], [f[0], 0]], marken = [0, 0.5, 0.63, 1];
+    const t = Math.max(0, Math.min(1, anteil || 0));
+    let n = 0;
+    while (n < 2 && t > marken[n + 1])
+        n++;
+    const s = (t - marken[n]) / (marken[n + 1] - marken[n]);
+    return [weg[n][0] + (weg[n + 1][0] - weg[n][0]) * s, weg[n][1] + (weg[n + 1][1] - weg[n][1]) * s];
+}
+/* Ein Berg, gezeichnet in ein Kästchen von 100 mal 100 und dann auf
+   Breite und Höhe gezogen. Es sind nur gerade Kanten, die vertragen das;
+   und weil allein die Höhe des Kästchens zählt, wächst der Berg mit
+   einem gewöhnlichen Übergang. */
+function Berg({ form, hoehe, vorn, children }) {
+    const f = bergForm(form);
+    return (React.createElement("span", { className: vorn ? "pl-berg" : undefined, style: { height: hoehe }, "aria-hidden": "true" },
+        React.createElement("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none" },
+            React.createElement("path", {
+                d: `M0 100L${f[1]} ${f[2]}L${f[3]} ${f[4]}L${f[0]} 0L${f[5]} ${f[6]}L${f[7]} ${f[8]}L100 100V104H0Z`,
+                fill: vorn ? "var(--card)" : "currentColor",
+            }),
+            /* Schattenseite */
+            vorn && React.createElement("path", {
+                d: `M${f[0]} 0L${f[5]} ${f[6]}L${f[7]} ${f[8]}L100 100L${f[0] + 24} 110L${f[0] + 13} 72L${f[0] + 2} 50Z`,
+                fill: "var(--fels)",
+            })),
+        children));
+}
+/* Die hintere Kette: reine Landschaft, immer dieselbe. Ein Stück von 392
+   Pixeln, oft genug wiederholt, dass es auch über einen sehr breiten
+   Schirm reicht. */
+const KETTE_BREIT = 392;
+function ketteZeichnen(taeler, gipfel, hoch, mal) {
+    let p = `M-8 ${hoch}V${taeler[0]}`;
+    for (let w = 0; w < mal; w++)
+        for (let i = 0; i < 7; i++)
+            p += `L${w * KETTE_BREIT + i * 56 - 6} ${taeler[i]}L${w * KETTE_BREIT + i * 56 + 24 + (i % 3) * 3} ${gipfel[i]}`;
+    return p + `V${hoch}Z`;
+}
+const KETTE_FERN = ketteZeichnen([27, 20, 30, 18, 27, 15, 24], [10, 5, 15, 3, 11, 1, 12], 36, 9);
+const KETTE_NAH = ketteZeichnen([17, 15, 18, 14, 17, 13, 16], [8, 4, 11, 9, 2, 10, 6], 22, 9);
+function Kette({ pfad, hoch, farbe }) {
+    return (React.createElement("svg", { width: KETTE_BREIT * 9, height: hoch, viewBox: `0 0 ${KETTE_BREIT * 9} ${hoch}`, "aria-hidden": "true" },
+        React.createElement("path", { d: pfad, fill: farbe || "currentColor" })));
+}
+/* Übergang vom Himmel zum Schnee in den Bereichen ohne Raster */
+function Horizont() {
+    return (React.createElement("div", { className: "pl-himmel pl-horizont", style: { paddingTop: 0 }, "aria-hidden": "true" },
+        React.createElement(Kette, { pfad: KETTE_FERN, hoch: 36 }),
+        React.createElement(Kette, { pfad: KETTE_NAH, hoch: 22, farbe: "var(--paper)" })));
+}
+/* Die Kopfzeile des Rasters: Berge und Tagesnamen.
+
+   Zeigt das Raster nicht die ganze Woche, stehen dahinter die sieben
+   Tage als hintere Kette - antippen holt einen Tag nach vorne. Das war
+   vorher ein eigener Streifen mit Balken; jetzt ist es dieselbe
+   Auskunft im selben Bild. */
+function Kammkopf({ woche, visibleDays, tpl, eng, todayKey, selectedDay, onSelectDay, laeufe }) {
+    const l = (d) => (laeufe && laeufe[dayKey(d)]) || LEERER_TAG;
+    const hoechste = Math.max.apply(null, woche.map((d) => l(d).minuten));
+    const kette = visibleDays.length < 7;
+    const vorne = visibleDays.map(dayKey);
+    const heuteVorn = vorne.indexOf(todayKey) > -1;
+    const kurz = (d) => DAY_NAMES[wochentagIdx(d)] + " " + d.getDate();
+    const lang = (d) => TAGE_LANG[wochentagIdx(d)] + ", " + d.getDate() + ". " + MONATE[d.getMonth()]
+        + (l(d).minuten ? ", " + stundenText(l(d).minuten) + " geplant" : ", nichts geplant");
+    const punkt = (d, fern) => {
+        const i = wochentagIdx(d), t = l(d);
+        const ort = t.minuten ? bergPunkt(fern ? i + 3 : i, t.anteil) : [bergForm(fern ? i + 3 : i)[0], 0];
+        return React.createElement("span", {
+            className: "pl-wanderer" + (eng || fern ? " klein" : "") + (fern ? " fern" : ""),
+            style: { left: ort[0] + "%", top: ort[1] + "%" },
+        });
+    };
+    return (React.createElement("div", { className: "pl-tagkopf", style: { "--weg": kette ? "32px" : "8px" } },
+        kette
+            ? React.createElement("div", { className: "pl-fernberge", "aria-hidden": "true" }, woche.map((d) => {
+                const k = dayKey(d);
+                return (React.createElement(Berg, { key: k, form: wochentagIdx(d) + 3, hoehe: bergHoehe(l(d).minuten, hoechste) * 0.8 },
+                    k === todayKey && !heuteVorn && punkt(d, true)));
+            }))
+            : React.createElement("div", { className: "pl-fernkamm" }, React.createElement(Kette, { pfad: KETTE_FERN, hoch: 36 })),
+        kette && React.createElement("div", { className: "pl-kette" }, woche.map((d) => {
+            const k = dayKey(d);
+            return (React.createElement("button", {
+                key: k, onClick: () => onSelectDay && onSelectDay(k),
+                className: "pl-kettentag mono" + (vorne.indexOf(k) > -1 ? " vorn" : ""),
+                "aria-pressed": k === selectedDay, "aria-label": lang(d),
+            }, kurz(d)));
+        })),
+        React.createElement("div", { className: "pl-gipfelzeile", style: { gridTemplateColumns: tpl } },
+            React.createElement("span", null),
+            visibleDays.map((d) => {
+                const k = dayKey(d), heute = k === todayKey;
+                return (React.createElement("button", {
+                    key: k, className: "pl-gipfel", onClick: onSelectDay ? () => onSelectDay(k) : undefined,
+                    "aria-label": lang(d), "aria-pressed": k === selectedDay,
+                },
+                    React.createElement(Berg, { form: wochentagIdx(d), hoehe: bergHoehe(l(d).minuten, hoechste), vorn: true },
+                        heute && punkt(d, false)),
+                    /* Unterstrichen nur, wenn nicht ohnehin heute gewählt
+                       ist - sonst stünde immer irgendwo ein Strich */
+                    React.createElement("span", { className: "pl-tagname mono" + (heute ? " heute" : "")
+                            + (k === selectedDay && !heute && !kette ? " gewaehlt" : "") + (eng ? " eng" : "") }, kurz(d))));
+            }))));
+}
+/* Die Wegmarke an der Zeitachse. Rot-weiß-rot, wie am Baum am Wegrand:
+   Hier geht es gerade lang. */
+function Wegmarke({ breit = 26 }) {
+    return (React.createElement("svg", { width: breit, height: breit * 17 / 26, viewBox: "0 0 26 17", "aria-hidden": "true", style: { display: "block" } },
+        React.createElement("rect", { width: 26, height: 17, rx: 1, fill: "#FFFFFF" }),
+        React.createElement("path", { d: "M0 0H26V5.6H0ZM0 11.4H26V17H0Z", fill: "var(--akzent)" })));
+}
+/* Oben gewesen: das Fähnchen an erledigten Terminen */
+function Faehnchen({ klein }) {
+    return (React.createElement("svg", { width: klein ? 10.4 : 13, height: klein ? 12.8 : 16, viewBox: "0 0 13 16", "aria-hidden": "true", style: { display: "block" } },
+        React.createElement("path", { d: "M2 15.2V1.2", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round" }),
+        React.createElement("path", { d: "M2.8 1.4L12.4 4.8L2.8 8.4Z", fill: "currentColor" })));
+}
+/* ── Kopf der Woche ─────────────────────────────────────────
+   Welche Woche, was ist los, welche Ansicht. Ein Aufbau für alle
+   Schirme; wo was steht, entscheidet das Stylesheet. */
+function Wochenkopf({ weekStart, satz, cols, zoom, schmal, beschaeftigt, onWoche, onHeute, onCols, onZoom, onTermin, onHolen, onSichern, children }) {
+    const hier = dayKey(weekStart) === dayKey(mondayOf(new Date()));
+    return (React.createElement("header", { className: "pl-himmel pl-kopf", style: { paddingTop: 0 } },
+        React.createElement("div", { className: "pl-kopf-nav" },
+            React.createElement("button", { onClick: () => onWoche(-7), className: "pl-wolke", "aria-label": "Woche zur\u00FCck" },
+                React.createElement(ChevronLeft, { size: 21 })),
+            React.createElement("span", { className: "pl-spanne mono" },
+                React.createElement("b", null, "KW " + isoWeek(weekStart)),
+                React.createElement("span", { className: "truncate" }, wochenSpanne(weekStart))),
+            React.createElement("button", { onClick: () => onWoche(7), className: "pl-wolke", "aria-label": "Woche vor" },
+                React.createElement(ChevronRight, { size: 21 })),
+            /* Der Weg zurück in die laufende Woche. Früher war das der
+               Heute-Tab; ohne ihn müsste man sich Pfeil für Pfeil
+               zurückklicken. Steht nur da, wenn man wirklich woanders ist. */
+            !hier && React.createElement("button", { onClick: onHeute, className: "pl-wolke" }, "Heute")),
+        React.createElement("button", { onClick: onTermin, className: "pl-plus", "aria-label": "Termin eintragen", title: "Termin eintragen" },
+            React.createElement(Plus, { size: 21 }),
+            React.createElement("span", { className: "pl-nur-breit" }, "Termin")),
+        React.createElement("div", { className: "pl-satz", title: satz }, satz),
+        React.createElement("div", { className: "pl-wahl", role: "group", "aria-label": "Ansicht" },
+            [[1, "Tag"], schmal ? [3, "3 Tage"] : [5, "5 Tage"], [7, "Woche"]].map(([k, lbl]) => React.createElement("button", {
+                key: k, onClick: () => onCols(k), "aria-pressed": cols === k,
+            }, React.createElement("span", null, lbl)))),
+        /* Was man seltener braucht, steht leise daneben */
+        React.createElement("div", { className: "pl-kopf-werk" },
+            React.createElement("button", {
+                onClick: onZoom, className: "pl-wolke",
+                "aria-label": "Höhe des Rasters umschalten, jetzt " + (zoom === "klein" ? "eng" : zoom === "gross" ? "groß" : "normal"),
+                title: "Höhe des Rasters umschalten",
+            },
+                React.createElement(Hoehe, { size: 18 }),
+                React.createElement("span", { className: "pl-nur-breit" }, zoom === "klein" ? "eng" : zoom === "gross" ? "groß" : "normal")),
+            React.createElement("button", { onClick: onHolen, disabled: beschaeftigt, className: "pl-wolke", "aria-label": "Termine aus dem Google-Kalender holen", title: "Termine aus dem Google-Kalender holen" },
+                React.createElement(Calendar, { size: 18 }),
+                React.createElement("span", { className: "pl-nur-breit" }, "Kalender")),
+            React.createElement("button", { onClick: onSichern, disabled: beschaeftigt, className: "pl-wolke", "aria-label": "Diese Woche in den Google-Kalender schreiben", title: "Diese Woche in den Google-Kalender schreiben" },
+                React.createElement(UploadCloud, { size: 19 }),
+                React.createElement("span", { className: "pl-nur-breit" }, "sichern"))),
+        children));
 }
 
 function sichtFenster(visibleDays, blocksFor) {
@@ -9123,7 +9696,7 @@ function SearchSheet({ state, onClose, onZiel }) {
         g.liste.push(t);
     }
     const zuKurz = frage.trim().length > 0 && frage.trim().length < 2;
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-start justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-start justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-lg rounded-b-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "92vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex items-center gap-2" },
                 React.createElement("input", { value: frage, onChange: (e) => setFrage(e.target.value), placeholder: "Suchen — Termine, To-dos, Rezepte, Verse …", className: "pl-input px-3 py-2 rounded text-sm flex-1", autoFocus: true }),
@@ -9181,7 +9754,25 @@ function ablegeZeit(roheMinute, von, bis, dauer) {
     const spaetestens = bis * 60 - (dauer || ROUTINE_DAUER);
     return Math.max(von * 60, Math.min(spaetestens, gerundet));
 }
-function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, tagesLast, fuellen, anpassen, untenRef, untenStand }) {
+/* true, solange die Medienabfrage zutrifft */
+function useMedia(abfrage) {
+    const [trifft, setTrifft] = useState(false);
+    useLayoutEffect(() => {
+        if (typeof window === "undefined" || !window.matchMedia)
+            return;
+        const mq = window.matchMedia(abfrage);
+        const an = () => setTrifft(mq.matches);
+        an();
+        if (mq.addEventListener) {
+            mq.addEventListener("change", an);
+            return () => mq.removeEventListener("change", an);
+        }
+        mq.addListener(an);
+        return () => mq.removeListener(an);
+    }, [abfrage]);
+    return trifft;
+}
+function Grid({ visibleDays, woche, laeufe, todayKey, now, blocksFor, onSlot, onBlock, onMove, gridRef, ppm: ppmRoh, maxH, selectedDay, onSelectDay, offenId, fuellen, anpassen, untenRef, untenStand }) {
     const fenster = sichtFenster(visibleDays, blocksFor);
     const von = fenster[0];
     const bis = fenster[1];
@@ -9192,27 +9783,15 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
     const eigenerRef = useRef(null);
     const scrollRef = gridRef || eigenerRef;
     const n = visibleDays.length;
-    const compact = n >= 5;
-    const tpl = `${compact ? 32 : 40}px repeat(${n},1fr)`;
-    /* Der Ton für "heute" an einer Stelle, damit Kopfzeile, Lastbalken
-       und Jetzt-Linie nicht auseinanderlaufen. */
-    const heuteTon = akzent();
     /* Schmaler Schirm: dort gelten andere Regeln als am großen - kein
        eigenes Scrollfenster, flachere Kopfzeile. */
-    const [schmal, setSchmal] = useState(false);
-    useLayoutEffect(() => {
-        if (typeof window === "undefined" || !window.matchMedia)
-            return;
-        const mq = window.matchMedia("(max-width: 1023px)");
-        const an = () => setSchmal(mq.matches);
-        an();
-        if (mq.addEventListener) {
-            mq.addEventListener("change", an);
-            return () => mq.removeEventListener("change", an);
-        }
-        mq.addListener(an);
-        return () => mq.removeListener(an);
-    }, []);
+    const schmal = useMedia("(max-width: 1023px)");
+    /* Eng wird es nur, wenn beides zusammenkommt: viele Spalten auf einem
+       Schirm in Handybreite. Fünfzig Pixel je Tag heißt kleinere Schrift,
+       und die Uhrzeit steht dann nur noch links am Rand. */
+    const eng = useMedia("(max-width: 671px)") && n >= 5;
+    const schiene = eng ? 30 : 42;
+    const tpl = `${schiene}px repeat(${n},minmax(0,1fr))`;
     /* ── Wie hoch darf das Raster sein? ────────────────────────
        Gemessen, nicht geschätzt - aber nur dort, wo unter dem Raster
        nichts mehr kommt (fuellen). In der Tagesansicht stehen darunter
@@ -9350,8 +9929,7 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
         const rect = areaRef.current && areaRef.current.getBoundingClientRect();
         if (!rect)
             return;
-        const railW = compact ? 32 : 40;
-        const colW = (rect.width - railW) / n;
+        const colW = (rect.width - schiene) / n;
         const colShift = colW > 0 ? Math.round(dx / colW) : 0;
         const idx = visibleDays.findIndex((x) => dayKey(x) === d.day);
         const target = Math.max(0, Math.min(n - 1, idx + colShift));
@@ -9409,90 +9987,43 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
         return { liste: liste, zeilen: zeilenEnde.length };
     }, [visibleDays, blocksFor]);
     const allDayRows = ganztags.zeilen;
+    /* "Jetzt" gibt es nur, wenn heute überhaupt im Bild ist */
+    const heuteIdx = visibleDays.findIndex((d) => dayKey(d) === todayKey);
+    const jetztY = showNow && heuteIdx > -1 ? (nowMin - von * 60) * ppm : null;
     return (React.createElement("div", null,
-        /* Die Tageszeile des Rasters ist jetzt die EINZIGE Tageszeile:
-           Darüber stand bisher noch ein zweiter Streifen mit denselben
-           sieben Tagen. Zwei Zeilen, dieselbe Auskunft, fünfundsechzig
-           Pixel Raster weniger. Also trägt diese hier auch, was nur der
-           Streifen hatte: den Tag auswählen und den Lastbalken. */
-        n > 1 && (React.createElement("div", { className: "pl-tagkopf grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
-            React.createElement("div", null),
-            visibleDays.map((d) => {
-                const k = dayKey(d);
-                const isToday = k === todayKey;
-                const isSel = !!onSelectDay && k === selectedDay;
-                const last = tagesLast ? Math.min(100, tagesLast(k)) : null;
-                return (React.createElement("button", { key: k,
-                    onClick: onSelectDay ? () => onSelectDay(k) : undefined,
-                    className: (schmal ? "px-1 py-1" : "px-1 pt-1.5 pb-1") + " border-l pl-hair text-center",
-                    style: {
-                        cursor: onSelectDay ? "pointer" : "default",
-                        background: isSel ? hexA(surf("#191D1A", "#FFFFFF"), .06) : "transparent",
-                    } },
-                    /* Am Handy flach: Wochentag und Zahl nebeneinander, kein
-                       Kreis, kein Lastbalken. Beides steht schon im Streifen
-                       darüber, der dort die ganze Woche zeigt - und
-                       sechsundzwanzig Pixel gehören lieber dem Tag. */
-                    schmal
-                        ? React.createElement("div", { className: "flex items-baseline justify-center gap-1" },
-                            React.createElement("span", { className: "mono", style: {
-                                    fontSize: 9, letterSpacing: ".06em",
-                                    color: isToday ? heuteTon : "var(--muted)",
-                                } }, DAY_NAMES[(d.getDay() + 6) % 7]),
-                            React.createElement("span", { className: "mono font-medium", style: {
-                                    fontSize: 13, color: isToday ? heuteTon : "var(--ink)",
-                                } }, d.getDate()))
-                        : React.createElement(React.Fragment, null,
-                            React.createElement("div", { className: "mono", style: {
-                                    fontSize: 10, letterSpacing: ".06em",
-                                    color: isToday ? heuteTon : "var(--muted)",
-                                } }, DAY_NAMES[(d.getDay() + 6) % 7]),
-                            /* Der heutige Tag steckt in einem gefüllten Kreis -
-                               so findet ihn das Auge, ohne die Zahlen zu lesen. */
-                            React.createElement("div", { className: "mono font-medium", style: {
-                                    fontSize: 14, lineHeight: "24px",
-                                    width: 24, height: 24, margin: "1px auto 0",
-                                    borderRadius: "50%",
-                                    background: isToday ? heuteTon : "transparent",
-                                    color: isToday ? "var(--paper)" : "var(--ink)",
-                                } }, d.getDate()),
-                            /* Wie voll der Tag ist. Ohne Spur darunter: eine
-                               leere graue Rinne an sieben Tagen wäre nur Gitter. */
-                            last !== null && React.createElement("div", { style: { height: 2, marginTop: 3, borderRadius: 999 } },
-                                React.createElement("div", { className: "pl-bar", style: {
-                                        width: last + "%", height: 2, borderRadius: 999,
-                                        background: isToday ? heuteTon : "var(--line)",
-                                    } })))));
-            }))),
-        allDayRows > 0 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl } },
-            React.createElement("div", { className: "mono pl-muted flex items-center justify-end pr-1 overflow-hidden", style: { fontSize: 9, gridColumn: 1, gridRow: `1 / span ${allDayRows}` } }, compact ? "" : "ganztags"),
+        React.createElement(Kammkopf, {
+            woche: woche || visibleDays, visibleDays: visibleDays, tpl: tpl, eng: eng, todayKey: todayKey,
+            selectedDay: selectedDay, onSelectDay: onSelectDay, laeufe: laeufe,
+        }),
+        React.createElement("div", { className: "pl-rasterkarte" },
+        allDayRows > 0 && (React.createElement("div", { className: "grid border-b pl-hair", style: { gridTemplateColumns: tpl, paddingBottom: 2 } },
             /* Leere Zellen nur für die Tagestrennlinien — die Balken liegen darüber */
             visibleDays.map((d, i) => (React.createElement("div", { key: "spalte-" + dayKey(d), className: "border-l pl-hair", style: { gridColumn: i + 2, gridRow: `1 / span ${allDayRows}` } }))),
             ganztags.liste.map((e) => {
                 const b = e.block;
-                const c = blockColor(b);
+                const ton = blockTon(blockColor(b));
                 const tage = spanTage(b);
                 /* Beginnt bzw. endet der Termin innerhalb der sichtbaren Tage?
                    Sonst läuft der Balken an dieser Kante glatt weiter. */
                 const beginntHier = !b.spanFolge;
                 const endetHier = tage < 2 || spanEnde(b) === dayKey(visibleDays[e.bis]);
-                const r = (an) => (an ? "7px" : "0");
+                const fertig = b.status === "done";
+                const r = (an) => (an ? "5px" : "0");
                 const breite = e.bis - e.von + 1;
                 return (React.createElement("button", { key: b.id, onClick: () => onBlock(b),
-                    className: "pl-block text-left truncate" + (b.external ? " pl-ext" : ""),
-                    title: tage > 1 ? `${b.title} · ${tage} Tage` : b.title,
+                    className: "pl-block text-left truncate",
+                    title: tage > 1 ? `${b.title} · ${tage} Tage` : `${b.title || "Ohne Titel"} · ganztägig`,
                     style: {
                         gridColumn: `${e.von + 2} / span ${breite}`,
                         gridRow: e.zeile + 1,
-                        background: hexA(c, 0.16),
-                        borderLeft: beginntHier ? `2px solid ${c}` : "none",
+                        background: fertig ? ton.fertig : ton.flaeche,
                         borderRadius: `${r(beginntHier)} ${r(endetHier)} ${r(endetHier)} ${r(beginntHier)}`,
                         /* An offenen Enden bis an den Spaltenrand, damit man
                            sieht, dass es weitergeht */
                         marginLeft: beginntHier ? 2 : 0, marginRight: endetHier ? 2 : 0,
                         marginTop: 1, marginBottom: 1, alignSelf: "start",
-                        padding: "1px 4px", fontSize: compact ? 9 : 10, lineHeight: "15px",
-                        minHeight: 15, color: lift(c),
+                        padding: eng ? "1px 4px" : "2px 7px", fontSize: eng ? 11.5 : 13, lineHeight: "17px",
+                        fontWeight: 600, minHeight: 19, color: fertig ? ton.fertigSchrift : ton.schrift,
                     } },
                     /* Läuft er von links herein, zeigt ein Pfeil das an */
                     (beginntHier ? "" : "‹ ") + (b.title || "Ohne Titel") + (endetHier ? "" : " ›")));
@@ -9507,8 +10038,8 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
            Ebenen, von denen keine den Tag ganz zeigte. */
         React.createElement("div", { ref: scrollRef, className: "pl-tagscroll overflow-y-auto", onScroll: randPruefen, style: { maxHeight: fuellen && schmal ? "none" : fuellen ? platz : maxH } },
             React.createElement("div", { className: "grid", ref: areaRef, style: { gridTemplateColumns: tpl, touchAction: "pan-y" }, onPointerMove: onAreaMove, onPointerUp: endDrag, onPointerLeave: endDrag },
-                React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: compact, von: von, bis: bis, hoehe: height }),
-                visibleDays.map((d) => {
+                React.createElement(HourRail, { hours: hours, ppm: ppm, every: labelEvery, compact: eng, von: von, bis: bis, hoehe: height, jetzt: jetztY }),
+                visibleDays.map((d, spaltenNr) => {
                     const k = dayKey(d);
                     let blocks = blocksFor(k).filter((b) => !b.allDay);
                     if (drag) {
@@ -9524,89 +10055,124 @@ function Grid({ visibleDays, todayKey, now, blocksFor, onSlot, onBlock, onMove, 
                     /* Die data-Werte sind der Griff, an dem das Routinenband
                        beim Ziehen den Tag und die Uhrzeit abliest - siehe
                        rasterTreffer. */
-                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", "data-rastertag": k, "data-von": von, "data-bis": bis, "data-ppm": ppm, style: { height, background: k === todayKey ? hexA(akzent(), surf(.09, .055)) : "transparent" } },
+                    return (React.createElement("div", { key: k, className: "relative border-l pl-hair", "data-rastertag": k, "data-von": von, "data-bis": bis, "data-ppm": ppm, style: { height, background: k === todayKey ? hexA("#4C86BD", surf(.06, .1)) : "transparent" } },
                         React.createElement("div", { className: "pl-slot absolute inset-0 cursor-copy", onClick: (e) => handleClick(e, k) }),
                         hours.map((h) => (React.createElement(React.Fragment, { key: h },
                             React.createElement("div", { className: "absolute left-0 right-0 border-t pl-hair pointer-events-none", style: { top: (h - von) * 60 * ppm } }),
                             /* Halbe Stunde nur andeuten - sie hilft beim Schätzen,
                                soll aber nicht wie eine volle Stunde wirken */
                             halbe && h < bis && (React.createElement("div", { className: "absolute left-0 right-0 pointer-events-none", style: { top: (h - von) * 60 * ppm + 30 * ppm, borderTop: "1px dotted var(--line-soft)", opacity: 0.55 } }))))),
+                        /* Von der Wegmarke bis zum heutigen Tag läuft die
+                           Jetzt-Linie nur als Andeutung, hinter den Terminen */
+                        jetztY !== null && spaltenNr < heuteIdx && React.createElement("div", { className: "absolute left-0 right-0 pointer-events-none", style: { top: jetztY - 0.5, height: 1, background: "var(--akzent)", opacity: 0.4 } }),
                         spaltenLegen(blocks).map((e) => {
                             const b = e.block;
                             const c = blockColor(b);
-                            const fill = b.status === "done" ? 0.3 : b.status === "skipped" ? 0.06 : b.status === "moved" ? 0.1 : 0.16;
+                            const ton = blockTon(c);
+                            const fertig = b.status === "done";
+                            /* Ausgefallen oder verschoben: Da ist nichts mehr,
+                               nur noch der Umriss davon */
+                            const leer = b.status === "skipped" || b.status === "moved";
+                            const vorbei = k < todayKey || (k === todayKey && b.start + b.dur <= nowMin);
+                            /* Was aus Google kommt, lässt sich nicht abhaken -
+                               vorbei tritt es genauso zurück, nur ohne Fahne */
+                            const blass = fertig || (b.external && vorbei);
+                            const farbe = leer ? "var(--muted)" : blass ? ton.fertigSchrift : ton.schrift;
                             /* Die Höhe folgt der Dauer, ohne Untergrenze, die sie
                                beschönigt. Die 3 px sind nur da, damit ein Block
                                nicht ganz verschwindet. */
                             const h = Math.max(b.dur * ppm - 1, 3);
-                            const roomy = !compact && h >= 34;
-                            const flat = h < 26; // zu flach für zwei Zeilen
-                            const fs = h >= 34 ? 12 : h >= 24 ? 11 : h >= 15 ? 10 : 9;
                             const anteil = 100 / e.spalten;
                             const dragged = drag && drag.id === b.id && drag.day === k ? drag : null;
+                            /* Titel vor Uhrzeit vor Raum: Alle Zeilen sind gleich
+                               hoch, und das Textfeld ist ein ganzes Vielfaches
+                               davon. So bricht der Titel um, solange Platz ist,
+                               und was nicht mehr hineinpasst, fällt als ganze
+                               Zeile weg, statt halb abgeschnitten zu sein. */
+                            const klein = eng || (schmal && e.spalten > 1);
+                            /* Für zwei Zeilen reicht es gerade so - dann etwas
+                               enger gesetzt, statt am oberen Rand zu kleben */
+                            const knapp = !klein && h >= 30 && h < 38;
+                            const zeile = klein ? 13 : knapp ? 14.5 : 16;
+                            const luft = knapp ? (h - zeile * 2) / 2 : h >= zeile * 2 + 6 ? (klein ? 4 : 5) : 0;
+                            const zeilen = knapp ? 2 : Math.max(1, Math.floor((h - luft * 2 + (luft ? 2 : 0)) / zeile));
+                            const flach = zeilen === 1;
+                            const lh = flach ? Math.min(zeile, Math.max(8, h)) : zeile;
+                            const fs = Math.min(klein ? 11.5 : knapp ? 13 : 14, flach ? Math.max(8.5, h * 0.76) : 99);
+                            /* Fahne unten rechts, wenn dort eine Zeile frei
+                               bleibt, bei einzeiligen Terminen neben dem Titel */
+                            const fahne = fertig && h >= 14 && !(flach && klein);
+                            const platzFuerText = fahne && zeilen >= 3 ? zeilen - 1 : zeilen;
                             return (React.createElement("button", { key: b.id, onPointerDown: (e) => beginDrag(e, b), onClick: (e) => {
                                     e.stopPropagation();
                                     if (dragRef.current && dragRef.current.moved)
                                         return;
                                     onBlock(b);
-                                }, className: `pl-block absolute ${b.external ? "pl-ext cursor-default" : ""}`, style: {
+                                }, className: "pl-block absolute text-left",
+                                "aria-label": `${b.title || "Ohne Titel"}, ${zeitKurz(b.start)} bis ${zeitKurz(b.start + b.dur)}`
+                                    + (fertig ? ", erledigt" : b.status === "skipped" ? ", ausgefallen" : b.status === "moved" ? ", verschoben" : ""),
+                                style: {
                                     top: (b.start - von * 60) * ppm,
                                     height: h,
                                     /* Nebeneinander statt übereinander, wenn sich
                                        Termine zeitlich überschneiden */
-                                    left: `calc(${e.spalte * anteil}% + 2px)`,
-                                    width: `calc(${anteil}% - 4px)`,
+                                    left: `calc(${e.spalte * anteil}% + ${eng ? 1 : 2}px)`,
+                                    width: `calc(${anteil}% - ${eng ? 3 : 5}px)`,
                                     cursor: b.external || b.allDay ? "default" : "grab",
-                                    zIndex: dragged ? 20 : undefined,
-                                    boxShadow: dragged ? "0 6px 16px -4px rgba(25,29,26,.4)" : undefined,
-                                    background: hexA(c, b.external ? 0.1 : fill),
-                                    borderLeft: `${compact ? 2 : 3}px ${b.status === "skipped" ? "dashed" : "solid"} ${c}`,
-                                    opacity: b.status === "skipped" ? 0.55 : 1,
+                                    zIndex: dragged ? 20 : b.id === offenId ? 9 : undefined,
+                                    background: leer ? "transparent" : blass ? ton.fertig : ton.flaeche,
+                                    border: leer ? `1.5px dashed ${hexA(lift(c), .55)}` : "none",
+                                    /* Solange sein Blatt offen ist, trägt der Termin
+                                       einen Ring - sonst weiß man nicht, welcher
+                                       von dreien es war */
+                                    boxShadow: dragged ? "0 8px 20px -5px rgba(11,26,42,.5)"
+                                        : b.id === offenId ? "0 0 0 2px var(--card), 0 0 0 4px var(--ink)"
+                                            : blass && !leer ? "inset 0 0 0 1px " + ton.fertigRand : undefined,
+                                    padding: `${knapp ? luft : luft ? luft - 1 : 0}px ${klein ? 1 : 5}px 0 ${eng ? 3 : klein ? 4 : 7}px`,
+                                    display: "flex", alignItems: flach ? "center" : "flex-start", gap: 4,
+                                    color: farbe, overflow: "hidden",
                                 } },
-                                React.createElement("div", { className: "text-left overflow-hidden", style: {
-                                        paddingLeft: 3, paddingRight: 2,
-                                        paddingTop: roomy ? 2 : 0,
-                                        height: "100%",
-                                        display: flat ? "flex" : "block",
-                                        alignItems: flat ? "center" : undefined,
+                                React.createElement("span", { style: {
+                                        display: "block", flex: 1, minWidth: 0,
+                                        height: platzFuerText * lh, overflow: "hidden",
+                                        textDecoration: b.status === "skipped" ? "line-through" : "none",
                                     } },
-                                    React.createElement("div", { style: { minWidth: 0, width: "100%" } },
-                                        roomy && React.createElement("div", { className: "mono text-xs pl-muted" }, minsToLabel(b.start)),
-                                        React.createElement("div", { className: "font-medium truncate", style: {
-                                                fontSize: fs,
-                                                /* Nie höher als der Block selbst, sonst
-                                                   ragt die Zeile bei kurzen Terminen heraus */
-                                                lineHeight: Math.min(fs + (flat ? 1 : 3), Math.max(8, h - 1)) + "px",
-                                                color: lift(c),
-                                                textDecoration: b.status === "skipped" ? "line-through" : "none",
-                                            } },
-                                            b.cont ? "▸" : "",
-                                            b.title || "—",
-                                            b.goesOn ? "▸" : ""),
-                                        /* Der Raum nur, wenn der Block hoch genug
-                                           ist - sonst quetscht er den Titel weg. */
-                                        b.ort && h >= 34 && React.createElement("div", { className: "mono truncate", style: {
-                                                fontSize: Math.max(8, fs - 2), lineHeight: 1.25,
-                                                color: hexA(lift(c), .72),
-                                            } }, b.ort)))));
+                                    React.createElement("span", { style: {
+                                            display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: platzFuerText,
+                                            overflow: "hidden", overflowWrap: "anywhere", hyphens: flach ? "manual" : "auto", WebkitHyphens: flach ? "manual" : "auto",
+                                            fontSize: fs, lineHeight: lh + "px", fontWeight: 600,
+                                        } },
+                                        b.cont ? "▸ " : "",
+                                        b.title || "—",
+                                        b.goesOn ? " ▸" : ""),
+                                    /* In den schmalen Spalten steht die Zeit nur links am Rand */
+                                    !flach && !klein && React.createElement("span", { className: "mono truncate", style: { display: "block", fontSize: knapp ? 12 : 13, lineHeight: zeile + "px", fontWeight: 500 } },
+                                        zeitKurz(b.start) + "–" + zeitKurz(b.start + b.dur)),
+                                    !flach && !klein && b.ort && React.createElement("span", { className: "truncate", style: { display: "block", fontSize: 13, lineHeight: zeile + "px", fontWeight: 500 } }, b.ort)),
+                                fahne && React.createElement("span", { style: flach
+                                        ? { flexShrink: 0 }
+                                        : { position: "absolute", right: klein ? 4 : 7, bottom: klein ? 4 : 6 } },
+                                    React.createElement(Faehnchen, { klein: klein || flach }))));
                         }),
-                        k === todayKey && showNow && (React.createElement("div", { className: "absolute left-0 right-0 pointer-events-none z-10", style: { top: (nowMin - von * 60) * ppm } },
-                            /* Punkt am linken Rand: so findet das Auge die
-                               Jetzt-Linie auch in einer vollen Spalte */
-                            React.createElement("div", { style: { position: "absolute", left: -3, top: -3, width: 7, height: 7, borderRadius: "50%", background: "#C2410C" } }),
-                            React.createElement("div", { style: { height: 1.5, background: "#C2410C" } })))));
-                }))))));
+                        k === todayKey && jetztY !== null && (React.createElement("div", { className: "absolute left-0 right-0 pointer-events-none z-10", style: { top: jetztY - 1, height: 2, background: "var(--akzent)" } }))));
+                })))))));
 }
 /* Die Stundenleiste links. Die Zahl sitzt ÜBER ihrer Linie, nicht
    mittig auf ihr: so gehört sie sichtbar zu der Stunde, die unter ihr
    anfängt - genauso hält es jeder gewohnte Kalender. Die erste Zahl
-   bliebe dabei halb außerhalb und bekommt deshalb keinen Versatz. */
-function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis = DAY_END, hoehe }) {
-    return (React.createElement("div", { className: "relative", style: { height: hoehe || (bis - von) * 60 * ppm } }, hours.map((h, i) => (i % every === 0 ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: {
-            right: compact ? 5 : 7,
-            top: Math.max(1, (h - von) * 60 * ppm - 13),
-            fontSize: compact ? 10 : 11, lineHeight: "12px",
-        } }, compact ? h : pad(h))) : null))));
+   bliebe dabei halb außerhalb und bekommt deshalb keinen Versatz.
+
+   Auf Höhe der Jetzt-Linie sitzt die Wegmarke; Zahlen, die sie
+   verdecken würde, bleiben so lange weg. */
+function HourRail({ hours, ppm, every = 1, compact = false, von = DAY_START, bis = DAY_END, hoehe, jetzt = null }) {
+    const oben = (h) => Math.max(1, (h - von) * 60 * ppm - 15);
+    return (React.createElement("div", { className: "relative", style: { height: hoehe || (bis - von) * 60 * ppm } },
+        hours.map((h, i) => (i % every === 0 && !(jetzt !== null && Math.abs(oben(h) + 7 - jetzt) < 16) ? (React.createElement("div", { key: h, className: "absolute mono pl-muted", style: {
+                right: compact ? 5 : 9, top: oben(h),
+                fontSize: compact ? 12 : 13.5, lineHeight: "14px", fontWeight: 600,
+            } }, h)) : null)),
+        jetzt !== null && React.createElement("div", { className: "absolute pointer-events-none", style: { right: compact ? 3 : 7, top: jetzt - (compact ? 7.2 : 8.5), zIndex: 11 } },
+            React.createElement(Wegmarke, { breit: compact ? 22 : 26 }))));
 }
 /* Wie weit eine Lernwoche zurückliegt, in Worten. Eigene Rechnung,
    damit sich der Satz prüfen lässt, ohne den Tab zu zeichnen. */
@@ -9628,7 +10194,7 @@ function StudyRow({ task, kind, done, edit, weekIdx, onEditTask, onDeleteTask, o
     const on = !!done[task.id] || voll;
     const offen = Math.max(0, task.m - geschafft);
     const anteil = task.m ? Math.min(100, (geschafft / task.m) * 100) : 0;
-    const c = kind === "must" ? "#2B4B8F" : "#6F7A72";
+    const c = satt(kind === "must" ? "#2B4B8F" : "#6F7A72");
     if (edit) {
         return (React.createElement("div", { className: "flex items-start gap-2 py-1.5" },
             React.createElement("div", { className: "flex-1 min-w-0 flex flex-col gap-1" },
@@ -9740,7 +10306,7 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
             lernProjekte.map((p) => {
                 var _p;
                 const st = (projectStats && projectStats[p.id]) || { planned: 0, done: 0 };
-                const pc = ((_p = CATS[p.cat]) === null || _p === void 0 ? void 0 : _p.color) || "#6F7A72";
+                const pc = satt(katFarbe(p.cat));
                 const fertig = Math.min(100, p.target ? (st.done / p.target) * 100 : 0);
                 const geplant = Math.min(100, p.target ? (st.planned / p.target) * 100 : 0);
                 return (React.createElement("div", { key: p.id },
@@ -9769,12 +10335,12 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                                 React.createElement("input", { value: ex.title, onChange: (e) => onExamField(ex.id, "title", e.target.value), className: "pl-input px-2 py-1 rounded text-sm", placeholder: "Fach" }),
                                 React.createElement("div", { className: "flex gap-2" },
                                     React.createElement("input", { type: "date", value: ex.date, onChange: (e) => onExamField(ex.id, "date", e.target.value), className: "pl-input px-2 py-1 rounded mono text-xs flex-1" }),
-                                    React.createElement("button", { onClick: () => onDeleteExam(ex.id), className: "pl-btn px-2 rounded", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" }, "aria-label": "Pr\u00FCfung l\u00F6schen" },
+                                    React.createElement("button", { onClick: () => onDeleteExam(ex.id), className: "pl-btn px-2 rounded", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) }, "aria-label": "Pr\u00FCfung l\u00F6schen" },
                                         React.createElement(Trash2, { size: 13 }))))) : (React.createElement(React.Fragment, null,
                                 React.createElement("div", { className: naechste ? "text-lg font-semibold leading-tight" : "text-sm font-medium leading-tight" }, ex.title),
                                 React.createElement("div", { className: "mono text-xs pl-muted mt-0.5" }, d.toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "long" }))))),
                         React.createElement("div", { className: "text-right shrink-0" },
-                            React.createElement("div", { className: naechste ? "mono text-4xl font-semibold leading-none" : "mono text-2xl font-medium leading-none", style: { color: left <= 14 ? "#A03A5E" : left <= 30 ? "#8A4E1C" : "#2B4B8F" } }, left),
+                            React.createElement("div", { className: naechste ? "mono text-4xl font-semibold leading-none" : "mono text-2xl font-medium leading-none", style: { color: lift(left <= 14 ? "#A03A5E" : left <= 30 ? "#8A4E1C" : "#2B4B8F") } }, left),
                             React.createElement("div", { className: "mono text-xs pl-muted" }, "Tage")))));
             }),
             edit && (React.createElement("button", { onClick: onAddExam, className: "pl-btn px-3 py-1.5 rounded mono text-xs self-start" }, "+ Pr\u00FCfung")),
@@ -9784,7 +10350,7 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                 React.createElement("div", { className: "flex items-center justify-between gap-2" },
                     React.createElement("button", { onClick: () => setVorbeiOffen(!vorbeiOffen), className: "mono text-xs pl-muted text-left" },
                         (vorbeiOffen ? "\u25BE" : "\u25B8") + " vorbei (" + vorbei.length + ")"),
-                    React.createElement("button", { onClick: () => { onDeleteVorbei(); setVorbeiOffen(false); }, className: "pl-btn px-2.5 py-1 rounded mono text-xs", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" } }, "alle entfernen")),
+                    React.createElement("button", { onClick: () => { onDeleteVorbei(); setVorbeiOffen(false); }, className: "pl-btn px-2.5 py-1 rounded mono text-xs", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } }, "alle entfernen")),
                 vorbeiOffen && vorbei.map((ex) => {
                     const d = new Date(ex.date + "T00:00:00");
                     const her = Math.round((new Date(heuteK + "T00:00:00") - d) / 86400000);
@@ -9799,7 +10365,7 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                             React.createElement(Trash2, { size: 13 }))));
                 })))),
         React.createElement("div", { className: "flex items-center gap-2" },
-            React.createElement("button", { onClick: () => setEdit(!edit), className: "pl-btn px-3 py-1.5 rounded mono text-xs", style: edit ? { background: "var(--ink)", color: "var(--paper)", borderColor: "var(--ink)" } : {} }, edit ? "Fertig" : "Plan bearbeiten"),
+            React.createElement("button", { onClick: () => setEdit(!edit), className: "pl-btn px-3 py-1.5 rounded mono text-xs", style: edit ? { background: "var(--ink)", color: "var(--card)", borderColor: "var(--ink)" } : {} }, edit ? "Fertig" : "Plan bearbeiten"),
             edit && (React.createElement("button", { onClick: () => { if (confirmReset) {
                     onReset();
                     setConfirmReset(false);
@@ -9807,8 +10373,8 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                 }
                 else
                     setConfirmReset(true); }, className: "pl-btn px-3 py-1.5 rounded mono text-xs ml-auto", style: confirmReset
-                    ? { background: "#A03A5E", color: "#FFF", borderColor: "#A03A5E" }
-                    : { color: lift("#A03A5E"), borderColor: "#A03A5E" } }, confirmReset ? "wirklich? alles zurück" : "Ursprungsplan"))),
+                    ? { background: satt("#A03A5E"), color: "#FFF", borderColor: satt("#A03A5E") }
+                    : { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } }, confirmReset ? "wirklich? alles zurück" : "Ursprungsplan"))),
         React.createElement("div", { className: "flex items-center gap-2" },
             React.createElement("button", { onClick: () => setWeekIdx(Math.max(0, weekIdx - 1)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
                 React.createElement(ChevronLeft, { size: 16 })),
@@ -9849,7 +10415,7 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                     " von ",
                     durLabel(mustMin))),
             React.createElement("div", { className: "h-2 rounded-full overflow-hidden", style: { background: hexA("#2B4B8F", 0.15) } },
-                React.createElement("div", { className: "h-2 rounded-full pl-bar", style: { width: `${pct}%`, background: "#2B4B8F" } })))),
+                React.createElement("div", { className: "h-2 rounded-full pl-bar", style: { width: `${pct}%`, background: satt("#2B4B8F") } })))),
         React.createElement("div", { className: "pl-card rounded p-3" },
             React.createElement("div", { className: "mono text-xs mb-1", style: { color: lift("#2B4B8F") } }, "Muss \u2014 auch in einer schlechten Woche"),
             React.createElement("div", { className: "divide-y", style: { borderColor: "var(--line-soft)" } }, wk.must.map((t) => React.createElement(StudyRow, { key: t.id, task: t, kind: "must", done: done, edit: edit, weekIdx: weekIdx, onEditTask: onEditTask, onDeleteTask: onDeleteTask, onToggleTask: onToggleTask, onPlanTask: onPlanTask, minuten: minuten }))),
@@ -9869,7 +10435,7 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                 const open = openSubject === id;
                 return (React.createElement("div", { key: id, className: "border-b pl-hair last:border-0" },
                     React.createElement("button", { onClick: () => setOpenSubject(open ? null : id), className: "w-full flex items-center gap-2 py-2 text-left" },
-                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: CATS.uni.color } }),
+                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: lift(katFarbe("uni")) } }),
                         React.createElement("span", { className: "text-sm flex-1" }, sub.title),
                         React.createElement(ChevronRight, { size: 14, className: "pl-muted", style: { transform: open ? "rotate(90deg)" : "none", transition: "transform .18s" } })),
                     open && React.createElement("p", { className: "pl-rise text-sm pl-muted leading-relaxed pb-3 pl-3.5" }, sub.note)));
@@ -9889,17 +10455,29 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
 }
 /* ════════════════ Panels ════════════════ */
 function TabBtn({ active, onClick, icon: Icon, label }) {
-    return (React.createElement("button", { onClick: onClick, className: "pl-btn flex-1 px-2 py-2 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: active ? "var(--ink)" : "var(--card)", color: active ? "var(--paper)" : "var(--ink)", borderColor: active ? "var(--ink)" : "var(--line)" } },
+    return (React.createElement("button", { onClick: onClick, className: "pl-btn flex-1 px-2 py-2 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: active ? "var(--ink)" : "var(--card)", color: active ? "var(--card)" : "var(--ink)", borderColor: active ? "var(--ink)" : "var(--line)" } },
         React.createElement(Icon, { size: 13 }),
         " ",
         label));
 }
+/* Ein kleiner Gipfel in der Farbe der Kategorie */
+function Gipfelchen({ farbe, breit = 40, fahne }) {
+    return (React.createElement("svg", { width: breit, height: fahne === undefined ? breit * 0.6 : breit * 0.925, viewBox: fahne === undefined ? "-18 -22.5 36 23" : "-20 -36 40 37", "aria-hidden": "true", style: { flexShrink: 0, display: "block" } },
+        React.createElement("g", { style: fahne === undefined ? undefined : { transform: fahne ? "scale(1.12)" : "scale(.92)", transition: "transform .22s var(--weich)" } },
+            React.createElement("path", { d: "M-17 0L-7.5 -13L-4.5 -10.5L1.5 -22L8 -11L10.5 -13.5L17 0Z", fill: satt(farbe) }),
+            React.createElement("path", { d: "M1.5 -22L8 -11L10.5 -13.5L17 0H4L6 -7L1 -12Z", fill: "#000000", opacity: 0.17 }),
+            fahne && React.createElement("path", { d: "M1.5 -22V-31.5", stroke: "var(--ink)", strokeWidth: 1.3, strokeLinecap: "round" }),
+            fahne && React.createElement("path", { d: "M1.5 -31.5L9 -28.8L1.5 -26Z", fill: "var(--akzent)" }))));
+}
+/* Kategorie wählen. Auf dem gewählten Gipfel steckt die rote Fahne -
+   dieselbe Farbe, die auch am Kamm sagt: hier. */
 function CatPicker({ value, onChange }) {
-    return (React.createElement("div", { className: "flex flex-wrap gap-1" }, CAT_KEYS.map((k) => (React.createElement("button", { key: k, onClick: () => onChange(k), className: "px-2 py-1 rounded mono text-xs", style: {
-            background: value === k ? CATS[k].color : "transparent",
-            color: value === k ? "#FFF" : CATS[k].color,
-            border: `1px solid ${CATS[k].color}`,
-        } }, CATS[k].label)))));
+    /* Mehr als sechs passen nicht in eine Reihe - dann lieber zwei gleich
+       volle als eine volle und ein Nachzügler */
+    const n = CAT_KEYS.length, jeReihe = Math.ceil(n / Math.ceil(n / 6));
+    return (React.createElement("div", { className: "pl-gipfelwahl", role: "group", "aria-label": "Kategorie", style: { gridTemplateColumns: `repeat(${jeReihe},minmax(0,1fr))` } }, CAT_KEYS.map((k) => (React.createElement("button", { key: k, type: "button", onClick: () => onChange(k), "aria-pressed": value === k },
+        React.createElement(Gipfelchen, { farbe: CATS[k].color, fahne: value === k }),
+        React.createElement("span", null, CATS[k].label))))));
 }
 "use strict";
 function TodoPanel({ todos, plan, onAdd, onToggle, onRemove, onPlan, onOpenBlock, pending, onImportTodoist }) {
@@ -9919,17 +10497,16 @@ function TodoPanel({ todos, plan, onAdd, onToggle, onRemove, onPlan, onOpenBlock
     const offen = todos.filter((t) => !t.done);
     const fertig = todos.filter((t) => t.done);
     const Termin = ({ t }) => {
-        var _a, _b, _c, _d;
         const b = plan && plan[t.id];
         if (!b) {
             return (React.createElement("button", { onClick: () => onPlan({ title: t.title, cat: t.cat, est: t.est, todoId: t.id }), className: "mono text-xs px-1.5 py-0.5 rounded", style: {
-                    border: `1px solid ${pending && pending.todoId === t.id ? (_a = CATS[t.cat]) === null || _a === void 0 ? void 0 : _a.color : "var(--line)"}`,
+                    border: `1px solid ${pending && pending.todoId === t.id ? satt(katFarbe(t.cat)) : "var(--line)"}`,
                     color: pending && pending.todoId === t.id ? "#FFF" : "var(--muted)",
-                    background: pending && pending.todoId === t.id ? (_b = CATS[t.cat]) === null || _b === void 0 ? void 0 : _b.color : "transparent",
+                    background: pending && pending.todoId === t.id ? satt(katFarbe(t.cat)) : "transparent",
                 } }, "einplanen"));
         }
         const d = new Date(b.day + "T00:00:00");
-        return (React.createElement("button", { onClick: () => onOpenBlock(b.id), className: "mono text-xs px-1.5 py-0.5 rounded flex items-center gap-1", style: { border: `1px solid ${lift(((_c = CATS[t.cat]) === null || _c === void 0 ? void 0 : _c.color) || "#6F7A72")}`, color: lift(((_d = CATS[t.cat]) === null || _d === void 0 ? void 0 : _d.color) || "#6F7A72") }, title: "Termin \u00F6ffnen" },
+        return (React.createElement("button", { onClick: () => onOpenBlock(b.id), className: "mono text-xs px-1.5 py-0.5 rounded flex items-center gap-1", style: { border: `1px solid ${hexA(lift(katFarbe(t.cat)), .5)}`, color: lift(katFarbe(t.cat)) }, title: "Termin \u00F6ffnen" },
             React.createElement(Calendar, { size: 10 }),
             DAY_NAMES[(d.getDay() + 6) % 7],
             " ",
@@ -9940,7 +10517,7 @@ function TodoPanel({ todos, plan, onAdd, onToggle, onRemove, onPlan, onOpenBlock
             React.createElement("input", { value: title, onChange: (e) => setTitle(e.target.value), onKeyDown: (e) => e.key === "Enter" && submit(), placeholder: "Was steht an?", className: "pl-input px-2 py-1.5 rounded text-sm" }),
             React.createElement(CatPicker, { value: cat, onChange: setCat }),
             React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("div", { className: "flex items-center gap-1" }, [30, 60, 90, 120].map((m) => (React.createElement("button", { key: m, onClick: () => setEst(m), className: "pl-btn px-2 py-1 rounded mono text-xs", style: est === m ? { background: "var(--ink)", color: "var(--paper)", borderColor: "var(--ink)" } : {} }, m)))),
+                React.createElement("div", { className: "flex items-center gap-1" }, [30, 60, 90, 120].map((m) => (React.createElement("button", { key: m, onClick: () => setEst(m), className: "pl-btn px-2 py-1 rounded mono text-xs", style: est === m ? { background: "var(--ink)", color: "var(--card)", borderColor: "var(--ink)" } : {} }, m)))),
                 React.createElement("button", { onClick: submit, className: "pl-btn ml-auto px-2.5 py-1 rounded flex items-center gap-1 mono text-xs" },
                     React.createElement(Plus, { size: 13 }),
                     " Anlegen"))),
@@ -9957,7 +10534,7 @@ function TodoPanel({ todos, plan, onAdd, onToggle, onRemove, onPlan, onOpenBlock
                         tdSetToken(tdDraft);
                         setTdOpen(false);
                         onImportTodoist();
-                    } }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } }, "Sichern")))),
+                    } }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Sichern")))),
         React.createElement("div", { className: "border-t pl-hair pt-2 flex flex-col gap-1.5" },
             offen.length === 0 && fertig.length === 0 && (React.createElement("p", { className: "mono text-xs pl-muted py-2" }, "Noch keine Aufgaben. Leg eine an \u2014 danach kannst du sie in eine freie Zeit legen.")),
             offen.map((t) => {
@@ -10019,7 +10596,7 @@ function RoutinePanel({ routines, checks, days, weekStart, today, onAdd, onRemov
                 const hits = weekHits(r, checks, weekStart);
                 const ds = dayStreak(r.id, checks, serienAnker(weekStart, today));
                 const ws = weekStreak(r, checks, weekStart, today);
-                const c = ((_b = CATS[r.cat]) === null || _b === void 0 ? void 0 : _b.color) || "#6F7A72";
+                const c = satt(katFarbe(r.cat));
                 const reached = hits >= target;
                 return (React.createElement("div", { key: r.id, className: "group" },
                     React.createElement("div", { className: "flex items-center gap-1.5 mb-1" },
@@ -10077,15 +10654,15 @@ function TemplatePanel({ template, onApply, onSaveWeek, onRemove, onToggleAuto }
         React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Dein Wochenger\u00FCst. Eintr\u00E4ge mit Haken erscheinen automatisch in jeder neuen Woche."),
         React.createElement("div", { className: "flex gap-2" },
             React.createElement("button", { onClick: onSaveWeek, className: "pl-btn flex-1 px-2 py-1.5 rounded mono text-xs" }, "Diese Woche sichern"),
-            React.createElement("button", { onClick: onApply, className: "flex-1 px-2 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } }, "Jetzt anwenden")),
+            React.createElement("button", { onClick: onApply, className: "flex-1 px-2 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Jetzt anwenden")),
         template.length === 0 ? (React.createElement("p", { className: "mono text-xs pl-muted border-t pl-hair pt-2" }, "Noch keine Vorlage. Plane eine Woche so, wie sie normalerweise aussehen soll, und tippe auf \u201EDiese Woche sichern\".")) : (React.createElement("div", { className: "border-t pl-hair pt-2 flex flex-col gap-2" }, byDay.map((entries, i) => entries.length === 0 ? null : (React.createElement("div", { key: i },
             React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, DAY_NAMES[i]),
             React.createElement("div", { className: "flex flex-col gap-1" }, entries.map((t) => {
                 var _a, _b;
                 return (React.createElement("div", { key: t.id, className: "flex items-center gap-2 group" },
                     React.createElement("button", { onClick: () => onToggleAuto(t.id), className: "w-4 h-4 rounded-sm shrink-0 flex items-center justify-center", style: {
-                            background: t.auto ? (_a = CATS[t.cat]) === null || _a === void 0 ? void 0 : _a.color : "transparent",
-                            border: `1px solid ${t.auto ? (_b = CATS[t.cat]) === null || _b === void 0 ? void 0 : _b.color : "var(--line)"}`,
+                            background: t.auto ? satt(katFarbe(t.cat)) : "transparent",
+                            border: `1px solid ${t.auto ? satt(katFarbe(t.cat)) : "var(--line)"}`,
                         }, "aria-label": "Automatisch \u00FCbernehmen" }, t.auto && React.createElement(Check, { size: 11, color: "#FFF" })),
                     React.createElement("span", { className: "mono text-xs pl-muted shrink-0" }, minsToLabel(t.start)),
                     React.createElement("span", { className: "text-sm truncate flex-1" }, t.title),
@@ -10124,7 +10701,7 @@ function ProjectPanel({ projects, stats, onAdd, onRemove, onTarget, onPlan, onTo
             projects.map((p) => {
                 var _a;
                 const st = stats[p.id] || { planned: 0, done: 0 };
-                const c = ((_a = CATS[p.cat]) === null || _a === void 0 ? void 0 : _a.color) || "#6F7A72";
+                const c = satt(katFarbe(p.cat));
                 const donePct = Math.min(100, (st.done / p.target) * 100);
                 const planPct = Math.min(100, (st.planned / p.target) * 100);
                 const rest = Math.max(0, p.target - st.planned);
@@ -10141,12 +10718,12 @@ function ProjectPanel({ projects, stats, onAdd, onRemove, onTarget, onPlan, onTo
                         React.createElement("div", { className: "absolute inset-y-0 left-0 rounded-full pl-bar", style: { width: `${donePct}%`, background: c } })),
                     React.createElement("div", { className: "flex items-center gap-2" },
                         React.createElement("span", { className: "mono text-xs pl-muted flex-1" }, rest > 0 ? `${durLabel(rest)} noch nicht verplant` : "Ziel verplant"),
-                        React.createElement("div", { className: "flex items-center opacity-60 group-hover:opacity-100" },
+                        React.createElement("div", { className: "flex items-center" },
                             React.createElement("button", { onClick: () => onTarget(p.id, Math.max(60, p.target - 60)), className: "mono text-xs px-1.5 pl-muted", "aria-label": "Ziel senken" }, "\u2212"),
                             React.createElement("button", { onClick: () => onTarget(p.id, p.target + 60), className: "mono text-xs px-1.5 pl-muted", "aria-label": "Ziel erh\u00F6hen" }, "+")),
                         /* Im Lernen-Tab mitzeigen \u2014 f\u00FCr Vorhaben, an denen du
                            beim Lernen dranbleiben willst */
-                        onToggleLearn && React.createElement("button", { onClick: () => onToggleLearn(p.id), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded", title: p.imLernen ? "wird im Lernen-Tab gezeigt" : "auch im Lernen-Tab zeigen", style: p.imLernen ? { color: lift("#2B4B8F"), borderColor: "#2B4B8F" } : {} }, "Lernen"),
+                        onToggleLearn && React.createElement("button", { onClick: () => onToggleLearn(p.id), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded", title: p.imLernen ? "wird im Lernen-Tab gezeigt" : "auch im Lernen-Tab zeigen", style: p.imLernen ? { color: lift("#2B4B8F"), borderColor: hexA(lift("#2B4B8F"), .5) } : {} }, "Lernen"),
                         React.createElement("button", { onClick: () => onPlan({ title: p.title, cat: p.cat, est: 90, projectId: p.id }), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded" }, "einplanen"),
                         React.createElement("button", { onClick: () => onRemove(p.id), className: "pl-muted opacity-0 group-hover:opacity-100", "aria-label": "Projekt l\u00F6schen" },
                             React.createElement(Trash2, { size: 12 })))));
@@ -10200,7 +10777,7 @@ function NotifyPanel({ notify, recht, onAnschalten, onAus, onVorlauf, onTest, on
         nichtMoeglich && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, "Dieser Browser kann keine Hinweise anzeigen.")),
         blockiert && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, "Hinweise sind für diese Seite gesperrt. Das lässt sich nur in den Browser-Einstellungen wieder freigeben — beim Schloss-Symbol neben der Adresse.")),
         !nichtMoeglich && !blockiert && (React.createElement(React.Fragment, null,
-            React.createElement("button", { onClick: an ? onAus : onAnschalten, className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: an ? { color: lift("#1E6E5A"), borderColor: "#1E6E5A" } : {} },
+            React.createElement("button", { onClick: an ? onAus : onAnschalten, className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: an ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
                 an ? React.createElement(Check, { size: 13 }) : React.createElement(AlertCircle, { size: 13 }),
                 an ? "Erinnerungen sind an" : "Erinnerungen einschalten"),
             an && (React.createElement(React.Fragment, null,
@@ -10269,7 +10846,7 @@ function PostfachPanel({ anzahl, fehler, onGesetzt }) {
             React.createElement("div", { className: "flex gap-2" },
                 React.createElement("input", { value: schluessel, onChange: (e) => setSchluessel(e.target.value), type: "password", placeholder: "Postfach-Schlüssel", className: "pl-input px-2 py-1.5 rounded text-sm flex-1" }),
                 React.createElement("button", { onClick: () => { postfachSchluesselSetzen(schluessel); setOffen(false); if (onGesetzt)
-                        onGesetzt(); }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } }, "Sichern")),
+                        onGesetzt(); }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Sichern")),
             an && (React.createElement("button", { onClick: () => { postfachSchluesselSetzen(""); setSchluessel(""); if (onGesetzt)
                     onGesetzt(); }, className: "mono text-xs pl-muted self-start" }, "Verbindung lösen"))))));
 }
@@ -10325,19 +10902,11 @@ function ProtokollPanel() {
                     } }, alsText())))));
 }
 function YearGrid({ weeks, onPick }) {
-    const shade = (q) => {
-        if (q === null)
-            return surf("#DCE0DA", "#2A2F30");
-        if (q >= 0.85)
-            return "#1E6E5A";
-        if (q >= 0.6)
-            return "#3F8A6E";
-        if (q >= 0.35)
-            return surf("#7FA894", "#4E6B5D");
-        if (q > 0)
-            return surf("#B6C7BC", "#3A4A42");
-        return surf("#DCE0DA", "#2A2F30");
-    };
+    /* Vom Schnee zum Wald: je mehr geschafft, desto grüner */
+    const gruen = satt("#2B6C44"), leer = DARK ? "#2A3E54" : "#E1E9F1";
+    const shade = (q) => !q ? leer
+        : q >= 0.85 ? gruen
+            : mischen(gruen, leer, q >= 0.6 ? 0.32 : q >= 0.35 ? 0.58 : 0.8);
     const rows = [0, 1, 2, 3].map((r) => weeks.slice(r * 13, r * 13 + 13));
     return (React.createElement("div", null,
         React.createElement("div", { className: "mono text-xs pl-muted mb-2" }, "Letzte 52 Wochen"),
@@ -10362,17 +10931,17 @@ function CatPanel({ cats, onField, onAdd, onRemove }) {
         React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Kategorien"),
         React.createElement("div", { className: "flex flex-col gap-2" }, keys.map((k) => (React.createElement("div", { key: k },
             React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("button", { onClick: () => setOffen(offen === k ? null : k), className: "w-6 h-6 rounded-sm shrink-0", style: { background: cats[k].color, border: "1px solid rgba(0,0,0,.15)" }, "aria-label": "Farbe \u00E4ndern" }),
+                React.createElement("button", { onClick: () => setOffen(offen === k ? null : k), className: "w-6 h-6 rounded-sm shrink-0", style: { background: blockTon(cats[k].color).flaeche }, "aria-label": "Farbe \u00E4ndern" }),
                 React.createElement("input", { value: cats[k].label, onChange: (e) => onField(k, "label", e.target.value), className: "pl-input px-2 py-1 rounded text-sm flex-1" }),
                 keys.length > 1 && (React.createElement("button", { onClick: () => onRemove(k), className: "pl-muted px-1", "aria-label": "Kategorie l\u00F6schen" },
                     React.createElement(Trash2, { size: 13 })))),
             offen === k && (React.createElement("div", { className: "pl-rise grid gap-1 mt-2 pl-8", style: { gridTemplateColumns: "repeat(8,1fr)" } }, PALETTE.map((c) => (React.createElement("button", { key: c, onClick: () => { onField(k, "color", c); setOffen(null); }, className: "rounded-sm", style: {
-                    height: 22, background: c,
-                    border: cats[k].color === c ? "2px solid var(--ink)" : "1px solid rgba(0,0,0,.12)",
+                    height: 28, background: blockTon(c).flaeche,
+                    border: grundton(cats[k].color) === c ? "2px solid var(--ink)" : "none",
                 }, "aria-label": c }))))))))),
         React.createElement("div", { className: "border-t pl-hair pt-2 flex flex-col gap-2" },
             React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("span", { className: "w-6 h-6 rounded-sm shrink-0", style: { background: farbe, border: "1px solid rgba(0,0,0,.15)" } }),
+                React.createElement("span", { className: "w-6 h-6 rounded-sm shrink-0", style: { background: blockTon(farbe).flaeche } }),
                 React.createElement("input", { value: neu, onChange: (e) => setNeu(e.target.value), onKeyDown: (e) => { if (e.key === "Enter" && neu.trim()) {
                         onAdd(neu.trim(), farbe);
                         setNeu("");
@@ -10382,9 +10951,9 @@ function CatPanel({ cats, onField, onAdd, onRemove }) {
                         setNeu("");
                     } }, className: "pl-btn px-2 rounded", "aria-label": "Anlegen" },
                     React.createElement(Plus, { size: 14 }))),
-            React.createElement("div", { className: "grid gap-1", style: { gridTemplateColumns: "repeat(12,1fr)" } }, PALETTE.map((c) => (React.createElement("button", { key: c, onClick: () => setFarbe(c), className: "rounded-sm", style: {
-                    height: 18, background: c,
-                    border: farbe === c ? "2px solid var(--ink)" : "1px solid rgba(0,0,0,.12)",
+            React.createElement("div", { className: "grid gap-1", style: { gridTemplateColumns: "repeat(8,1fr)" } }, PALETTE.map((c) => (React.createElement("button", { key: c, onClick: () => setFarbe(c), className: "rounded-sm", style: {
+                    height: 28, background: blockTon(c).flaeche,
+                    border: farbe === c ? "2px solid var(--ink)" : "none",
                 }, "aria-label": c })))))));
 }
 function StatusButtons({ onPick, current, size = "sm" }) {
@@ -10402,7 +10971,7 @@ function StatusButtons({ onPick, current, size = "sm" }) {
     };
     return (React.createElement("div", { className: "flex gap-1" }, opts.map((o) => {
         const on = current === o.k;
-        return (React.createElement("button", { key: o.k, onClick: () => pick(on ? null : o.k), className: `pl-btn rounded flex items-center justify-center gap-1 mono text-xs ${size === "sm" ? "px-1.5 py-1" : "px-2.5 py-1.5 flex-1"} ${on && o.k === "done" ? "pl-glow" : ""}`, style: on ? { background: o.color, color: "#FFF", borderColor: o.color } : { color: lift(o.color), borderColor: "var(--line)" }, "aria-label": o.label },
+        return (React.createElement("button", { key: o.k, onClick: () => pick(on ? null : o.k), className: `pl-btn rounded flex items-center justify-center gap-1 mono text-xs ${size === "sm" ? "px-1.5 py-1" : "px-2.5 py-1.5 flex-1"} ${on && o.k === "done" ? "pl-glow" : ""}`, style: on ? { background: satt(o.color), color: "#FFF", borderColor: satt(o.color) } : { color: lift(o.color), borderColor: "var(--line)" }, "aria-label": o.label },
             React.createElement(o.icon, { size: 13 }),
             size === "lg" && o.label));
     })));
@@ -10427,7 +10996,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
                 [["offen", "offen"], ["alle", "alle"]].map(([k, lbl]) => (React.createElement("button", {
                     key: k, onClick: () => setZeige(k),
                     className: "pl-btn px-2 py-1 rounded mono text-xs",
-                    style: zeige === k ? { background: "var(--ink)", color: "var(--paper)", borderColor: "var(--ink)" } : {}
+                    style: zeige === k ? { background: "var(--ink)", color: "var(--card)", borderColor: "var(--ink)" } : {}
                 }, lbl)))),
             liste.length === 0
                 ? React.createElement("p", { className: "mono text-xs pl-muted py-1" },
@@ -10436,7 +11005,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
                         : "Diese Woche stehen keine eigenen Bl\u00F6cke im Plan.")
                 : React.createElement("div", { className: "flex flex-col gap-1.5" }, liste.map((b) => (React.createElement("div", { key: b.id, className: "flex items-center gap-2" },
                     React.createElement("button", { onClick: () => onOpen && onOpen(b.id), className: "flex items-center gap-2 flex-1 min-w-0 text-left" },
-                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: blockColor(b) } }),
+                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: lift(blockColor(b)) } }),
                         React.createElement("span", { className: "mono text-xs pl-muted shrink-0" },
                             DAY_NAMES[(new Date(b.day + "T00:00:00").getDay() + 6) % 7],
                             " ",
@@ -10449,7 +11018,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
         React.createElement("div", { className: "border-t pl-hair pt-3" },
             React.createElement("div", { className: "flex items-baseline justify-between mb-2" },
                 React.createElement("span", { className: "mono text-xs pl-muted" }, "Diese Woche"),
-                React.createElement("span", { className: "mono text-2xl font-medium", style: { color: quote >= 70 ? "#1E6E5A" : quote >= 40 ? "#8A4E1C" : "#A03A5E" } },
+                React.createElement("span", { className: "mono text-2xl font-medium", style: { color: lift(quote >= 70 ? "#1E6E5A" : quote >= 40 ? "#8A4E1C" : "#A03A5E") } },
                     quote,
                     "%")),
             React.createElement("div", { className: "grid grid-cols-3 gap-2 mb-3" },
@@ -10466,8 +11035,8 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
                             durLabel(d),
                             " / ",
                             durLabel(p))),
-                    React.createElement("div", { className: "h-2 rounded-full overflow-hidden", style: { background: hexA(((_b = CATS[c]) === null || _b === void 0 ? void 0 : _b.color) || "#6F7A72", 0.16) } },
-                        React.createElement("div", { className: "h-2 rounded-full pl-bar", style: { width: `${p ? (d / p) * 100 : 0}%`, background: (_c = CATS[c]) === null || _c === void 0 ? void 0 : _c.color } }))));
+                    React.createElement("div", { className: "h-2 rounded-full overflow-hidden", style: { background: hexA(satt(katFarbe(c)), 0.16) } },
+                        React.createElement("div", { className: "h-2 rounded-full pl-bar", style: { width: `${p ? (d / p) * 100 : 0}%`, background: satt(katFarbe(c)) } }))));
             })))),
         yearGrid.length > 0 && (React.createElement("div", { className: "border-t pl-hair pt-3" },
             React.createElement(YearGrid, { weeks: yearGrid, onPick: onPickWeek }))),
@@ -10476,11 +11045,11 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
             React.createElement("div", { className: "flex flex-col gap-1" }, routines.map((r) => {
                 var _a;
                 return (React.createElement("div", { key: r.id, className: "flex items-center gap-2" },
-                    React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: (_a = CATS[r.cat]) === null || _a === void 0 ? void 0 : _a.color } }),
+                    React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: lift(katFarbe(r.cat)) } }),
                     React.createElement("span", { className: "text-sm truncate flex-1" }, r.title),
                     React.createElement("div", { className: "flex gap-0.5" }, Array.from({ length: 7 }, (_, i) => {
                         var _a;
-                        return (React.createElement("span", { key: i, className: "w-1.5 h-1.5 rounded-full", style: { background: i < (routineCount[r.id] || 0) ? (_a = CATS[r.cat]) === null || _a === void 0 ? void 0 : _a.color : "var(--line)" } }));
+                        return (React.createElement("span", { key: i, className: "w-1.5 h-1.5 rounded-full", style: { background: i < (routineCount[r.id] || 0) ? lift(katFarbe(r.cat)) : "var(--line)" } }));
                     })),
                     React.createElement("span", { className: "mono text-xs pl-muted w-6 text-right" },
                         routineCount[r.id] || 0,
@@ -10489,7 +11058,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
         React.createElement("div", { className: "border-t pl-hair pt-3" },
             React.createElement("div", { className: "flex items-baseline justify-between mb-2" },
                 React.createElement("span", { className: "mono text-xs pl-muted" }, "Ausprobieren"),
-                React.createElement("span", { className: "mono text-xs pl-muted", style: { opacity: 0.7 } },
+                React.createElement("span", { className: "mono text-xs pl-muted" },
                     APP_VERSION,
                     /* Damit sich ohne Raten sagen lässt, ob die eigene App
                        läuft oder doch der Browser - genau daran hing die
@@ -10508,7 +11077,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
                     }
                     else {
                         onReset();
-                    } setConfirm(null); }, className: "px-2 py-1 rounded mono text-xs", style: { background: "#A03A5E", color: "#FFF" } }, "Ja, machen"),
+                    } setConfirm(null); }, className: "px-2 py-1 rounded mono text-xs", style: { background: satt("#A03A5E"), color: "#FFF" } }, "Ja, machen"),
                 React.createElement("button", { onClick: () => setConfirm(null), className: "pl-btn px-2 py-1 rounded mono text-xs" }, "Abbrechen"))))));
 }
 /* ════════════════ Einplanen ════════════════ */
@@ -10539,7 +11108,7 @@ function ScheduleSheet({ item, weekStart: initialWeek, todayKey, gapsFor, blocks
     const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(week, i)), [week]);
     const suggestions = useMemo(() => slotSuggestions(gapsFor(day), dur), [day, dur, gapsFor]);
     const shown = showAll ? suggestions : suggestions.slice(0, 8);
-    const c = ((_a = CATS[item.cat]) === null || _a === void 0 ? void 0 : _a.color) || "#6F7A72";
+    const c = satt(katFarbe(item.cat));
     const jumpWeek = (dir) => {
         const nw = addDays(week, dir * 7);
         setWeek(nw);
@@ -10548,13 +11117,14 @@ function ScheduleSheet({ item, weekStart: initialWeek, todayKey, gapsFor, blocks
         setCustom(null);
     };
     const customStart = custom !== null && custom !== void 0 ? custom : ((_c = (_b = suggestions[0]) === null || _b === void 0 ? void 0 : _b.start) !== null && _c !== void 0 ? _c : 9 * 60);
-    const conflict = useMemo(() => blocksFor(day).some((b) => customStart < b.start + b.dur && customStart + dur > b.start), [blocksFor, day, customStart, dur]);
+    const lage = useMemo(() => gehtSichAus(blocksFor(day), customStart, dur), [blocksFor, day, customStart, dur]);
+    const tagDanach = tagesLauf([...blocksFor(day), { start: customStart, dur: dur }], -1).minuten;
     useEffect(() => {
         const prev = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-rise w-full md:max-w-md rounded-t-lg md:rounded-lg flex flex-col", style: { maxHeight: "90vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "shrink-0 p-4 pb-3 flex flex-col gap-3" },
                 React.createElement("div", { className: "flex items-start justify-between gap-2" },
@@ -10611,10 +11181,17 @@ function ScheduleSheet({ item, weekStart: initialWeek, todayKey, gapsFor, blocks
                         " weitere anzeigen"))))),
             React.createElement("div", { className: "shrink-0 p-4 pt-3 border-t pl-hair flex flex-col gap-2" },
                 React.createElement("div", { className: "flex items-center gap-2" },
-                    React.createElement(TimeField, { value: customStart, onChange: setCustom, color: lift(c) }),
-                    React.createElement("button", { onClick: () => onConfirm(day, customStart, dur), className: "ml-auto px-4 py-2 rounded mono text-xs", style: { background: c, color: "#FFF" } }, "Setzen")),
-                React.createElement("div", { className: "mono text-xs pl-muted" }, "Zeit antippen und direkt eintippen, z. B. 1430"),
-                conflict && (React.createElement("div", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, "\u00DCberschneidet sich mit etwas \u2014 geht trotzdem, liegt dann \u00FCbereinander.")),
+                    React.createElement("div", { className: "flex-1", title: "Zeit antippen und direkt eintippen, z. B. 1430" },
+                        React.createElement(TimeField, { value: customStart, onChange: setCustom })),
+                    React.createElement("button", { onClick: () => onConfirm(day, customStart, dur), className: "px-5 rounded-full font-semibold", style: { background: "var(--ink)", color: "var(--card)", height: 46 } }, "Setzen")),
+                /* Die Antwort auf die eine Frage, die man beim Einplanen hat */
+                React.createElement("div", { className: "flex items-center gap-2", "aria-live": "polite" },
+                    React.createElement("div", { className: "flex-1 min-w-0 text-sm" },
+                        React.createElement("b", null, lage.frei ? "Geht sich aus." : "Geht sich nicht aus."),
+                        React.createElement("div", { className: "pl-muted" }, lage.frei
+                            ? TAGE_LANG[wochentagIdx(new Date(day + "T00:00:00"))] + " wächst auf " + stundenText(tagDanach)
+                            : "Bis " + zeitKurz(lage.bis) + " ist " + (lage.wer.title || "etwas anderes") + ". Setzen geht trotzdem.")),
+                    lage.danach !== null && React.createElement("button", { onClick: () => setCustom(lage.danach), className: "pl-btn px-3 py-2.5 rounded text-sm font-medium shrink-0" }, "Auf " + zeitKurz(lage.danach))),
                 React.createElement("button", { onClick: () => onManual(dur), className: "pl-btn w-full px-3 py-2 rounded mono text-xs" }, "Lieber selbst ins Raster tippen")))));
 }
 /* ════════════════ Zeitfeld ════════════════ */
@@ -10664,23 +11241,21 @@ function TimeField({ value, onChange, color = "var(--ink)", step = SLOT }) {
     const hh = pad(Math.floor(value / 60));
     const mm = pad(value % 60);
     const roll = dir === "up" ? "pl-roll-up" : "pl-roll-down";
-    return (React.createElement("div", { className: "flex items-center" },
-        React.createElement("button", { onClick: () => bump(-step), className: "pl-btn px-2.5 py-2 rounded-l", "aria-label": "fr\u00FCher" }, "\u2212"),
+    const mitte = { flex: 1, minWidth: 64, height: 46, fontSize: 18, fontWeight: 700, color: color };
+    return (React.createElement("div", { className: "pl-feld" },
+        React.createElement("button", { onClick: () => bump(-step), className: "pl-schritt", "aria-label": "fr\u00FCher" }, "\u2212"),
         editing ? (React.createElement("input", { ref: inputRef, value: draft, inputMode: "numeric", onChange: (e) => setDraft(e.target.value), onBlur: finish, onKeyDown: (e) => { if (e.key === "Enter")
                 finish(); if (e.key === "Escape")
-                setEditing(false); }, placeholder: "14:30", className: "mono text-lg text-center border-t border-b", style: {
-                width: 96, padding: "6px 0", background: "var(--card)",
-                borderColor: color, color, outline: "none",
-            } })) : (React.createElement("button", { onClick: () => { setDraft(`${hh}:${mm}`); setEditing(true); }, className: "mono text-lg border-t border-b flex items-center justify-center gap-0.5", style: {
-                width: 96, padding: "6px 0", background: "var(--card)",
-                borderColor: "var(--line)", color,
-            }, title: "Antippen zum Eingeben" },
+                setEditing(false); }, placeholder: "14:30", "aria-label": "Uhrzeit", className: "mono text-center", style: {
+                ...mitte, width: 64, background: "transparent", border: "none", outline: "none",
+                boxShadow: "inset 0 -2px 0 var(--fokus)",
+            } })) : (React.createElement("button", { onClick: () => { setDraft(`${hh}:${mm}`); setEditing(true); }, className: "mono flex items-center justify-center", style: mitte, title: "Antippen zum Eingeben" },
             React.createElement("span", { className: "pl-digits" },
                 React.createElement("span", { key: hh, className: roll }, hh)),
-            React.createElement("span", { className: "pl-muted" }, ":"),
+            React.createElement("span", { style: { padding: "0 1px" } }, ":"),
             React.createElement("span", { className: "pl-digits" },
                 React.createElement("span", { key: mm, className: roll }, mm)))),
-        React.createElement("button", { onClick: () => bump(step), className: "pl-btn px-2.5 py-2 rounded-r", "aria-label": "sp\u00E4ter" }, "+")));
+        React.createElement("button", { onClick: () => bump(step), className: "pl-schritt", "aria-label": "sp\u00E4ter" }, "+")));
 }
 /* ════════════════ Termin-Detail ════════════════ */
 function relTime(block, now) {
@@ -10699,14 +11274,16 @@ function relTime(block, now) {
             return { label: `beginnt in ${m} min` };
         if (m < 60 * 24)
             return { label: `beginnt in ${durLabel(m)}` };
-        return { label: `in ${Math.round(m / 60 / 24)} Tagen` };
+        const tage = Math.round((base - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+        return { label: tage <= 1 ? "morgen" : `in ${tage} Tagen` };
     }
     const m = Math.round((now - end) / 60000);
     if (m < 60)
         return { label: `vor ${m} min vorbei`, past: true };
     if (m < 60 * 24)
         return { label: `vor ${durLabel(m)} vorbei`, past: true };
-    return { label: `vor ${Math.round(m / 60 / 24)} Tagen`, past: true };
+    const her = Math.round(m / 60 / 24);
+    return { label: her === 1 ? "vor einem Tag" : `vor ${her} Tagen`, past: true };
 }
 /* Ort, Notiz und eine eigene Farbe für einen Eintrag.
 
@@ -10748,7 +11325,7 @@ function BlockZusatz({ block, farbe, onSave, onKurs }) {
         block.beschreibung && React.createElement("div", { className: "rounded px-3 py-2", style: {
                 background: "var(--card)", border: "1px solid var(--line)",
             } },
-            React.createElement("div", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 9, marginBottom: 4 } },
+            React.createElement("div", { className: "text-xs pl-muted", style: { marginBottom: 4 } },
                 "Aus dem Kalender"),
             React.createElement("p", { className: "text-sm leading-relaxed", style: {
                     whiteSpace: "pre-wrap", wordBreak: "break-word",
@@ -10779,19 +11356,19 @@ function BlockZusatz({ block, farbe, onSave, onKurs }) {
             React.createElement("button", {
                 onClick: () => setOffen(!offen),
                 className: "w-6 h-6 rounded-sm shrink-0",
-                style: { background: farbe, border: "1px solid var(--line)" },
+                style: { background: blockTon(farbe).flaeche },
                 "aria-label": "Farbe ändern",
             }),
             block.color && React.createElement("button", {
                 onClick: () => { schreiben({ color: null }); setOffen(false); },
                 className: "pl-btn px-2 py-1 rounded mono text-xs",
             }, fremd ? "wieder wie im Kalender" : "wieder wie die Kategorie")),
-        offen && React.createElement("div", { className: "pl-rise grid gap-1", style: { gridTemplateColumns: "repeat(12,1fr)" } },
+        offen && React.createElement("div", { className: "pl-rise grid gap-1", style: { gridTemplateColumns: "repeat(8,1fr)" } },
             PALETTE.map((c) => React.createElement("button", {
                 key: c,
                 onClick: () => { schreiben({ color: c }); setOffen(false); },
                 className: "rounded-sm",
-                style: { background: c, height: 18, border: c === farbe ? "2px solid var(--ink)" : "none" },
+                style: { background: blockTon(c).flaeche, height: 30, border: c === grundton(farbe) ? "2px solid var(--ink)" : "none" },
                 "aria-label": "Farbe " + c,
             }))),
         /* Ohne diesen Satz wäre es verwirrend: Man ändert einen Termin
@@ -10838,7 +11415,7 @@ function BlockTraining({ block, training, onLog, onToggleEx, onWeight, onEditSes
             })));
     }
     if (ty) {
-        return (React.createElement("button", { onClick: () => onLog(ty.id, block.day), className: "px-3 py-2.5 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: ty.color, color: "#FFF" } },
+        return (React.createElement("button", { onClick: () => onLog(ty.id, block.day), className: "px-3 py-2.5 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: satt(ty.color), color: "#FFF" } },
             React.createElement(Plus, { size: 13 }),
             "eintragen, wie's lief"));
     }
@@ -10850,49 +11427,60 @@ function BlockTraining({ block, training, onLog, onToggleEx, onWeight, onEditSes
             React.createElement(Plus, { size: 12 }),
             kurz(x.name)))))));
 }
-function BlockDetail({ block, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onEdit, onStatus, onDelete, onSync, onSave, onKurs, onFocus, onMakeTodo, syncing }) {
+function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onEdit, onStatus, onDelete, onSync, onSave, onKurs, onFocus, onMakeTodo, syncing }) {
     var _a, _b, _c;
     const [confirmDel, setConfirmDel] = useState(false);
-    const c = blockColor(block);
+    const roh = blockColor(block);
+    const c = satt(roh);
     const d = new Date(block.day + "T00:00:00");
     const rel = relTime(block, now);
     const project = projects.find((p) => p.id === block.projectId);
-    const MONTHS = ["Jänner", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+    /* Ob er sich ausgeht, interessiert nur, solange er noch kommt */
+    const lage = block.external || block.allDay || block.status || rel.past ? null
+        : gehtSichAus(nachbarn || [], block.start, block.dur, block.id);
     useEffect(() => {
         const prev = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.42)" }, onClick: onClose },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-zoom pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
-            React.createElement("div", { style: { background: hexA(c, 0.14), borderBottom: `2px solid ${c}` }, className: "px-5 pt-4 pb-4" },
+            React.createElement("div", { style: { background: blockTon(roh).fertig }, className: "pl-tonkopf px-5 pt-4 pb-4" },
                 React.createElement("div", { className: "flex items-start justify-between gap-3" },
                     React.createElement("div", { className: "min-w-0" },
-                        React.createElement("div", { className: "mono text-xs uppercase tracking-widest", style: { color: lift(c) } }, block.external ? (block.calLabel ? "aus " + block.calLabel : "aus Google Kalender") : (_a = CATS[block.cat]) === null || _a === void 0 ? void 0 : _a.label),
-                        React.createElement("h2", { className: "text-2xl font-semibold leading-tight mt-0.5 break-words" }, block.title || "Ohne Titel")),
+                        React.createElement("div", { className: "flex items-center gap-1.5 text-sm font-medium", style: { color: lift(roh) } },
+                            React.createElement(Gipfelchen, { farbe: roh, breit: 24 }),
+                            block.external ? (block.calLabel ? "aus " + block.calLabel : "aus Google Kalender") : (_a = CATS[block.cat]) === null || _a === void 0 ? void 0 : _a.label),
+                        React.createElement("h2", { className: "text-2xl font-semibold leading-tight mt-1 break-words" }, block.title || "Ohne Titel")),
                     React.createElement("button", { onClick: onClose, className: "pl-muted shrink-0 p-1", "aria-label": "Schlie\u00DFen" },
                         React.createElement(X, { size: 20 }))),
-                block.external || block.allDay ? (React.createElement("div", { className: "mono text-3xl font-medium mt-3", style: { color: lift(c) } }, block.allDay ? (spanTage(block) > 1 ? spanTage(block) + " Tage" : "ganztägig")
-                    : React.createElement(React.Fragment, null,
-                        minsToLabel(block.start),
-                        React.createElement("span", { className: "pl-muted" }, " \u2013 "),
-                        minsToLabel(block.start + block.dur)))) : (React.createElement("div", { className: "mt-3 flex flex-wrap items-end gap-3" },
-                    React.createElement("div", null,
-                        React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Beginn"),
-                        React.createElement(TimeField, { value: block.start, onChange: (v) => onSave({ start: v }), color: lift(c) })),
-                    React.createElement("div", null,
-                        React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Dauer"),
-                        React.createElement("div", { className: "flex items-center" },
-                            React.createElement("button", { onClick: () => onSave({ dur: Math.max(15, block.dur - SLOT) }), className: "pl-btn px-2.5 py-2 rounded-l", "aria-label": "k\u00FCrzer" }, "\u2212"),
-                            React.createElement("span", { className: "mono text-lg border-t border-b flex items-center justify-center", style: { width: 76, padding: "6px 0", background: "var(--card)", borderColor: "var(--line)" } }, durLabel(block.dur)),
-                            React.createElement("button", { onClick: () => onSave({ dur: Math.min(8 * 60, block.dur + SLOT) }), className: "pl-btn px-2.5 py-2 rounded-r", "aria-label": "l\u00E4nger" }, "+"))))),
-                React.createElement("div", { className: "mono text-xs pl-muted mt-2" },
-                    DAY_NAMES[(d.getDay() + 6) % 7],
-                    ", ",
-                    d.getDate(),
-                    ". ",
-                    MONTHS[d.getMonth()],
-                    block.external || block.allDay ? "" : " · endet " + minsToLabel(block.start + block.dur)),
+                block.external || block.allDay ? (React.createElement("div", { className: "mono text-3xl font-semibold mt-3" }, block.allDay ? (spanTage(block) > 1 ? spanTage(block) + " Tage" : "ganztägig")
+                    : zeitKurz(block.start) + " – " + zeitKurz(block.start + block.dur))) : (React.createElement("div", { className: "mt-3 flex gap-3" },
+                    React.createElement("div", { className: "flex-1 min-w-0" },
+                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Beginn"),
+                        React.createElement(TimeField, { value: block.start, onChange: (v) => onSave({ start: v }) })),
+                    React.createElement("div", { className: "flex-1 min-w-0" },
+                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Dauer"),
+                        React.createElement(Stepper, { value: durLabel(block.dur), weniger: "k\u00FCrzer", mehr: "l\u00E4nger",
+                            onMinus: () => onSave({ dur: Math.max(15, block.dur - SLOT) }),
+                            onPlus: () => onSave({ dur: Math.min(8 * 60, block.dur + SLOT) }) })))),
+                React.createElement("div", { className: "mt-3 flex flex-wrap items-center justify-between gap-2" },
+                    React.createElement("div", { className: "mono text-sm" },
+                        TAGE_LANG[wochentagIdx(d)] + ", " + d.getDate() + ". " + MONATE[d.getMonth()],
+                        React.createElement("span", { className: "pl-muted" }, block.external || block.allDay ? "" : " · bis " + zeitKurz(block.start + block.dur))),
+                    React.createElement("div", { className: "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full mono text-xs", style: {
+                            background: rel.live ? c : "var(--card)",
+                            color: rel.live ? "#FFF" : "var(--muted)",
+                        } },
+                        rel.live && React.createElement("span", { className: "pl-pulse w-1.5 h-1.5 rounded-full", style: { background: "#FFF" } }),
+                        rel.label)),
+                lage && !lage.frei && React.createElement("div", { className: "mt-2 flex items-center gap-3 text-sm" },
+                    React.createElement("span", { className: "flex-1 min-w-0" },
+                        "Bis " + zeitKurz(lage.bis) + " ist " + (lage.wer.title || "etwas anderes") + "."),
+                    lage.danach !== null && React.createElement("button", { onClick: () => onSave({ start: lage.danach, synced: false }), className: "pl-btn px-3 py-2 rounded text-sm font-medium shrink-0" }, "Auf " + zeitKurz(lage.danach))),
+                lage && lage.frei && frisch && React.createElement("div", { className: "mt-2 text-sm" },
+                    React.createElement("b", null, "Geht sich aus. "),
+                    TAGE_LANG[wochentagIdx(d)] + " wächst auf " + stundenText(tagesLauf(nachbarn || [], -1).minuten)),
                 /* Über mehrere Tage — direkt hier, nicht erst im Bearbeiten-Sheet.
                    Gefragt wird nach dem Enddatum, nicht nach einer Anzahl Tage:
                    bei einem Urlaub weiß man, wann er endet, nicht wie viele
@@ -10908,16 +11496,9 @@ function BlockDetail({ block, now, projects, todo, training, onLogTraining, onTo
                         React.createElement("button", { onClick: () => onSave({ allDay: false, days: 1, start: 9 * 60, dur: 60, synced: false }), className: "pl-btn px-3 py-2 rounded mono text-xs" }, "mit Uhrzeit")))
                     : (React.createElement("button", { onClick: () => onSave({ allDay: true, days: 1, start: 0, dur: 0, synced: false }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs" },
                         React.createElement(Calendar, { size: 13 }),
-                        "Ganztägig / über mehrere Tage")))),
-                React.createElement("div", { className: "mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full mono text-xs", style: {
-                        background: rel.live ? c : "var(--card)",
-                        color: rel.live ? "#FFF" : "var(--muted)",
-                        border: `1px solid ${rel.live ? c : "var(--line)"}`,
-                    } },
-                    rel.live && React.createElement("span", { className: "pl-pulse w-1.5 h-1.5 rounded-full", style: { background: "#FFF" } }),
-                    rel.label)),
+                        "Ganztägig / über mehrere Tage"))))),
             React.createElement("div", { className: "p-5 flex flex-col gap-4" },
-                React.createElement(BlockZusatz, { block: block, farbe: c, onSave: onSave, onKurs: onKurs }),
+                React.createElement(BlockZusatz, { block: block, farbe: roh, onSave: onSave, onKurs: onKurs }),
                 /* Bei einem Trainingstermin steht das Protokoll ganz oben:
                    wer ihn antippt, kommt zu neunzig Prozent deswegen. */
                 !block.external && onLogTraining && istTrainingsBlock(block, training) && (React.createElement(BlockTraining, {
@@ -10926,7 +11507,7 @@ function BlockDetail({ block, now, projects, todo, training, onLogTraining, onTo
                     onEditSession: onEditSession, onRemoveSession: onRemoveSession,
                 })),
                 (project || block.tplId || block.synced || block.external || todo) && (React.createElement("div", { className: "flex flex-wrap gap-1.5" },
-                    project && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${(_b = CATS[project.cat]) === null || _b === void 0 ? void 0 : _b.color}`, color: (_c = CATS[project.cat]) === null || _c === void 0 ? void 0 : _c.color } }, project.title)),
+                    project && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${hexA(lift(katFarbe(project.cat)), .5)}`, color: lift(katFarbe(project.cat)) } }, project.title)),
                     todo && (React.createElement("span", {
                         className: "px-2 py-1 rounded mono text-xs flex items-center gap-1",
                         style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") }
@@ -10934,43 +11515,45 @@ function BlockDetail({ block, now, projects, todo, training, onLogTraining, onTo
                                         block.tplId && (React.createElement("span", { className: "pl-btn px-2 py-1 rounded mono text-xs flex items-center gap-1" },
                         React.createElement(Repeat, { size: 11 }),
                         " jede Woche")),
-                    block.synced && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid #1E6E5A", color: lift("#1E6E5A") } },
+                    block.synced && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") } },
                         React.createElement(Check, { size: 11 }),
                         " im Kalender")))),
                 !block.external && (React.createElement(React.Fragment, null,
                     React.createElement("div", null,
                         React.createElement("div", { className: "mono text-xs pl-muted mb-1.5" }, "Wie ist es gelaufen?"),
                         React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => onStatus(s) })),
-                    /* Umbrechend: am Handy standen hier fünf Knöpfe in einer
-                       Reihe, die 52 Pixel breiter war als der Schirm - der
-                       Papierkorb lag halb draußen. */
-                    React.createElement("div", { className: "flex flex-wrap items-center gap-2 pt-1" },
-                        !todo && onMakeTodo && (React.createElement("button", {
-                        onClick: () => onMakeTodo(block),
-                        className: "pl-btn px-3 py-2.5 rounded flex items-center gap-1.5 mono text-xs",
-                        title: "Diesen Termin zusätzlich als Aufgabe führen"
-                    },
-                        React.createElement(List, { size: 13 }),
-                        "To-do")),
-                                        onFocus && !block.allDay && (React.createElement("button", { onClick: () => onFocus(block), className: "px-3 py-2.5 rounded mono text-xs flex items-center gap-1.5", style: { background: c, color: "#FFF" } },
-                            React.createElement(Timer, { size: 13 }),
-                            " Fokus")),
-                        React.createElement("button", { onClick: onEdit, className: "flex-1 px-3 py-2.5 rounded mono text-xs", style: block.title
-                                ? { background: "var(--ink)", color: "var(--paper)" }
-                                : { background: c, color: "#FFF" } }, block.title ? "Titel & Kategorie" : "Titel eintragen"),
-                        React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn px-3 py-2.5 rounded flex items-center gap-1.5 mono text-xs", style: block.synced ? { color: lift("#1E6E5A"), borderColor: "#1E6E5A" } : {} },
-                            React.createElement(UploadCloud, { size: 13 }),
-                            block.synced ? "gesichert" : "Kalender"),
-                        React.createElement("button", { onClick: () => { if (confirmDel) {
-                                onDelete();
-                            }
-                            else {
-                                setConfirmDel(true);
-                            } }, className: "pl-btn px-3 py-2.5 rounded flex items-center gap-1.5 mono text-xs", style: confirmDel
-                                ? { background: "#A03A5E", color: "#FFF", borderColor: "#A03A5E" }
-                                : { color: lift("#A03A5E"), borderColor: "#A03A5E" } },
-                            React.createElement(Trash2, { size: 13 }),
-                            confirmDel && "sicher?")))),
+                    /* Zwei Zeilen: Am Handy passten fünf Knöpfe nie in eine
+                       Reihe. Oben das Wichtigste und der Papierkorb,
+                       darunter gleich breit, was seltener gebraucht wird. */
+                    React.createElement("div", { className: "flex flex-col gap-2 pt-1" },
+                        React.createElement("div", { className: "flex gap-2" },
+                            React.createElement("button", { onClick: onEdit, className: "flex-1 px-3 py-3 rounded text-sm font-semibold", style: block.title
+                                    ? { background: "var(--ink)", color: "var(--card)" }
+                                    : { background: c, color: "#FFF" } }, block.title ? "Titel & Kategorie" : "Titel eintragen"),
+                            React.createElement("button", { onClick: () => { if (confirmDel) {
+                                    onDelete();
+                                }
+                                else {
+                                    setConfirmDel(true);
+                                } }, "aria-label": confirmDel ? "Wirklich löschen" : "Löschen", className: "pl-btn px-4 rounded flex items-center gap-1.5 text-sm", style: confirmDel
+                                    ? { background: satt("#A03A5E"), color: "#FFF", borderColor: satt("#A03A5E") }
+                                    : { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } },
+                                React.createElement(Trash2, { size: 15 }),
+                                confirmDel && "sicher?")),
+                        React.createElement("div", { className: "flex gap-2" },
+                            !todo && onMakeTodo && (React.createElement("button", {
+                                onClick: () => onMakeTodo(block),
+                                className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm",
+                                title: "Diesen Termin zusätzlich als Aufgabe führen"
+                            },
+                                React.createElement(List, { size: 15 }),
+                                "To-do")),
+                            onFocus && !block.allDay && (React.createElement("button", { onClick: () => onFocus(block), className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm" },
+                                React.createElement(Timer, { size: 15 }),
+                                "Fokus")),
+                            React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm", style: block.synced ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
+                                React.createElement(UploadCloud, { size: 15 }),
+                                block.synced ? "gesichert" : "Kalender"))))),
                 /* Fr\u00FCher stand hier "l\u00E4sst sich hier nicht \u00E4ndern". Seit
                    Farbe und Notiz unter dem Namen der Lehrveranstaltung
                    liegen, stimmt das nicht mehr - Zeit und Titel kommen
@@ -10989,6 +11572,8 @@ function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, proje
     const tage = spanTage(block);
     const ganztags = !!block.allDay;
     /* Alles wird sofort gesichert - Schliessen darf nichts verlieren */
+    const von = new Date(block.day + "T00:00:00");
+    const vonLabel = `${DAY_NAMES[wochentagIdx(von)]} ${von.getDate()}. ${MONATE[von.getMonth()]}`;
     const saveTitle = () => onSave({ title: title.trim() || "Ohne Titel" });
     const setCatLive = (v) => { setCat(v); onSave({ cat: v }); };
     const setStartLive = (v) => { setStart(v); onSave({ start: v }); };
@@ -11020,12 +11605,12 @@ function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, proje
         document.body.style.overflow = "hidden";
         return () => { document.body.style.overflow = prev; };
     }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "rgba(25,29,26,.4)" }, onClick: commit },
+    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: commit },
         React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
             React.createElement("div", { className: "flex items-start justify-between gap-2" },
                 React.createElement("div", { className: "mono text-xs pl-muted" }, ganztags
-                    ? (tage > 1 ? `${block.day} bis ${bisLabel()} \u00B7 ${tage} Tage` : `${block.day} \u00B7 ganzt\u00E4gig`)
-                    : `${block.day} \u00B7 ${minsToLabel(start)}\u2013${minsToLabel(start + dur)}`),
+                    ? (tage > 1 ? `${vonLabel} bis ${bisLabel()} \u00B7 ${tage} Tage` : `${vonLabel} \u00B7 ganzt\u00E4gig`)
+                    : `${vonLabel} \u00B7 ${zeitKurz(start)}\u2013${zeitKurz(start + dur)}`),
                 React.createElement("button", { onClick: commit, className: "pl-muted p-1", "aria-label": "Schlie\u00DFen" },
                     React.createElement(X, { size: 18 }))),
             React.createElement("input", { value: title, onChange: (e) => setTitle(e.target.value), onBlur: saveTitle, onKeyDown: (e) => e.key === "Enter" && commit(), placeholder: "Titel eingeben", className: "pl-input px-2 py-2 rounded text-base" }),
@@ -11036,12 +11621,12 @@ function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, proje
                     var _a, _b;
                     const on = block.projectId === p.id;
                     return (React.createElement("button", { key: p.id, onClick: () => onSave({ projectId: on ? null : p.id }), className: "px-2 py-1 rounded mono text-xs", style: {
-                            background: on ? (_a = CATS[p.cat]) === null || _a === void 0 ? void 0 : _a.color : "transparent",
+                            background: on ? satt(katFarbe(p.cat)) : "transparent",
                             color: on ? "#FFF" : "var(--muted)",
-                            border: `1px solid ${on ? (_b = CATS[p.cat]) === null || _b === void 0 ? void 0 : _b.color : "var(--line)"}`,
+                            border: `1px solid ${on ? satt(katFarbe(p.cat)) : "var(--line)"}`,
                         } }, p.title));
                 })))),
-            React.createElement("button", { onClick: () => setGanztags(!ganztags), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: ganztags ? { color: lift("#2B4B8F"), borderColor: "#2B4B8F" } : {} },
+            React.createElement("button", { onClick: () => setGanztags(!ganztags), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: ganztags ? { color: lift("#2B4B8F"), borderColor: hexA(lift("#2B4B8F"), .5) } : {} },
                 React.createElement(Calendar, { size: 13 }),
                 ganztags ? "Ganztägig — über mehrere Tage" : "Ganztägig (Urlaub, Praktikum …)"),
             ganztags
@@ -11049,35 +11634,35 @@ function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, proje
                     React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Läuft bis"),
                     React.createElement("input", { type: "date", value: spanEnde(block), min: block.day, max: spanMaxEnde(block), onChange: (e) => onSave((b) => ({ days: tageBis(b.day, e.target.value), synced: false })), className: "pl-input px-2 py-2 rounded mono text-sm", style: { width: 168 } }),
                     React.createElement("div", { className: "mono text-xs pl-muted mt-1" }, tage === 1 ? "nur an diesem Tag" : `${tage} Tage · bis ${bisLabel()}`)))
-                : (React.createElement("div", { className: "flex flex-wrap items-end gap-4" },
-                    React.createElement("div", null,
-                        React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Beginn"),
-                        React.createElement(TimeField, { value: start, onChange: setStartLive, color: (_a = CATS[cat]) === null || _a === void 0 ? void 0 : _a.color })),
+                : (React.createElement("div", { className: "flex gap-3" },
+                    React.createElement("div", { className: "flex-1 min-w-0" },
+                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Beginn"),
+                        React.createElement(TimeField, { value: start, onChange: setStartLive })),
                     React.createElement("div", { className: "flex-1 min-w-0" },
                         React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Dauer"),
                         React.createElement(Stepper, { value: durLabel(dur), onMinus: () => setDurLive(Math.max(15, dur - SLOT)), onPlus: () => setDurLive(Math.min(8 * 60, dur + SLOT)) })))),
             !ganztags && (React.createElement("div", null,
                 React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Wie ist es gelaufen?"),
                 React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => { onSave({ status: s }); } }))),
-            !ganztags && (React.createElement("button", { onClick: () => onRepeat({ ...block, title: title.trim() || "Ohne Titel", cat, start, dur }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: block.tplId ? { color: lift("#1E6E5A"), borderColor: "#1E6E5A" } : {} },
+            !ganztags && (React.createElement("button", { onClick: () => onRepeat({ ...block, title: title.trim() || "Ohne Titel", cat, start, dur }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: block.tplId ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
                 React.createElement(Repeat, { size: 13 }),
                 block.tplId ? "Jede Woche — in der Vorlage" : "Jede Woche wiederholen")),
             React.createElement("div", { className: "flex items-center gap-2 pt-1" },
-                React.createElement("button", { onClick: onDelete, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" } },
+                React.createElement("button", { onClick: onDelete, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } },
                     React.createElement(Trash2, { size: 13 }),
                     " L\u00F6schen"),
-                React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs ml-auto", style: block.synced ? { color: lift("#1E6E5A"), borderColor: "#1E6E5A" } : {} },
+                React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs ml-auto", style: block.synced ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
                     block.synced ? React.createElement(Check, { size: 13 }) : React.createElement(UploadCloud, { size: 13 }),
                     block.synced ? "Im Kalender" : "In Kalender"),
-                React.createElement("button", { onClick: commit, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--paper)" } }, "Fertig")))));
+                React.createElement("button", { onClick: commit, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Fertig")))));
 }
-function Stepper({ label, value, onMinus, onPlus }) {
+function Stepper({ label, value, onMinus, onPlus, weniger = "weniger", mehr = "mehr" }) {
     return (React.createElement("div", null,
-        label && React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, label),
-        React.createElement("div", { className: "flex items-center" },
-            React.createElement("button", { onClick: onMinus, className: "pl-btn px-2 py-1.5 rounded-l" }, "\u2212"),
-            React.createElement("div", { className: "mono text-sm flex-1 text-center py-1.5 border-t border-b", style: { borderColor: "var(--line)", background: "var(--card)" } }, value),
-            React.createElement("button", { onClick: onPlus, className: "pl-btn px-2 py-1.5 rounded-r" }, "+"))));
+        label && React.createElement("div", { className: "text-xs pl-muted mb-1" }, label),
+        React.createElement("div", { className: "pl-feld" },
+            React.createElement("button", { onClick: onMinus, className: "pl-schritt", "aria-label": weniger }, "\u2212"),
+            React.createElement("div", { className: "mono flex-1 text-center", style: { fontSize: 18, fontWeight: 700, whiteSpace: "nowrap", minWidth: 60 } }, value),
+            React.createElement("button", { onClick: onPlus, className: "pl-schritt", "aria-label": mehr }, "+"))));
 }
 /* Farbe mit Alpha */
 function hexA(hex, a) {
@@ -11155,10 +11740,10 @@ function makeDemoState() {
 /* ════════════════ Fokus-Timer ════════════════ */
 function FocusTimer({ timer, beat, onPause, onSkip, onStop, onDone, tonAn, onTon }) {
     const [gross, setGross] = useState(false);
-    const c = (CATS[timer.cat] && CATS[timer.cat].color) || "#5B3FA0";
+    const c = (CATS[timer.cat] && CATS[timer.cat].color) || "#5F4F9C";
     const pause = timer.phase === "break";
     const fertig = timer.phase === "done";
-    const farbe = fertig ? "#1E6E5A" : pause ? "#8A4E1C" : c;
+    const farbe = satt(fertig ? "#1E6E5A" : pause ? "#8A4E1C" : c);
     const ganz = (pause ? BREAK_MIN : FOCUS_MIN) * 60000;
     const rest = fertig ? 0 : Math.max(0, timer.paused ? timer.remain : timer.endsAt - Date.now());
     const sek = Math.ceil(rest / 1000);
@@ -11171,12 +11756,12 @@ function FocusTimer({ timer, beat, onPause, onSkip, onStop, onDone, tonAn, onTon
     return (React.createElement(React.Fragment, null,
         React.createElement("button", { onClick: () => setGross(true), className: "pl-timer flex items-center gap-2 px-3 py-2 rounded-full", style: {
                 background: farbe, color: "#FFF",
-                boxShadow: "0 6px 20px -6px rgba(25,29,26,.5)",
+                boxShadow: "var(--schein-hoch)",
             } },
             React.createElement(Timer, { size: 14 }),
             React.createElement("span", { className: "mono text-sm font-medium" }, uhr),
             React.createElement("span", { className: "mono text-xs", style: { opacity: 0.85 } }, fertig ? "fertig" : pause ? "Pause" : `${timer.round}/${timer.rounds}`)),
-        gross && (React.createElement("div", { className: "fixed inset-0 z-50 flex items-center justify-center p-6", style: { background: "rgba(25,29,26,.55)" }, onClick: () => setGross(false) },
+        gross && (React.createElement("div", { className: "fixed inset-0 z-50 flex items-center justify-center p-6", style: { background: "var(--schleier)" }, onClick: () => setGross(false) },
             React.createElement("div", { className: "pl-sheet pl-zoom rounded-lg p-6 flex flex-col items-center gap-4", style: { minWidth: 280 }, onClick: (e) => e.stopPropagation() },
                 React.createElement("div", { className: "text-center" },
                     React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" }, fertig ? "geschafft" : pause ? "Pause" : "Fokus"),
@@ -11186,7 +11771,7 @@ function FocusTimer({ timer, beat, onPause, onSkip, onStop, onDone, tonAn, onTon
                         React.createElement("circle", { cx: "70", cy: "70", r: R, fill: "none", stroke: "var(--line)", strokeWidth: "9" }),
                         React.createElement("circle", { cx: "70", cy: "70", r: R, fill: "none", stroke: lift(farbe), strokeWidth: "9", strokeLinecap: "round", strokeDasharray: U, strokeDashoffset: U * (1 - anteil), transform: "rotate(-90 70 70)", style: { transition: "stroke-dashoffset .9s linear" } })),
                     React.createElement("div", { className: "absolute inset-0 flex flex-col items-center justify-center" },
-                        React.createElement("span", { className: "mono text-3xl font-semibold", style: { color: farbe } }, uhr),
+                        React.createElement("span", { className: "mono text-3xl font-semibold", style: { color: lift(farbe) } }, uhr),
                         React.createElement("span", { className: "mono text-xs pl-muted" },
                             "Runde ",
                             timer.round,
@@ -11204,11 +11789,11 @@ function FocusTimer({ timer, beat, onPause, onSkip, onStop, onDone, tonAn, onTon
                         : null),
                 onTon && (React.createElement("button", { onClick: onTon, className: "pl-btn px-2.5 py-1 rounded mono text-xs" }, tonAn ? "Wecker: an" : "Wecker: aus")),
                 fertig ? (React.createElement("div", { className: "flex gap-2 w-full" },
-                    React.createElement("button", { onClick: onDone, className: "flex-1 px-3 py-2.5 rounded mono text-xs", style: { background: "#1E6E5A", color: "#FFF" } }, "Erledigt"),
+                    React.createElement("button", { onClick: onDone, className: "flex-1 px-3 py-2.5 rounded mono text-xs", style: { background: satt("#1E6E5A"), color: "#FFF" } }, "Erledigt"),
                     React.createElement("button", { onClick: onStop, className: "pl-btn px-3 py-2.5 rounded mono text-xs" }, "Nur schlie\u00DFen"))) : (React.createElement("div", { className: "flex gap-2 w-full" },
                     React.createElement("button", { onClick: onPause, className: "pl-btn flex-1 px-3 py-2.5 rounded mono text-xs" }, timer.paused ? "Weiter" : "Anhalten"),
                     React.createElement("button", { onClick: onSkip, className: "pl-btn px-3 py-2.5 rounded mono text-xs" }, "\u00DCberspringen"),
-                    React.createElement("button", { onClick: onStop, className: "pl-btn px-3 py-2.5 rounded mono text-xs", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" } }, bisher > 0 ? "Beenden & anrechnen" : "Beenden"))))))));
+                    React.createElement("button", { onClick: onStop, className: "pl-btn px-3 py-2.5 rounded mono text-xs", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } }, bisher > 0 ? "Beenden & anrechnen" : "Beenden"))))))));
 }
 /* ════════════════ Konfetti ════════════════ */
 function Confetti({ trigger }) {
@@ -11216,7 +11801,7 @@ function Confetti({ trigger }) {
     useEffect(() => {
         if (!trigger)
             return;
-        const colors = CAT_KEYS.map((k) => CATS[k].color);
+        const colors = CAT_KEYS.map((k) => (DARK ? lift(CATS[k].color) : satt(CATS[k].color)));
         const next = Array.from({ length: 46 }, (_, i) => ({
             id: `${trigger}-${i}`,
             left: Math.random() * 100,
@@ -11266,7 +11851,7 @@ const TRAINING_VERSION = 8;
 function boulderTypen() {
     return [
         {
-            id: "d1", name: "Power · Limit & Ziehen", color: lift("#A03A5E"), target: 1, routine: "Bouldern",
+            id: "d1", name: "Power · Limit & Ziehen", color: "#8D3B48", target: 1, routine: "Bouldern",
             ziel: "hart ziehen, Körperspannung halten", tag: "Samstag",
             exercises: [
                 { id: "p1", name: "Emil-Hangboard + Dehnen + Hüfte", note: "15 min" },
@@ -11279,7 +11864,7 @@ function boulderTypen() {
             ],
         },
         {
-            id: "d2", name: "Präzision · Füße & Slab", color: lift("#2B4B8F"), target: 1, routine: "Bouldern",
+            id: "d2", name: "Präzision · Füße & Slab", color: "#2B6296", target: 1, routine: "Bouldern",
             ziel: "präzise steigen, Gewicht über die Füße", tag: "Dienstag",
             exercises: [
                 { id: "q1", name: "Emil-Hangboard + Dehnen + Hüfte", note: "15 min" },
@@ -11291,7 +11876,7 @@ function boulderTypen() {
             ],
         },
         {
-            id: "d3", name: "Flow · locker, optional", color: lift("#1E6E5A"), target: 0, routine: "Bouldern",
+            id: "d3", name: "Flow · locker, optional", color: "#2B6C44", target: 0, routine: "Bouldern",
             ziel: "Technik und Spaß, ohne harte Finger", tag: "nur wenn du frisch bist",
             exercises: [
                 { id: "f1", name: "Hüfte im Aufwärmen", note: "3 min" },
@@ -11426,7 +12011,9 @@ const CHECK_FIELDS = [
     { k: "haut", label: "Haut", stufen: ["gut", "dünn", "wund", "offen"] },
     { k: "schlaf", label: "Schlaf", stufen: ["erholt", "ok", "wenig", "kaum"] },
 ];
-const CHECK_COLORS = ["#1E6E5A", surf("#7FA894", "#4E6B5D"), "#8A4E1C", "#A03A5E"];
+/* Von gut nach schlecht. Eine Funktion, keine fertige Liste: Tag und
+   Nacht wechseln zur Laufzeit, die Liste bliebe auf dem Startwert. */
+const checkFarbe = (i) => satt(["#2B6C44", "#5F8F3E", "#80541F", "#8D3B48"][i]);
 function tagAbstand(a, b) {
     return Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000);
 }
@@ -11629,8 +12216,8 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
             React.createElement("div", { className: "mono text-xs pl-muted" }, "Ziele"),
             (t.milestones || []).map((m) => (React.createElement("div", { key: m.id, className: "flex items-center gap-2" },
                 React.createElement("button", { onClick: () => onMilestone(m.id, { erreicht: !m.erreicht }), className: `w-5 h-5 rounded-sm shrink-0 flex items-center justify-center ${m.erreicht ? "pl-pop" : ""}`, style: {
-                        background: m.erreicht ? "#1E6E5A" : "transparent",
-                        border: `1.5px solid ${m.erreicht ? "#1E6E5A" : "var(--line)"}`,
+                        background: m.erreicht ? satt("#1E6E5A") : "transparent",
+                        border: `1.5px solid ${m.erreicht ? satt("#1E6E5A") : "var(--line)"}`,
                     }, "aria-label": "Ziel erreicht" }, m.erreicht && React.createElement(Check, { size: 13, color: "#FFF" })),
                 React.createElement("div", { className: "flex-1 min-w-0" },
                     React.createElement("div", { className: "text-sm leading-tight", style: { textDecoration: m.erreicht ? "line-through" : "none", opacity: m.erreicht ? 0.6 : 1 } }, m.name),
@@ -11655,7 +12242,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                         React.createElement("circle", { cx: "62", cy: "62", r: R, fill: "none", stroke: "var(--line)", strokeWidth: "10" }),
                         React.createElement("circle", { cx: "62", cy: "62", r: R, fill: "none", stroke: lift(st.komplett ? "#1E6E5A" : "#2B4B8F"), strokeWidth: "10", strokeLinecap: "round", strokeDasharray: U, strokeDashoffset: U * (1 - quote), transform: "rotate(-90 62 62)", style: { transition: "stroke-dashoffset .6s cubic-bezier(.2,.8,.2,1)" } })),
                     React.createElement("div", { className: "absolute inset-0 flex flex-col items-center justify-center" },
-                        React.createElement("span", { className: "mono text-3xl font-semibold", style: { color: st.komplett ? "#1E6E5A" : "#2B4B8F" } },
+                        React.createElement("span", { className: "mono text-3xl font-semibold", style: { color: lift(st.komplett ? "#1E6E5A" : "#2B4B8F") } },
                             st.ist,
                             React.createElement("span", { className: "pl-muted" },
                                 "/",
@@ -11678,22 +12265,22 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                     React.createElement("div", { className: "mt-2 flex flex-col gap-1" }, (t.types || []).map((ty) => {
                         const p = st.proTyp[ty.id] || { n: 0, target: 0 };
                         return (React.createElement("div", { key: ty.id, className: "flex items-center gap-1.5" },
-                            React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: ty.color } }),
+                            React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: lift(ty.color) } }),
                             React.createElement("span", { className: "text-sm truncate flex-1" }, ty.name.split(" · ")[0]),
-                            React.createElement("span", { className: "mono text-xs", style: { color: p.erfuellt ? ty.color : "var(--muted)" } },
+                            React.createElement("span", { className: "mono text-xs", style: { color: p.erfuellt ? lift(ty.color) : "var(--muted)" } },
                                 p.n,
                                 "/",
                                 p.target)));
                     })))),
             React.createElement("div", { className: "mt-3 pt-3 border-t pl-hair flex items-center gap-2" },
-                React.createElement("span", { className: "w-2 h-2 rounded-full shrink-0", style: { background: ber.farbe } }),
+                React.createElement("span", { className: "w-2 h-2 rounded-full shrink-0", style: { background: lift(ber.farbe) } }),
                 React.createElement("span", { className: "text-sm flex-1", style: { color: lift(ber.farbe) } }, ber.text))),
         (t.types || []).map((ty) => {
             const p = st.proTyp[ty.id] || { n: 0, target: 0, erfuellt: false };
-            return (React.createElement("div", { key: ty.id, className: "pl-card rounded p-3", style: { borderLeft: `3px solid ${ty.color}` } },
+            return (React.createElement("div", { key: ty.id, className: "pl-card rounded p-3", style: { borderLeft: `3px solid ${satt(ty.color)}` } },
                 React.createElement("div", { className: "flex items-center gap-2 mb-2" },
                     React.createElement("span", { className: "text-sm font-medium flex-1", style: { color: lift(ty.color) } }, ty.name),
-                    React.createElement("span", { className: "mono text-xs", style: { color: p.erfuellt ? ty.color : "var(--muted)" } },
+                    React.createElement("span", { className: "mono text-xs", style: { color: p.erfuellt ? lift(ty.color) : "var(--muted)" } },
                         p.n,
                         "/",
                         p.target)),
@@ -11703,7 +12290,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                     React.createElement("span", { className: "text-sm flex-1" }, ex.name),
                     ex.kg ? (React.createElement("span", { className: "mono text-xs", style: { color: lift(ty.color) } }, letztesGewicht(t, ex.id) !== null ? letztesGewicht(t, ex.id) + " kg" : "— kg")) : ex.note ? (React.createElement("span", { className: "mono text-xs pl-muted truncate", style: { maxWidth: "45%" } }, ex.note)) : null)))),
                 React.createElement("div", { className: "flex gap-1.5" },
-                    React.createElement("button", { onClick: () => onLog(ty.id, heuteKey), className: "flex-1 px-3 py-2 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: ty.color, color: "#FFF" } },
+                    React.createElement("button", { onClick: () => onLog(ty.id, heuteKey), className: "flex-1 px-3 py-2 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: satt(ty.color), color: "#FFF" } },
                         React.createElement(Plus, { size: 13 }),
                         " heute gemacht"),
                     React.createElement("button", { onClick: () => onPlan(ty), className: "pl-btn px-3 py-2 rounded mono text-xs" }, "einplanen"))));
@@ -11716,11 +12303,11 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                 return (React.createElement("div", { key: f.k },
                     React.createElement("div", { className: "flex items-baseline justify-between mb-1" },
                         React.createElement("span", { className: "text-sm" }, f.label),
-                        React.createElement("span", { className: "mono text-xs", style: { color: gesetzt ? CHECK_COLORS[wert] : "var(--muted)" } }, gesetzt ? f.stufen[wert] : "—")),
+                        React.createElement("span", { className: "mono text-xs", style: { color: gesetzt ? lift(checkFarbe(wert)) : "var(--muted)" } }, gesetzt ? f.stufen[wert] : "—")),
                     React.createElement("div", { className: "flex gap-1" }, f.stufen.map((sName, i) => (React.createElement("button", { key: i, onClick: () => onCheck(heuteKey, f.k, i), className: `flex-1 rounded-sm ${wert === i ? "pl-pop" : ""}`, style: {
                             height: 26,
-                            background: wert === i ? CHECK_COLORS[i] : "transparent",
-                            border: `1px solid ${wert === i ? CHECK_COLORS[i] : "var(--line)"}`,
+                            background: wert === i ? checkFarbe(i) : "transparent",
+                            border: `1px solid ${wert === i ? checkFarbe(i) : "var(--line)"}`,
                         }, "aria-label": f.label + ": " + sName }))))));
             })),
         React.createElement("div", { className: "pl-card rounded p-3" },
@@ -11728,7 +12315,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
             React.createElement("div", { className: "flex gap-1" }, letzte14.map((d) => {
                 const hat = d.sess.length > 0;
                 const farbe = hat
-                    ? (trainingArt(t, d.sess[0].typeId) || {}).color || "#6F7A72"
+                    ? satt((trainingArt(t, d.sess[0].typeId) || {}).color || "#6F7A72")
                     : "transparent";
                 const fing = d.check && d.check.finger !== undefined ? d.check.finger : null;
                 return (React.createElement("div", { key: d.key, className: "flex-1 flex flex-col items-center gap-1" },
@@ -11737,11 +12324,11 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                             background: hat ? farbe : "var(--line-soft)",
                             border: d.key === heuteKey ? "1.5px solid var(--ink)" : "1px solid transparent",
                         } }),
-                    React.createElement("span", { className: "rounded-full", style: { width: 5, height: 5, background: fing === null ? "var(--line)" : CHECK_COLORS[fing] } })));
+                    React.createElement("span", { className: "rounded-full", style: { width: 5, height: 5, background: fing === null ? "var(--line)" : lift(checkFarbe(fing)) } })));
             })),
             React.createElement("div", { className: "flex items-center justify-between mt-2 mono text-xs pl-muted" },
                 React.createElement("span", null, "Balken: Einheit \u00B7 Punkt: Finger"),
-                st.sprung !== null && (React.createElement("span", { style: { color: st.sprung > 1.5 ? "#A03A5E" : "var(--muted)" } },
+                st.sprung !== null && (React.createElement("span", { style: { color: st.sprung > 1.5 ? lift("#A03A5E") : "var(--muted)" } },
                     "Belastung ",
                     Math.round(st.sprung * 100),
                     " %")))),
@@ -11751,13 +12338,13 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                 st.sess.length,
                 ")"),
             st.sess.length === 0 ? (React.createElement("p", { className: "mono text-xs pl-muted py-1" }, "Noch nichts eingetragen.")) : (React.createElement("div", { className: "flex flex-col" }, st.sess.slice(0, 20).map((s) => {
-                const ty = trainingArt(t, s.typeId) || { name: "?", color: lift("#6F7A72"), exercises: [] };
+                const ty = trainingArt(t, s.typeId) || { name: "?", color: "#6F7A72", exercises: [] };
                 const auf = offen === s.id;
                 const fertig = (s.done || []).length;
                 const gesamt = (ty.exercises || []).length;
                 return (React.createElement("div", { key: s.id, className: "border-b pl-hair last:border-0" },
                     React.createElement("button", { onClick: () => setOffen(auf ? null : s.id), className: "w-full flex items-center gap-2 py-2 text-left" },
-                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: ty.color } }),
+                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: lift(ty.color) } }),
                         React.createElement("span", { className: "mono text-xs pl-muted shrink-0", style: { width: 46 } },
                             s.date.slice(8),
                             ".",
@@ -11781,7 +12368,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
         React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-2" },
             React.createElement("div", { className: "flex items-center gap-1" },
                 React.createElement("span", { className: "mono text-xs pl-muted flex-1" }, "Bericht f\u00FCr den Coach"),
-                [7, 10, 14].map((n) => (React.createElement("button", { key: n, onClick: () => { setSpanne(n); setBericht(""); }, className: "pl-btn px-2 py-1 rounded mono text-xs", style: spanne === n ? { background: "var(--ink)", color: "var(--paper)", borderColor: "var(--ink)" } : {} },
+                [7, 10, 14].map((n) => (React.createElement("button", { key: n, onClick: () => { setSpanne(n); setBericht(""); }, className: "pl-btn px-2 py-1 rounded mono text-xs", style: spanne === n ? { background: "var(--ink)", color: "var(--card)", borderColor: "var(--ink)" } : {} },
                     n,
                     " T")))),
             React.createElement("button", { onClick: () => {
@@ -11792,7 +12379,7 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
                             .then(() => { setKopiert(true); buzz(12); setTimeout(() => setKopiert(false), 2500); })
                             .catch(() => { });
                     }
-                }, className: "px-3 py-2.5 rounded mono text-xs", style: { background: kopiert ? "#1E6E5A" : "var(--ink)", color: "var(--paper)" } }, kopiert ? "kopiert — im Coach einfügen" : "Bericht erzeugen & kopieren"),
+                }, className: "px-3 py-2.5 rounded mono text-xs", style: { background: kopiert ? satt("#1E6E5A") : "var(--ink)", color: kopiert ? "#FFF" : "var(--card)" } }, kopiert ? "kopiert — im Coach einfügen" : "Bericht erzeugen & kopieren"),
             bericht ? (React.createElement("textarea", { readOnly: true, value: bericht, onFocus: (e) => e.target.select(), className: "pl-input px-2 py-2 rounded mono", style: { fontSize: 11, lineHeight: "15px", height: 190, resize: "vertical" } })) : (React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Erzeugt einen kurzen Stand: Zyklus, Einheiten mit \u00DCbungen, K\u00F6rperwerte, Ziele und deine Einschr\u00E4nkung. Einmal die Woche in den Coach einf\u00FCgen, dann ist er auf Stand."))),
         React.createElement("button", { onClick: () => setEdit(!edit), className: "pl-btn px-3 py-2 rounded mono text-xs" }, edit ? "Einstellungen schließen" : "Tage, Übungen & Ziel bearbeiten"),
         edit && (React.createElement("div", { className: "pl-card pl-rise rounded p-3 flex flex-col gap-3" },
@@ -11807,22 +12394,22 @@ function TrainingView({ training, heuteKey, onLog, onRemoveSession, onEditSessio
             React.createElement("div", { className: "border-t pl-hair pt-3 mono text-xs pl-muted" }, "Trainingstage"),
             (t.types || []).map((ty) => (React.createElement("div", { key: ty.id, className: "flex flex-col gap-1.5 pb-2 border-b pl-hair last:border-0" },
                 React.createElement("div", { className: "flex items-center gap-2" },
-                    React.createElement("span", { className: "w-6 h-6 rounded-sm shrink-0", style: { background: ty.color } }),
+                    React.createElement("span", { className: "w-6 h-6 rounded-sm shrink-0", style: { background: satt(ty.color) } }),
                     React.createElement("input", { value: ty.name, onChange: (e) => onTypeField(ty.id, "name", e.target.value), className: "pl-input px-2 py-1 rounded text-sm flex-1" }),
                     React.createElement("button", { onClick: () => onTypeField(ty.id, "target", Math.max(0, (ty.target || 0) - 1)), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
                     React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", minWidth: 24, textAlign: "center" } }, ty.target || 0),
                     React.createElement("button", { onClick: () => onTypeField(ty.id, "target", Math.min(7, (ty.target || 0) + 1)), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"),
                     (t.types || []).length > 1 && (React.createElement("button", { onClick: () => onRemoveType(ty.id), className: "pl-muted px-1", "aria-label": "L\u00F6schen" },
                         React.createElement(Trash2, { size: 13 })))),
-                React.createElement("div", { className: "grid gap-1 pl-8", style: { gridTemplateColumns: "repeat(12,1fr)" } }, PALETTE.map((c) => (React.createElement("button", { key: c, onClick: () => onTypeField(ty.id, "color", c), className: "rounded-sm", style: {
-                        height: 14, background: c,
-                        border: ty.color === c ? "2px solid var(--ink)" : "1px solid rgba(0,0,0,.12)",
+                React.createElement("div", { className: "grid gap-1 pl-8", style: { gridTemplateColumns: "repeat(8,1fr)" } }, PALETTE.map((c) => (React.createElement("button", { key: c, onClick: () => onTypeField(ty.id, "color", c), className: "rounded-sm", style: {
+                        height: 26, background: satt(c),
+                        border: grundton(ty.color) === c ? "2px solid var(--ink)" : "none",
                     }, "aria-label": c })))),
                 React.createElement("div", { className: "pl-8 flex flex-col gap-1" },
                     (ty.exercises || []).map((ex) => (React.createElement("div", { key: ex.id, className: "flex items-center gap-1" },
                         React.createElement("input", { value: ex.name, onChange: (e) => onExField(ty.id, ex.id, "name", e.target.value), className: "pl-input px-2 py-1 rounded text-sm flex-1" }),
                         React.createElement("input", { value: ex.note || "", placeholder: "Notiz", onChange: (e) => onExField(ty.id, ex.id, "note", e.target.value), className: "pl-input px-2 py-1 rounded mono text-xs", style: { width: 96 } }),
-                        React.createElement("button", { onClick: () => onExField(ty.id, ex.id, "kg", !ex.kg), className: "pl-btn px-1.5 py-1 rounded mono text-xs", style: ex.kg ? { background: ty.color, color: "#FFF", borderColor: ty.color } : {}, title: "Gewicht mitf\u00FChren" }, "kg"),
+                        React.createElement("button", { onClick: () => onExField(ty.id, ex.id, "kg", !ex.kg), className: "pl-btn px-1.5 py-1 rounded mono text-xs", style: ex.kg ? { background: satt(ty.color), color: "#FFF", borderColor: satt(ty.color) } : {}, title: "Gewicht mitf\u00FChren" }, "kg"),
                         React.createElement("button", { onClick: () => onRemoveEx(ty.id, ex.id), className: "pl-muted px-1", "aria-label": "L\u00F6schen" },
                             React.createElement(Trash2, { size: 12 }))))),
                     React.createElement("button", { onClick: () => onAddEx(ty.id), className: "pl-btn px-2 py-1 rounded mono text-xs self-start" }, "+ \u00DCbung"))))),
@@ -11908,8 +12495,8 @@ function WertFeld({ wert, einheit, schritt, min, max, gesetzt, farbe, onSet }) {
                    verschluckt auf vielen Geräten das Komma. */
                 inputMode: "decimal", type: "text",
                 "aria-label": "Wert in " + (einheit || "kg"),
-                className: "mono text-xs bg-transparent text-center",
-                style: { width: 40, padding: "4px 0", border: "none", outline: "none", color: tinte } }),
+                className: "mono text-xs text-center",
+                style: { width: 40, padding: "4px 0", border: "none", outline: "none", background: "transparent", color: tinte } }),
             React.createElement("span", { className: "mono text-xs", style: { color: tinte } }, einheit || "kg")),
         React.createElement("button", { onClick: () => onSet(Math.min(oben, wert + weite)), "aria-label": "mehr", className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+")));
 }
@@ -11922,13 +12509,13 @@ function EinheitProtokoll({ t, s, ty, onToggleEx, onWeight, onEditSession, onRem
             return (React.createElement("div", { key: ex.id, className: "flex items-center gap-2" },
                 React.createElement("button", { onClick: () => onToggleEx(s.id, ex.id), className: "flex items-center gap-2 flex-1 min-w-0 text-left" },
                     React.createElement("span", { className: `w-4 h-4 rounded-sm shrink-0 flex items-center justify-center ${an ? "pl-pop" : ""}`, style: {
-                            background: an ? ty.color : "transparent",
-                            border: `1.5px solid ${an ? ty.color : "var(--line)"}`,
+                            background: an ? satt(ty.color) : "transparent",
+                            border: `1.5px solid ${an ? satt(ty.color) : "var(--line)"}`,
                         } }, an && React.createElement(Check, { size: 11, color: "#FFF" })),
                     React.createElement("span", { className: "text-sm flex-1 truncate", style: { textDecoration: an ? "line-through" : "none", opacity: an ? 0.6 : 1 } }, ex.name)),
                 ex.kg ? React.createElement(WertFeld, {
                     wert: wert, einheit: "kg", schritt: KG_SCHRITT, min: KG_MIN, max: KG_MAX,
-                    gesetzt: w !== undefined && w !== null, farbe: ty.color,
+                    gesetzt: w !== undefined && w !== null, farbe: lift(ty.color),
                     onSet: (neu) => onWeight(s.id, ex.id, neu),
                 }) : null));
         }),
@@ -11937,11 +12524,11 @@ function EinheitProtokoll({ t, s, ty, onToggleEx, onWeight, onEditSession, onRem
             React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.max(15, (s.dur || 60) - 15) }), className: "pl-btn px-2 py-1 rounded-l mono text-xs" }, "\u2212"),
             React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", minWidth: 56, textAlign: "center" } }, durLabel(s.dur || 60)),
             React.createElement("button", { onClick: () => onEditSession(s.id, { dur: Math.min(300, (s.dur || 60) + 15) }), className: "pl-btn px-2 py-1 rounded-r mono text-xs" }, "+"),
-            React.createElement("button", { onClick: () => onRemoveSession(s.id), className: "pl-btn ml-auto px-2 py-1 rounded", style: { color: lift("#A03A5E"), borderColor: "#A03A5E" }, "aria-label": "L\u00F6schen" },
+            React.createElement("button", { onClick: () => onRemoveSession(s.id), className: "pl-btn ml-auto px-2 py-1 rounded", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) }, "aria-label": "L\u00F6schen" },
                 React.createElement(Trash2, { size: 12 }))),
         React.createElement("div", { className: "flex items-center gap-2" },
             React.createElement("span", { className: "mono text-xs pl-muted", style: { width: 54, whiteSpace: "nowrap" } }, "Wie hart"),
-            React.createElement("div", { className: "flex gap-1 flex-1" }, [1, 2, 3, 4, 5].map((r) => (React.createElement("button", { key: r, onClick: () => onEditSession(s.id, { rpe: r }), className: "pl-btn flex-1 py-1 rounded mono text-xs", style: (s.rpe || 3) === r ? { background: ty.color, color: "#FFF", borderColor: ty.color } : {} }, r))))),
+            React.createElement("div", { className: "flex gap-1 flex-1" }, [1, 2, 3, 4, 5].map((r) => (React.createElement("button", { key: r, onClick: () => onEditSession(s.id, { rpe: r }), className: "pl-btn flex-1 py-1 rounded mono text-xs", style: (s.rpe || 3) === r ? { background: satt(ty.color), color: "#FFF", borderColor: satt(ty.color) } : {} }, r))))),
         React.createElement("input", { value: s.note || "", placeholder: "Notiz \u2014 Projekte, S\u00E4tze, Finger", onChange: (e) => onEditSession(s.id, { note: e.target.value }), className: "pl-input px-2 py-1.5 rounded text-sm" })));
 }
 function TrainingSummary({ training, heuteKey, onOpen }) {
@@ -11956,7 +12543,7 @@ function TrainingSummary({ training, heuteKey, onOpen }) {
             React.createElement("span", { className: "text-sm truncate" }, st.komplett ? "Zyklus komplett"
                 : st.naechster ? "als Nächstes " + st.naechster.ty.name.split(" · ")[0]
                     : "nichts offen")),
-        React.createElement("span", { className: "mono text-2xl font-medium", style: { color: st.komplett ? "#1E6E5A" : st.ist === 0 ? "#A03A5E" : "#8A4E1C" } },
+        React.createElement("span", { className: "mono text-2xl font-medium", style: { color: lift(st.komplett ? "#1E6E5A" : st.ist === 0 ? "#A03A5E" : "#8A4E1C") } },
             st.ist,
             "/",
             st.soll)));
@@ -11974,21 +12561,21 @@ class ErrorBoundary extends React.Component {
     render() {
         var _a;
         if (this.state.error) {
-            return (React.createElement("div", { style: { minHeight: "100vh", background: "#E4E6E1", color: lift("#191D1A"), padding: 24 } },
+            return (React.createElement("div", { style: { minHeight: "100vh", background: "#1F5A93", color: "#132A42", padding: 24 } },
                 React.createElement("div", { style: {
-                        maxWidth: 560, margin: "0 auto", background: "#FAFAF8",
-                        border: "1px solid #191D1A", borderRadius: 4, padding: 20,
+                        maxWidth: 560, margin: "0 auto", background: "#FFFFFF",
+                        borderRadius: 14, padding: 20,
                     } },
                     React.createElement("h2", { style: { fontSize: 18, fontWeight: 600, marginBottom: 8 } }, "Der Planer ist abgest\u00FCrzt"),
-                    React.createElement("p", { style: { fontSize: 14, color: lift("#6F7A72"), marginBottom: 12 } }, "Schick mir den folgenden Text, dann finde ich die Ursache sofort:"),
+                    React.createElement("p", { style: { fontSize: 14, color: "#53677C", marginBottom: 12 } }, "Schick mir den folgenden Text, dann finde ich die Ursache sofort:"),
                     React.createElement("pre", { style: {
                             fontFamily: "ui-monospace, monospace", fontSize: 12, whiteSpace: "pre-wrap",
-                            background: "#EDEEEA", padding: 12, borderRadius: 3, overflowX: "auto",
+                            background: "#ECF2F8", padding: 12, borderRadius: 8, overflowX: "auto",
                         } }, String(((_a = this.state.error) === null || _a === void 0 ? void 0 : _a.message) || this.state.error)),
                     React.createElement("button", { onClick: () => this.setState({ error: null }), style: {
-                            marginTop: 12, padding: "8px 14px", borderRadius: 3,
-                            background: "#191D1A", color: lift("#E4E6E1"), border: "none",
-                            fontFamily: "ui-monospace, monospace", fontSize: 12, cursor: "pointer",
+                            marginTop: 12, padding: "10px 16px", borderRadius: 999,
+                            background: "#132A42", color: "#FFFFFF", border: "none",
+                            fontSize: 14, cursor: "pointer",
                         } }, "Nochmal versuchen"))));
         }
         return this.props.children;

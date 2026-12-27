@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#E4E6E1">
+<meta name="theme-color" content="#1F5A93">
 <meta name="description" content="Wochenplaner mit Lernplan und Google-Kalender">
 <title>Wochenplaner</title>
 <link rel="manifest" href="manifest.json">
@@ -12,15 +12,25 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Planer">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preload" href="schrift/overpass.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <style>
-  body{background:#E4E6E1;font-family:'Space Grotesk',ui-sans-serif,system-ui,sans-serif;}
-  #boot{display:flex;align-items:center;justify-content:center;min-height:100vh;
-    font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:13px;color:#6F7A72;}
+  /* Der Startschirm ist schon der Himmel, in dem die App gleich aufgeht */
+  html,body{background:#1F5A93;}
+  body{color:#fff;font-family:'Overpass',ui-sans-serif,system-ui,sans-serif;font-weight:500;}
+  #boot{display:flex;align-items:center;justify-content:center;min-height:100vh;font-size:15px;}
 </style>
+<script>
+/* Nachts ist er dunkel: Die App merkt sich die Farbe vom letzten Mal */
+try {
+  var himmel = localStorage.getItem('planer-himmel');
+  if (/^#[0-9A-F]{6}$/i.test(himmel || '')) {
+    document.documentElement.style.background = himmel;
+    document.querySelector('meta[name="theme-color"]').setAttribute('content', himmel);
+    document.write('<style>body{background:' + himmel + '}</style>');
+  }
+} catch (e) { /* kein Speicher - dann eben bei Tag */ }
+</script>
 </head>
 <body>
 <div id="root"><div id="boot">Planer wird geladen…</div></div>
@@ -34,12 +44,12 @@
     b.style.display = 'block';
     b.style.padding = '24px';
     b.style.textAlign = 'left';
-    b.style.color = '#191D1A';
-    b.innerHTML = '<div style="max-width:560px;margin:0 auto;background:#FAFAF8;' +
-      'border:1px solid #191D1A;border-radius:6px;padding:20px">' +
+    b.style.color = '#132A42';
+    b.innerHTML = '<div style="max-width:560px;margin:0 auto;background:#FFFFFF;' +
+      'border-radius:14px;padding:20px">' +
       '<div style="font-weight:600;font-size:16px;margin-bottom:8px">' + title + '</div>' +
-      '<pre style="white-space:pre-wrap;font-size:12px;background:#EDEEEA;padding:12px;' +
-      'border-radius:4px;overflow-x:auto;margin:0">' + detail + '</pre></div>';
+      '<pre style="white-space:pre-wrap;font-size:12px;background:#ECF2F8;padding:12px;' +
+      'border-radius:8px;overflow-x:auto;margin:0">' + detail + '</pre></div>';
   }
   window.__plannerError = show;
   /* Ladefehler einzelner Dateien abfangen - die bubbeln nicht, daher capture */
