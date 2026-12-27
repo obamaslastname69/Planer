@@ -91,6 +91,7 @@ const PLAN = {                               // z und farbe: so sieht die Aufgab
   re: { g: 're', name: k => 'Beispiel ' + rechnung(k).name, href: k => '#rechnen-' + k, z: () => zeichen('rechnen'), farbe: k => kap(rechnung(k).t) },
   pr: { g: 'pr', name: k => F.proben[k].name, href: k => '#probe-' + (k + 1), z: () => zeichen('probe'), farbe: () => '' } };
 const rechnung = k => F.rechnen.find(r => r.id === k);
+const formelzahl = () => F.formeln.reduce((s, g) => s + g.zeilen.length, 0);
 const erledigt = p => da(PLAN[p[0]].g, p[1]);
 const dauer = a => a.reduce((s, p) => s + p[2], 0);
 const vonHeute = p => erledigt(p) && iso(new Date(S[PLAN[p[0]].g][p[1]].t)) === heute();
@@ -190,6 +191,57 @@ const SEITE = {
       <div class="oben nachbarn">${nachbar(-1, 'Voriges Thema')}${nachbar(1, 'Nächstes Thema')}</div></div>`;
   },
 
+  // Mit Claude rechnen: erst rechnet er ein Beispiel Schritt für Schritt vor, dann bekommst du
+  // eine zweite Aufgabe derselben Art und rechnest sie selbst. Die Schritte kommen einzeln -
+  // wer gleich den ganzen Weg sieht, liest ihn und glaubt, er hätte es verstanden.
+  mitclaude() {
+    const d = KI.d, t = KI.t && thema(KI.t);
+    const kopfz = kopf('Mit Claude rechnen', { w: 1, zu: ['#ueben', 'Üben'],
+      u: 'Er rechnet ein Beispiel vor, du rechnest nach. Danach bekommst du eine ähnliche Aufgabe für dich allein.' });
+    if (claudeFrage === null) return `${kopfz}<div class="innen"><div class="karte angabe"><p>Dafür braucht der Trainer den Claude-Schlüssel, den du im Planer hinterlegst. Ohne ihn bleiben dir die Beispiele aus der Vorlesung unter „Rechnen“.</p></div></div>`;
+    if (KI.lauf) return `${kopfz}<div class="innen"><h2>${txt(t.titel)}</h2><div class="karte angabe"><p class="mu">Claude rechnet gerade…</p></div>
+      <div class="knoepfe"><button class="knopf leer" data-tu="kiabbrechen">Abbrechen</button></div></div>`;
+    if (!d) return `${kopfz}<div class="innen"><h2>Welches Thema?</h2>
+      <div class="kiwahl">${F.themen.map(x => `<button data-tu="kithema" data-t="${x.id}" aria-pressed="${KI.t === x.id}">${txt(x.titel)}</button>`).join('')}</div>
+      ${KI.fehler ? `<p class="hinweis"><b>Das hat nicht geklappt</b>${txt(KI.fehler)}</p>` : ''}
+      <div class="knoepfe"><button class="knopf"${KI.t ? '' : ' disabled'} data-tu="kistart">Beispiel rechnen lassen</button></div>
+      <div class="mu fuss"><p>Er bekommt den Stoff dieses Themas und deinen Formelzettel mit — er rechnet also mit denselben Gleichungen wie die Vorlesung, nicht mit irgendwelchen aus dem Internet.</p></div></div>`;
+
+    const u = d.uebung, geprueft = KI.p, fertig = KI.n >= d.wege.length;
+    const feld = f => { const g = geprueft && KI.e[f.k] ? stimmt(KI.e[f.k], f.wert, f.tol) : null;
+      return `<label class="feld"><span>${weich(f.name)}${g === null ? '' : `<br><em class="${g ? 'gut' : 'weg'}">${g ? 'stimmt' : 'stimmt noch nicht'}</em>`}</span><input class="zahl" id="e-${f.k}" name="${f.k}" inputmode="decimal" autocomplete="off" value="${esc(KI.e[f.k] || '')}"><i>${txt(f.einheit)}</i></label>`; };
+    const alleGut = geprueft && u.felder.every(f => stimmt(KI.e[f.k], f.wert, f.tol));
+    return `${kopfz}<div class="innen ${kap(KI.t)}">
+      <h2>${weich(d.titel)}</h2>
+      <div class="karte angabe">${d.angabe.map(a => `<p>${txt(a)}</p>`).join('')}</div>
+      <h2>Er rechnet vor</h2>
+      ${KI.n ? `<div class="karte">${wegliste(d.wege.slice(0, KI.n))}</div>` : ''}
+      ${fertig ? `<ul class="liste karte">${d.ergebnis.map(([n, w]) => `<li><div class="zeile"><span class="t">${weich(n)}</span><span class="st gut">${txt(w)}</span></div></li>`).join('')}</ul>` : ''}
+      <div class="knoepfe">${fertig ? '' : `<button class="knopf leer" data-tu="kischritt">${KI.n ? 'Nächster Schritt' : 'Ersten Schritt zeigen'}</button>`}<button class="knopf leer" data-tu="kineu">Anderes Beispiel</button></div>
+      ${fertig ? `<h2>Jetzt du</h2>
+      <div class="karte angabe">${u.angabe.map(a => `<p>${txt(a)}</p>`).join('')}</div>
+      <form data-form="kiuebung"><div class="karte eingabe">${u.felder.map(feld).join('')}</div>
+      ${alleGut ? '<p class="rueck" role="status"><b>Alles richtig.</b></p>' : ''}
+      <div class="knoepfe"><button class="knopf">${geprueft ? 'Nochmal prüfen' : 'Prüfen'}</button></div></form>
+      ${geprueft ? `<div class="karte" style="margin-top:14px"><details><summary style="padding:14px 16px;cursor:pointer;font-weight:650">Lösungsweg der Übung</summary>${wegliste(u.wege)}</details></div>` : ''}` : ''}
+      </div>`;
+  },
+
+  // Formelzettel: alles, was in den Folien und den Rechenbeispielen als Gleichung vorkommt.
+  // Bewusst nur das — ein Zettel mit Formeln, die in der Prüfung nicht drankommen, kostet
+  // beim Suchen mehr Zeit, als er spart.
+  formeln() {
+    const zeile = f => `<div class="formelzeile${f.t ? ' ' + kap(f.t) : ''}">
+      <div class="formelkopf"><b>${weich(f.name)}</b>${f.t ? `<a href="#thema-${f.t}">${txt(thema(f.t).titel)}</a>` : ''}</div>
+      <p class="formel">${txt(f.f)}</p>
+      ${f.g ? `<dl class="formelzeichen">${f.g.map(([s, w, e]) => `<div><dt>${txt(s)}</dt><dd>${weich(w)}${e ? ` <i>${txt(e)}</i>` : ''}</dd></div>`).join('')}</dl>` : ''}
+      ${f.n ? `<p class="mu">${weich(f.n)}</p>` : ''}</div>`;
+    return `${kopf('Formelzettel', { w: 1, zu: ['#ueben', 'Üben'], u: 'Alles, was in deinen Folien und Rechenbeispielen als Gleichung vorkommt.' })}<div class="innen">
+      ${F.formeln.map(g => `<section class="formelteil"><h2>${txt(g.name)}</h2><div class="karte formeln">${g.zeilen.map(zeile).join('')}</div></section>`).join('')}
+      <div class="mu fuss"><p>Tipp auf das Thema neben einer Formel, wenn du nachlesen willst, wo sie herkommt.</p>
+      <p>Hier steht nichts, was nicht in deinem Stoff vorkommt — auswendig können musst du trotzdem, was die Zeichen bedeuten.</p></div></div>`;
+  },
+
   ueben() {
     const w = faellig().length, r = F.rechnen.filter(x => da('re', x.id)).length, o = F.offen.filter(x => da('of', x.k)).length, p = F.proben.filter((x, i) => da('pr', i)).length;
     const feld = (ziel, s, a, b, c = '', breit = '') => `<a class="karte feld2${breit}" href="${ziel}">${zeichen(s)}<span><b>${a}</b><small>${b}</small></span>${c ? `<span class="st">${c}</span>` : ''}</a>`;
@@ -198,6 +250,8 @@ const SEITE = {
       ${feld('#fragen-mix', 'mix', 'Gemischte Fragen', 'Quer durch deine Themen', '15 Fragen')}
       ${feld('#rechnen', 'rechnen', 'Rechnen', 'Beispiele mit Lösungsweg', `${r} von ${F.rechnen.length}`)}
       ${feld('#erklaeren', 'erklaeren', 'Erklären', 'Offene Fragen in eigenen Worten', `${o} von ${F.offen.length}`)}
+      ${feld('#mitclaude', 'funke', 'Mit Claude rechnen', 'Er rechnet vor, du rechnest nach', 'jedes Thema')}
+      ${feld('#formeln', 'formeln', 'Formelzettel', 'Alle Formeln auf einen Blick', `${formelzahl()} Formeln`)}
       ${feld('#probe', 'probe', 'Probeprüfung', '60 Minuten auf Papier', `${p} von ${F.proben.length}`, ' breit')}</div></div>`;
   },
 
@@ -299,6 +353,60 @@ function verbuche(gut) { const L = Lauf, k = L.karten[L.i]; werte(k, gut); L.gut
 
 // ---------- Rechnen ----------
 const R = {};                                // Zahlen, Eingaben und aufgedeckte Schritte je Beispiel
+// Mit Claude rechnen. t = gewähltes Thema, d = was er geschickt hat, n = aufgedeckte Schritte
+// vom Vorrechnen, e/p = deine Eingaben in der Übung und ob du auf Prüfen gedrückt hast.
+const KI = { t: null, d: null, n: 0, e: {}, p: 0, lauf: null, fehler: '' };
+// Der Auftrag bekommt den Stoff des Themas und den ganzen Formelzettel mit. Ohne das rechnet
+// Claude mit Lehrbuchformeln, die in dieser Vorlesung nie vorkamen - richtig gerechnet, aber
+// zum Lernen wertlos.
+function kiauftrag(id) {
+  const t = thema(id);
+  const stoff = t.kern.map(([a, b]) => `- ${a}: ${b}`).join('\n');
+  const formeln = F.formeln.flatMap(g => g.zeilen.map(f => `- ${f.name}: ${f.f}`)).join('\n');
+  return `Du hilfst einem Studenten der Lebensmitteltechnologie (FH Wels) bei der Prüfung "Anlagenplanung" am 15.01.2027.
+
+Thema: ${t.titel}
+Das steht dazu in seinen Folien:
+${stoff}
+
+Diese Formeln kennt er, andere kamen in der Vorlesung nicht vor:
+${formeln}
+
+Bau ihm eine Rechenaufgabe zu diesem Thema, rechne sie Schritt für Schritt vor, und gib ihm danach eine zweite Aufgabe derselben Art mit anderen Zahlen, die er selbst rechnet.
+
+Regeln:
+- Rechne nur mit Formeln aus der Liste oben. Was dort nicht steht, kommt in der Prüfung nicht dran.
+- Alles, was man zum Rechnen braucht, steht in der Angabe. Stoffwerte wie cp, ρ oder Δh_v gibst du in der Angabe an, er kann nichts nachschlagen.
+- Jeder Schritt zeigt erst die Gleichung, dann die eingesetzten Zahlen, dann das Ergebnis mit Einheit. 4 bis 7 Schritte.
+- Der letzte Schritt ist eine Plausibilitätsprüfung ("Passt das?"), so wie es die Vorlesung verlangt.
+- Deutsch, per Du, kurze Sätze. Zahlen deutsch: 1.234,5. Kein LaTeX, normaler Text. Tiefstellung mit Unterstrich nur bei Buchstaben (Δh_v, T_ref, NPSH_A), sonst einfach m1, w2. Hochzahlen als ^2, ^3, ^−6.
+- Die Übungsaufgabe ist genauso aufgebaut wie die vorgerechnete, nur mit anderen Zahlen. Sie muss mit denselben Schritten lösbar sein.
+- "wert" ist die richtige Lösung als JSON-Zahl: ohne Einheit, ohne Tausenderpunkt, Dezimalpunkt statt Komma.
+- 2 bis 4 Eingabefelder in der Übung.
+
+Antworte NUR mit diesem JSON, ohne Text davor oder danach:
+{"titel":"kurzer Name der Aufgabe",
+ "angabe":["Satz 1","Satz 2","die Frage"],
+ "wege":[["Was dieser Schritt macht","Gleichung = eingesetzte Zahlen = Ergebnis mit Einheit"]],
+ "ergebnis":[["Was","Wert mit Einheit"]],
+ "uebung":{"angabe":["Satz 1","die Frage"],
+  "felder":[{"k":"kurzerSchluessel","name":"Was gesucht ist","einheit":"kg/h","wert":1234.5}],
+  "wege":[["Was dieser Schritt macht","Gleichung = eingesetzte Zahlen = Ergebnis mit Einheit"]]}}`;
+}
+// Was Claude schickt, ist Text von aussen: erst prüfen, dann anzeigen. Fehlt etwas, ist die
+// ganze Antwort unbrauchbar - eine halbe Aufgabe wäre schlimmer als gar keine.
+function kipruefe(d) {
+  const liste = x => Array.isArray(x) && x.length && x.every(y => typeof y === 'string' && y.trim());
+  const wege = x => Array.isArray(x) && x.length && x.every(y => Array.isArray(y) && y.length === 2 && y.every(z => typeof z === 'string'));
+  const u = d && d.uebung;
+  if (!d || typeof d.titel !== 'string' || !liste(d.angabe) || !wege(d.wege) || !wege(d.ergebnis)) return null;
+  if (!u || !liste(u.angabe) || !wege(u.wege) || !Array.isArray(u.felder) || !u.felder.length) return null;
+  const felder = u.felder.filter(f => f && typeof f.k === 'string' && f.k && typeof f.name === 'string' && Number.isFinite(f.wert));
+  if (felder.length !== u.felder.length) return null;
+  return { titel: d.titel, angabe: d.angabe.slice(0, 6), wege: d.wege.slice(0, 9), ergebnis: d.ergebnis.slice(0, 6),
+    uebung: { angabe: u.angabe.slice(0, 6), wege: u.wege.slice(0, 9),
+      felder: felder.slice(0, 5).map(f => ({ k: f.k, name: f.name, einheit: String(f.einheit || ''), wert: f.wert })) } };
+}
 const deute = s => { s = String(s).replace(/[\s\u00a0]/g, '').replace('−', '-'); const a = parseFloat(s.replace(/\./g, '').replace(',', '.')), b = parseFloat(s.replace(',', '.')); return [a, b].filter(Number.isFinite); };
 const stimmt = (e, soll, tol) => !!e && deute(e).some(x => Math.abs(x - soll) <= (tol ?? Math.max(Math.abs(soll) * .015, .006)));
 
@@ -309,6 +417,9 @@ async function verbindeClaude() {
   claudeFrage = await window.claude?.use?.('sample') || null;
   if (claudeFrage) darfFoto = !!(await claudeFrage.limits().catch(() => null))?.images;
   knoepfe(); malFenster();
+  /* Diese Seite steht und fällt mit Claude: solange die Verbindung offen ist, weiß sie noch
+     nicht, was sie zeigen soll. Also nach der Antwort einmal neu zeichnen. */
+  if (seite()[0] === 'mitclaude') zeig(true);
 }
 const seite = () => { const [n, ...r] = (location.hash.slice(1) || 'heute').split('-'); return [SEITE[n] ? n : 'heute', r.join('-')]; };
 function knoepfe() {                         // zeigt "prüfen lassen" nur, wenn Claude hier erreichbar ist
@@ -533,6 +644,28 @@ function regler(el) {
 
 // ---------- Was die Knöpfe tun ----------
 const TU = {
+  kithema(b) { KI.t = +b.dataset.t; KI.fehler = ''; zeig(true); },
+  kineu() { KI.d = null; KI.n = 0; KI.e = {}; KI.p = 0; KI.fehler = ''; zeig(true); },
+  kischritt() { KI.n++; zeig(true); unten(); },
+  kiabbrechen() { KI.lauf?.abort(); },
+  async kistart() {
+    if (!KI.t || KI.lauf) return;
+    await claudeBereit;
+    KI.lauf = new AbortController(); KI.fehler = ''; zeig(true);
+    try {
+      if (!claudeFrage) throw { code: 'not_granted' };
+      const d = kipruefe(await claudeFrage.json(kiauftrag(KI.t), { signal: KI.lauf.signal }));
+      if (!d) throw { code: 'invalid_json' };
+      KI.d = d; KI.n = 0; KI.e = {}; KI.p = 0;
+    } catch (f) {
+      /* Abbruch ist kein Fehler - dann wollte er es selbst nicht mehr */
+      if (f?.code !== 'cancelled' && f?.name !== 'AbortError')
+        KI.fehler = f?.code === 'not_granted' ? 'Claude ist hier nicht freigegeben. Schau im Planer nach dem Schlüssel.'
+          : f?.code === 'rate_limited' ? 'Zu viele Anfragen auf einmal. Warte kurz und probier es nochmal.'
+            : f?.code === 'invalid_json' ? 'Die Antwort war unvollständig. Probier es nochmal — meistens klappt der zweite Versuch.'
+              : 'Keine Verbindung zu Claude. Hast du Internet?';
+    } finally { KI.lauf = null; zeig(true); }
+  },
   abhaken(b) { const { g: art, k } = b.dataset, g = PLAN[art].g; merke(g, k, da(g, k) ? { weg: 1 } : { ...(S[g][k] || {}), weg: 0 }); zeig(true); $(`.kreis[data-g="${art}"][data-k="${k}"]`)?.focus({ preventScroll: true }); },
   tag(b) { Tag = b.dataset.d; zeig(true); $(`[data-d="${Tag}"]`)?.focus({ preventScroll: true }); },
   verdecken(b) { const an = haupt.classList.toggle('verdeckt'); b.setAttribute('aria-pressed', an); $('span', b).textContent = an ? 'Beschriftung zeigen' : 'Beschriftung verdecken'; haupt.querySelectorAll('.auf').forEach(x => x.classList.remove('auf')); },
@@ -593,6 +726,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.dataset.form === 'frag') { const { k, nach } = fenster, t = $('#fragetext'); if (Q[k]?.ctl) Q[k].ctl.abort(); else if (t.value.trim()) { t.blur(); frage(k, nach, t.value.trim()); } else t.focus(); return; }
+  if (e.target.dataset.form === 'kiuebung') { halte(KI); KI.p = 1; zeig(true); return; }
   if (e.target.dataset.form !== 'rechnen') return;
   const k = seite()[1], r = rechnung(k), x = R[k], l = r.loes(x.v); halte(x); x.p = 1;
   if (r.felder.every(f => stimmt(x.e[f[0]], l[f[0]], f[4]))) merke('re', k, { ok: 1, weg: 0 });
@@ -646,14 +780,15 @@ function start(d) {                          // nach einem Update der Seite geht
   d ||= {};
   for (const [k, text] of Object.entries(lies(SCHLUESSEL + '-entwurf') || {})) E[k] = { text };
   Object.assign(R, d.R || {}); if (d.Lauf) Lauf = d.Lauf; if (d.P) Object.assign(P, d.P);
+  if (d.KI) { Object.assign(KI, d.KI); KI.lauf = null; }   // eine laufende Anfrage überlebt das Update nicht
   zeig(); if (d.y) requestAnimationFrame(() => scrollTo(0, d.y));
   Object.assign(Q, d.Q || {}); malLinks(); if (d.fenster) oeffne(d.fenster.k, d.fenster.nach);
   verbinde().catch(() => {}); claudeBereit = verbindeClaude().catch(() => { claudeFrage = null; });
 }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => {
-  const [n, k] = seite(); if (n === 'rechnen' && R[k]) halte(R[k]);
-  return { Lauf, R, P, y: scrollY, fenster, Q: Object.fromEntries(Object.entries(Q).map(([k, { entwurf, auftakt, ab }]) => [k, { entwurf, auftakt, ab }])) };
+  const [n, k] = seite(); if (n === 'rechnen' && R[k]) halte(R[k]); if (n === 'mitclaude' && KI.d) halte(KI);
+  return { Lauf, R, P, KI: { ...KI, lauf: null }, y: scrollY, fenster, Q: Object.fromEntries(Object.entries(Q).map(([k, { entwurf, auftakt, ab }]) => [k, { entwurf, auftakt, ab }])) };
 });
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 }

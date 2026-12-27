@@ -186,6 +186,19 @@ details{padding:2px 16px}summary{min-height:54px;display:flex;align-items:center
 .pille{min-height:44px;margin-bottom:10px;padding:2px 18px 0;border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--ink);font:inherit;font-weight:600;font-size:15px;cursor:pointer}
 #frageform{display:flex;gap:8px;align-items:flex-end;width:100%}#fragetext{flex:1;min-height:52px;max-height:150px;padding:13px 14px 11px;field-sizing:content;resize:none}
 .senden{flex:none;width:52px;height:52px;padding:0;border:0;border-radius:14px;background:var(--ink);color:var(--card);display:grid;place-items:center;cursor:pointer}
+/* Formelzettel: die Gleichung ist die Hauptsache, deshalb steht sie allein auf einer Zeile.
+   Der farbige Streifen links sagt, aus welchem Kapitel sie kommt. */
+.formelteil+.formelteil{margin-top:22px}.formeln{padding:2px 0}
+.formelzeile{padding:14px 16px;border-left:4px solid var(--k,var(--line))}.formelzeile+.formelzeile{border-top:1px solid var(--line-soft)}
+.formelkopf{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}.formelkopf b{font-size:16.5px;line-height:1.35}.formelkopf a{font-size:14px;color:var(--kv,var(--muted))}
+p.formel{margin:7px 0 0;padding:9px 12px;border-radius:10px;background:var(--kl,var(--feld));font:600 15.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+dl.formelzeichen{margin:9px 0 0;display:grid;gap:3px}dl.formelzeichen>div{display:flex;gap:9px;font-size:14.5px}dl.formelzeichen dt{flex:none;min-width:58px;font-weight:650}dl.formelzeichen dd{margin:0;color:var(--muted)}dl.formelzeichen i{font-style:normal}
+.formelzeile p.mu{margin:8px 0 0;font-size:14.5px}
+/* Mit Claude rechnen: die Themenwahl als Reihe von Plättchen. */
+.kiwahl{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+.kiwahl button{min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);font:600 14.5px inherit;cursor:pointer}
+.kiwahl button[aria-pressed=true]{border-color:var(--himmel);background:var(--feld);color:var(--himmel)}
+.nacht .kiwahl button[aria-pressed=true]{border-color:var(--ink);color:var(--ink)}
 </style>
 </head>
 <body>
@@ -210,6 +223,7 @@ details{padding:2px 16px}summary{min-height:54px;display:flex;align-items:center
 <script src="bilder-apa.js"></script>
 <script src="stoff-apa.js"></script>
 <script src="rechnen-apa.js"></script>
+<script src="formeln-apa.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
