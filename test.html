@@ -2106,6 +2106,11 @@ window.PLANER_CLIENT_ID = "";
         schwach(function (f) { var b = blockTon(f); return kontrast(b.fertig, b.fertigSchrift); }), []);
       gleich("farbige Schrift auf der Karte" + wann,
         schwach(function (f) { return kontrast(lift(f), kartenTon()); }), []);
+      gleich("farbige Schrift auf ihrer eigenen Tönung" + wann,
+        schwach(function (f) {
+          var grund = nacht ? "#23384F" : "#E8F0F8";
+          return kontrast(getoent(f, .16).color, mischen(grund, lift(f), deckung(.16)));
+        }), []);
       gleich("weiße Schrift auf farbigen Knöpfen" + wann,
         schwach(function (f) { return kontrast(satt(f), "#FFFFFF"); }), []);
     });
@@ -2121,7 +2126,8 @@ window.PLANER_CLIENT_ID = "";
       return hell !== dunkel && blockTon("#2B6296").flaeche === hell;
     })());
     pruefe("Unsinn als Farbe stürzt nicht ab",
-      istHex(blockTon(undefined).flaeche) && lift("var(--muted)") === "var(--muted)" && satt(undefined) === undefined);
+      istHex(blockTon(undefined).flaeche) && lift("var(--muted)") === "var(--muted)" && satt(undefined) === undefined
+      && getoent("var(--muted)", .14).background === "transparent");
     DARK = vorherDunkel;
   })();
 
@@ -2175,6 +2181,8 @@ window.PLANER_CLIENT_ID = "";
     gleich("einer kommt noch", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 1 }) }), "Noch ein Anstieg heute.");
     gleich("zwei kommen noch", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 2 }) }), "Noch zwei Anstiege heute.");
     gleich("mittendrin", satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 1, laufend: { title: "HACCP" } }) }), "Im Anstieg: HACCP.");
+    gleich("ein langer Titel wird nicht abgeschnitten, sondern durch die Uhrzeit ersetzt",
+      satz("2027-01-13", mi, { "2027-01-13": voll(60, { offen: 1, laufend: { title: "Besprechung mit der Betreuerin", start: 735, dur: 45 } }) }), "Im Anstieg bis 13:00.");
     gleich("vorbei, aber nicht abgehakt", satz("2027-01-13", mi, { "2027-01-13": voll(60, { ungehakt: 3 }) }), "Noch drei abhaken.");
     gleich("alles geschafft", satz("2027-01-13", mi, { "2027-01-13": voll(60) }), "Gipfel erreicht.");
     gleich("ein anderer Tag sagt seine Stunden",
@@ -2198,6 +2206,15 @@ window.PLANER_CLIENT_ID = "";
   gleich("eine Woche über den Monatswechsel", wochenSpanne(new Date("2027-01-25T00:00:00")), "25.–31. Jänner");
   pruefe("dann stehen beide Monate da", /Jän.*–.*Feb/.test(wochenSpanne(new Date("2026-01-26T00:00:00"))),
     wochenSpanne(new Date("2026-01-26T00:00:00")));
+
+  (function () {
+    var lang = { day: "2027-01-13", allDay: true, days: 3, start: 0, dur: 0 };
+    var am = function (tag) { return relTime(lang, new Date("2027-01-" + tag + "T12:20:00")).label; };
+    gleich("Ganztägiges zählt in Tagen", [am("10"), am("12"), am("13"), am("15"), am("16"), am("20")],
+      ["in 3 Tagen", "morgen", "noch 3 Tage", "letzter Tag", "seit gestern vorbei", "vor 5 Tagen"]);
+    gleich("ein einzelner ganzer Tag ist heute",
+      relTime({ day: "2027-01-13", allDay: true, days: 1, start: 0, dur: 0 }, new Date("2027-01-13T12:20:00")).label, "heute");
+  })();
 
   gruppe("Bergkamm — geht sich das aus?");
   var plan = [berg(480, 60), berg(540, 60), berg(720, 60)];
