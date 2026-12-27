@@ -215,14 +215,20 @@ ICONS.TonAn = "<path d=\"M11 5 6 9H2v6h4l5 4z\"/><path d=\"M15.5 8.5a5 5 0 0 1 0
 ICONS.TonAus = "<path d=\"M11 5 6 9H2v6h4l5 4z\"/><path d=\"m22 9-6 6\"/><path d=\"m16 9 6 6\"/>";
 const TonAn = mkIcon("TonAn");
 const TonAus = mkIcon("TonAus");
-/* Symbole für die untere Leiste und „Mehr". Nachgetragen, damit die
-   lange Icon-Zeile oben nicht angefasst werden muss. */
-ICONS.Woche7 = "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/><path d=\"M15 3v18\"/>";
-ICONS.Bauer = "<circle cx=\"12\" cy=\"6.2\" r=\"2.6\"/><path d=\"M9.7 9.3c-1 .7-1.6 1.7-1.6 2.9 0 1.2.6 2.2 1.5 2.9L9 18h6l-.6-2.9c.9-.7 1.5-1.7 1.5-2.9 0-1.2-.6-2.2-1.6-2.9\"/><path d=\"M7 21h10l-.7-3H7.7Z\"/>";
-ICONS.Hut = "<path d=\"M12 4 2 9l10 5 10-5-10-5Z\"/><path d=\"M6 11.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5\"/><path d=\"M22 9v5\"/>";
-ICONS.Saeulen = "<path d=\"M3 3v18h18\"/><path d=\"M7 16V10\"/><path d=\"M12 16V6\"/><path d=\"M17 16v-3\"/>";
-ICONS.Topf = "<path d=\"M4 11h16v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-5Z\"/><path d=\"M4 13H2.5\"/><path d=\"M20 13h1.5\"/><path d=\"M9 7.5c0-1 1.5-1.5 1.5-3\"/><path d=\"M14 7.5c0-1 1.5-1.5 1.5-3\"/>";
-ICONS.Buch = "<path d=\"M12 7v14\"/><path d=\"M3 18V4a1 1 0 0 1 1-1h5a3 3 0 0 1 3 3 3 3 0 0 1 3-3h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6a2 2 0 0 0-2 2 2 2 0 0 0-2-2H4a1 1 0 0 1-1-1Z\"/>";
+/* Symbole für die untere Leiste und „Mehr". Jedes hat einen Umriss und ein
+   ausgefülltes Stück (Klasse p) - dieselbe Sprache wie im Lernbereich.
+   Nachgetragen, damit die lange Icon-Zeile oben nicht angefasst werden muss. */
+ICONS.Woche7 = "<rect x=\"3\" y=\"4.4\" width=\"18\" height=\"16.2\" rx=\"2.4\"/><path d=\"M3 9.6h18M8 2.6v3.4M16 2.6v3.4\"/><rect class=\"p\" x=\"10.4\" y=\"12.6\" width=\"3.2\" height=\"3.2\" rx=\".9\"/>";
+/* Training hat eine Hantel statt der Flamme: Flammen heißen in fast jeder App
+   „Serie", nicht „trainieren". Die Flamme bleibt, sie trägt noch die Serien. */
+ICONS.Hantel = "<path d=\"M3.2 9.8v4.4M6.4 7.4v9.2M17.6 7.4v9.2M20.8 9.8v4.4\"/><path class=\"p\" d=\"M6.4 10.9h11.2v2.2H6.4Z\"/>";
+ICONS.Bauer = "<circle class=\"p\" cx=\"12\" cy=\"6\" r=\"2.8\"/><path d=\"M9.6 9.2c-1 .8-1.6 1.8-1.6 3s.6 2.2 1.5 2.9L8.8 18h6.4l-.7-2.9c.9-.7 1.5-1.7 1.5-2.9s-.6-2.2-1.6-3\"/><path d=\"M6.6 21h10.8l-.8-3H7.4Z\"/>";
+/* Lernen ist ein Gipfel mit Fahne, kein Doktorhut: Dahinter liegt der
+   Bergkamm, und ein Buch hätte sich mit der Bibel daneben verwechselt. */
+ICONS.Gipfel = "<path d=\"M1.8 19.6L8.4 8.2L12 14.2L14 11.4L22.2 19.6Z\"/><path d=\"M8.4 8.2V2.8\"/><path class=\"p\" d=\"M8.4 2.2L15 4.9L8.4 7.6Z\"/>";
+ICONS.Saeulen = "<path d=\"M3 20.6h18\"/><path d=\"M6.8 20.6V13.2M17.2 20.6V10.2\"/><path class=\"p\" d=\"M10.6 6.8h2.8v13.8h-2.8Z\"/>";
+ICONS.Topf = "<path d=\"M3.8 11.8h16.4v3.8a4.4 4.4 0 0 1-4.4 4.4H8.2a4.4 4.4 0 0 1-4.4-4.4Z\"/><path d=\"M3.8 13.6H2.2M20.2 13.6h1.6M12 9.4V7.2\"/><path class=\"p\" d=\"M3.2 9.4h17.6v2.2H3.2Z\"/>";
+ICONS.Buch = "<path d=\"M5.4 3.4h13.2v17.2H5.4Z\"/><path d=\"M5.4 17.4h13.2\"/><path class=\"p\" d=\"M14.2 3.4h3.8v7.2l-1.9-1.7-1.9 1.7Z\"/>";
 /* Lernen: die drei Seiten vom Prüfungstrainer (dieselben Zeichnungen wie
    in pruefungstrainer/symbole.js) und der Wegweiser für den Lernplan.
    Klasse p ist die gefüllte Stelle, sie wird rot, wo man gerade ist. */
@@ -236,7 +242,8 @@ const LernUeben = mkIcon("LernUeben");
 const Wegweiser = mkIcon("Wegweiser");
 const Woche7 = mkIcon("Woche7");
 const Bauer = mkIcon("Bauer");
-const Hut = mkIcon("Hut");
+const Gipfel = mkIcon("Gipfel");
+const Hantel = mkIcon("Hantel");
 const Saeulen = mkIcon("Saeulen");
 const Topf = mkIcon("Topf");
 const Buch = mkIcon("Buch");
@@ -6702,6 +6709,10 @@ function PlannerApp() {
           font-size:13px;line-height:1;font-weight:600;white-space:nowrap;
           transition:background .2s var(--weich),color .2s var(--weich);}
         .pl-lerntabs svg{stroke-width:1.9;}
+        /* Das ausgefüllte Stück in jedem Symbol. Gilt überall, wo eines steht:
+           untere Leiste, "Mehr" und die Lernreiter. Die Lernreiter färben es
+           darunter zusätzlich rot, wo man gerade ist. */
+        svg .p{fill:currentColor;stroke:none;}
         .pl-lerntabs .p{fill:currentColor;stroke:none;}
         .pl-lerntabs button[aria-current]{background:var(--wahl);color:var(--wahl-ink);font-weight:800;}
         .pl-lerntabs button[aria-current] .p{fill:var(--akzent);}
@@ -7037,11 +7048,11 @@ function PlannerApp() {
    mehrmals pro Woche gebraucht und lag dafür zu tief unter "Mehr". */
 const HAUPT_BEREICHE = [
     ["woche", "Woche", Woche7],
-    ["training", "Training", Flame],
+    ["training", "Training", Hantel],
     ["schach", "Schach", Bauer],
 ];
 const MEHR_BEREICHE = [
-    ["lernen", "Lernen", Hut],
+    ["lernen", "Lernen", Gipfel],
     ["auswerten", "Bilanz", Saeulen],
     ["rezepte", "Rezepte", Topf],
     ["bibel", "Bibel", Buch],
