@@ -2251,6 +2251,61 @@ window.PLANER_CLIENT_ID = "";
     } catch (e) {
       pruefe("der Abdruck lässt sich berechnen", false, String(e && e.message || e));
     }
+
+    /* ── Der Prüfungstrainer ──
+       Er ist eine eigene Seite und hat Farben, Kamm und Symbole deshalb
+       ein zweites Mal stehen. Ändert man sie nur an einer Stelle, sieht
+       man im Lernbereich, wo der Planer aufhört und der Trainer anfängt.
+       Als Datei geöffnet (ohne Adresse) darf die Seite nichts nachladen,
+       dann entfällt die Gruppe. */
+    if (location.protocol !== "file:") {
+      gruppe("Prüfungstrainer — sieht aus wie der Planer");
+      try {
+        var hol = async function (datei) {
+          var r = await fetch(datei);
+          if (!r.ok) throw new Error(datei + ": " + r.status);
+          return r.text();
+        };
+        var planer = await hol("app.js"), seite = await hol("pruefungstrainer/index.html"),
+          zeichen = await hol("pruefungstrainer/symbole.js");
+        /* In beiden Dateien steht zuerst der Tag, dann die Nacht. Gesucht
+           sind die zwei Blöcke, in denen der Himmel seine Farbe bekommt. */
+        var farben = function (text) {
+          return (text.match(/\{[^{}]*--himmel:#[^{}]*\}/g) || []).map(function (block) {
+            var f = {};
+            block.replace(/(--[\w-]+):\s*(#[0-9A-Fa-f]{6})/g, function (_, name, wert) { f[name] = wert.toUpperCase(); });
+            return f;
+          });
+        };
+        var hier = farben(planer), dort = farben(seite);
+        gleich("beide kennen Tag und Nacht", [hier.length, dort.length], [2, 2]);
+        ["am Tag", "in der Nacht"].forEach(function (wann, i) {
+          var gemeinsam = Object.keys(dort[i]).filter(function (n) { return hier[i][n]; });
+          pruefe("genug gemeinsame Farben " + wann, gemeinsam.length >= 13, gemeinsam.join(" "));
+          gleich("sie sind " + wann + " gleich",
+            gemeinsam.filter(function (n) { return hier[i][n] !== dort[i][n]; }), []);
+        });
+        pruefe("der Trainer erkennt die Nacht am Himmel vom Planer",
+          seite.indexOf("'planer-himmel') === '" + hier[1]["--himmel"] + "'") > 0);
+        gleich("die Tabs haben dieselben Symbole",
+          ["LernHeute", "LernThemen", "LernUeben"].filter(function (n) { return zeichen.indexOf(ICONS[n]) < 0; }), []);
+        gleich("die Berge haben dieselben Formen",
+          JSON.parse("[" + zeichen.match(/const FORMEN = \[([^;]*?),?\s*\];/)[1] + "]"), BERG_FORMEN);
+        /* Der Trainer zeichnet nur ein Stück und wiederholt es, um 6 px
+           nach links gerückt. Im Planer steckt das schon in den Zahlen. */
+        var kamm = (seite.match(/path d='M0 [^']*?V/g) || []).map(function (p) {
+          return p.slice(9, -1).split("L").map(function (ecke) {
+            var z = ecke.split(" ");
+            return (z[0] - 6) + " " + z[1];
+          }).join("L");
+        });
+        gleich("der Kamm hat dieselben Zacken", [KETTE_FERN, KETTE_NAH].map(function (kette) {
+          return kamm.some(function (p) { return kette.indexOf("L" + p) > 0; });
+        }), [true, true]);
+      } catch (e) {
+        pruefe("der Trainer lässt sich vergleichen", false, String(e && e.message || e));
+      }
+    }
     ausgeben();
   })();
 })();

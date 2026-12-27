@@ -223,6 +223,17 @@ ICONS.Hut = "<path d=\"M12 4 2 9l10 5 10-5-10-5Z\"/><path d=\"M6 11.5V16c0 1.7 2
 ICONS.Saeulen = "<path d=\"M3 3v18h18\"/><path d=\"M7 16V10\"/><path d=\"M12 16V6\"/><path d=\"M17 16v-3\"/>";
 ICONS.Topf = "<path d=\"M4 11h16v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-5Z\"/><path d=\"M4 13H2.5\"/><path d=\"M20 13h1.5\"/><path d=\"M9 7.5c0-1 1.5-1.5 1.5-3\"/><path d=\"M14 7.5c0-1 1.5-1.5 1.5-3\"/>";
 ICONS.Buch = "<path d=\"M12 7v14\"/><path d=\"M3 18V4a1 1 0 0 1 1-1h5a3 3 0 0 1 3 3 3 3 0 0 1 3-3h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-6a2 2 0 0 0-2 2 2 2 0 0 0-2-2H4a1 1 0 0 1-1-1Z\"/>";
+/* Lernen: die drei Seiten vom Prüfungstrainer (dieselben Zeichnungen wie
+   in pruefungstrainer/symbole.js) und der Wegweiser für den Lernplan.
+   Klasse p ist die gefüllte Stelle, sie wird rot, wo man gerade ist. */
+ICONS.LernHeute = "<path d=\"M4.4 15.5L2 19.6H22L16.6 9L14.4 11.6L11 5L8.6 8.8\"/><circle class=\"p\" cx=\"6.5\" cy=\"12.1\" r=\"2.5\"/>";
+ICONS.LernThemen = "<path d=\"M3 6.4L9 3.8L15 6.4L21 3.8V17.6L15 20.2L9 17.6L3 20.2ZM9 3.8V17.6M15 11V20.2\"/><circle class=\"p\" cx=\"15\" cy=\"11.4\" r=\"2.5\"/>";
+ICONS.LernUeben = "<path d=\"M6 3.5H12.4V8.6L18.6 11.7A3.6 3.6 0 0 1 20.6 15V16.6H4.2V13.4C5.6 11 6 8 6 3.5Z\"/><path d=\"M4.2 16.6V20H8.6L9.8 18.6H12.2L13.4 20H20.6V16.6M14.7 9.8L13.4 12.2\"/><circle class=\"p\" cx=\"9.2\" cy=\"11.6\" r=\"1.8\"/>";
+ICONS.Wegweiser = "<path d=\"M12 3.4V5M12 10.4V12.6M12 18V21M8.4 21H15.6M4.4 5H15.8L19.4 7.7L15.8 10.4H4.4ZM19.6 12.6H8.2L4.6 15.3L8.2 18H19.6Z\"/><circle class=\"p\" cx=\"12\" cy=\"2.6\" r=\"1.7\"/>";
+const LernHeute = mkIcon("LernHeute");
+const LernThemen = mkIcon("LernThemen");
+const LernUeben = mkIcon("LernUeben");
+const Wegweiser = mkIcon("Wegweiser");
 const Woche7 = mkIcon("Woche7");
 const Bauer = mkIcon("Bauer");
 const Hut = mkIcon("Hut");
@@ -583,7 +594,7 @@ function datumLang(schluessel) {
     const d = new Date(teile[0], teile[1] - 1, teile[2]);
     return `${WOCHENTAGE_LANG[d.getDay()]}, ${teile[2]}. ${MONATE_LANG[teile[1] - 1]} ${teile[0]}`;
 }
-const APP_VERSION = "2026-12-27 · Bergkamm";
+const APP_VERSION = "2026-12-27 · Lernbereich";
 const STORE_KEY = "planner:v1";
 const TIMER_KEY = "planer:timer";
 const FOCUS_MIN = 25;
@@ -6682,14 +6693,42 @@ function PlannerApp() {
         /* Am großen Schirm schwebt die Leiste 18px über dem Rand und
            braucht deshalb etwas mehr Luft unter dem Inhalt. */
         @media(min-width:768px){.pl-unterrand{padding-bottom:92px;}}
-        /* Prüfungstrainer: füllt den Platz zwischen dem Umschalter (--oben)
-           und der unteren Leiste, gescrollt wird nur in ihm */
-        .pl-trainer{height:calc(100vh - var(--oben) - 60px - env(safe-area-inset-bottom));
-          height:calc(100dvh - var(--oben) - 60px - env(safe-area-inset-bottom));min-height:320px;}
-        .pl-trainer iframe{display:block;width:100%;height:100%;border:0;background:#f2f9ff;}
+        /* Lernen: vier Tabs im Himmel, das Symbol über dem Wort. Der
+           gewählte ist weiß wie die Ansicht im Wochenkopf, und in seinem
+           Symbol sitzt der rote Punkt. */
+        .pl-lerntabs{display:flex;padding:1px 10px 7px;}
+        .pl-lerntabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+          gap:5px;min-height:56px;padding:7px 2px 5px;border-radius:14px;color:var(--himmel-leise);
+          font-size:13px;line-height:1;font-weight:600;white-space:nowrap;
+          transition:background .2s var(--weich),color .2s var(--weich);}
+        .pl-lerntabs svg{stroke-width:1.9;}
+        .pl-lerntabs .p{fill:currentColor;stroke:none;}
+        .pl-lerntabs button[aria-current]{background:var(--wahl);color:var(--wahl-ink);font-weight:800;}
+        .pl-lerntabs button[aria-current] .p{fill:var(--akzent);}
+        .pl-lerntabs button:focus-visible{outline:2px solid var(--himmel-ink);outline-offset:-3px;}
+        .pl-lerntabs button[aria-current]:focus-visible{outline-color:var(--akzent);}
+        @media(hover:hover){.pl-lerntabs button:not([aria-current]):hover{background:rgba(255,255,255,.13);color:var(--himmel-ink);}}
+        /* Prüfungstrainer: füllt den Platz zwischen seinen Tabs (--oben) und
+           der unteren Leiste, gescrollt wird nur in ihm. Er malt den Himmel
+           selbst weiter; bis er geladen ist, macht das der Hintergrund.
+           Die Leiste ist 55 px hoch: 54 der Knopf und ihr Strich oben. */
+        .pl-trainer{height:calc(100vh - var(--oben) - 55px - env(safe-area-inset-bottom));
+          height:calc(100dvh - var(--oben) - 55px - env(safe-area-inset-bottom));min-height:240px;}
+        .pl-trainer iframe{display:block;width:100%;height:100%;border:0;
+          background:linear-gradient(var(--himmel) 210px,var(--paper) 0);}
         @media(min-width:768px){
-          .pl-trainer{height:calc(100vh - var(--oben) - 92px);margin:0 24px;border-radius:16px;overflow:hidden;}
+          .pl-lerntabs{gap:4px;padding:0 max(18px,calc((100% - 1040px)/2)) 6px;}
+          .pl-lerntabs button{flex:none;flex-direction:row;gap:8px;min-height:44px;padding:0 17px 0 13px;
+            border-radius:999px;font-size:15px;}
+          /* Läuft unter der schwebenden Leiste durch, wie jede andere Ansicht.
+             Den Platz unter dem Inhalt lässt der Trainer selbst (--unten). */
+          .pl-trainer{height:calc(100vh - var(--oben));}
         }
+        /* "Claude fragen" öffnet sein Fenster im Trainer und kann nur ihn
+           abdunkeln. Der Himmel darüber und die Leiste ziehen hier nach. */
+        .pl-trainerblatt .pl-himmel{position:relative;}
+        .pl-trainerblatt .pl-himmel::after,.pl-trainerblatt .pl-leiste::after{content:"";position:absolute;inset:0;z-index:1;
+          background:var(--schleier);}
         /* Zugliste: waagrecht schiebbar, aber ohne sichtbaren Balken -
            der zerschnitte die schmale Zeile. */
         .pl-zugliste{scrollbar-width:none;-ms-overflow-style:none;scroll-behavior:smooth;}
@@ -6779,8 +6818,11 @@ function PlannerApp() {
         }),
         /* Außerhalb des Bereichs, der beim Wechseln hereinrutscht: Die
            Landschaft bleibt stehen, nur der Inhalt davor wechselt. */
-        view !== "woche" && React.createElement(Horizont, null),
-        React.createElement("div", { className: "pl-unterrand", ref: inhaltRef },
+        view !== "woche" && view !== "lernen" && React.createElement(Horizont, null),
+        /* Lernen baut sich seinen Himmel selbst: Tabs, darunter der Trainer mit
+           seinem Berg oder der Lernplan. Steht deshalb nicht im Bereich darunter. */
+        React.createElement(LernBereich, { sichtbar: view === "lernen", teil: lernTeil, onTeil: setLernTeil, plan: () => React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }) }),
+        React.createElement("div", { className: "pl-unterrand", ref: inhaltRef, style: view === "lernen" ? { display: "none" } : undefined },
             view === "woche" && (React.createElement(React.Fragment, null,
                 React.createElement(Wochenkopf, {
                     weekStart: weekStart, satz: satz, cols: cols, zoom: zoom, schmal: viewW < 600,
@@ -6859,7 +6901,6 @@ function PlannerApp() {
                         est: (ty.routine === "Bouldern" ? 90 : /boulder|limit|flow|capacity/i.test(ty.name) ? 120 : 75),
                     }),
                 }))),
-            React.createElement(LernBereich, { sichtbar: view === "lernen", teil: lernTeil, onTeil: setLernTeil, plan: () => React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }) }),
             view === "rezepte" && (React.createElement(RecipeList, { recipes: state.recipes || [], filter: recipeFilter, query: recipeQuery, onFilter: setRecipeFilter, onQuery: setRecipeQuery, onAdd: addRecipe, onOpen: (id) => setRecipeOpen(id), onKi: () => setRecipeKi(true), onEinfuegen: () => setRecipePaste(true) })),
             view === "bibel" && (React.createElement(BibelView, { heute: tagesVers, gelesen: bibel.gelesen || [], onOeffnen: () => setVersOffen(true) })),
             view === "schach" && (React.createElement(SchachBereich, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon, onAnalyseStufe: schachAnalyseStufe })),
@@ -10274,40 +10315,113 @@ function StudyRow({ task, kind, done, edit, weekIdx, onEditTask, onDeleteTask, o
             geschafft > 0 ? "weiter" : "einplanen"))));
 }
 /* ── Lernen: Prüfungstrainer und Lernplan ───────────────────
-   Der Trainer läuft in einem eigenen Rahmen (iframe). So sieht er genau
-   aus wie das Original, und die beiden Stylesheets kommen sich nicht in
-   die Quere. Einmal geöffnet bleibt der Rahmen im Hintergrund stehen:
-   Eine angefangene Fragerunde ist noch da, wenn man zurückkommt. */
+   Der Trainer ist eine eigene Seite in einem Rahmen (iframe). So kommen
+   sich die beiden Stylesheets nicht in die Quere. Damit man das nicht
+   merkt, sitzen seine Tabs hier im Himmel, gleich neben dem Lernplan, und
+   er malt darunter mit denselben Farben weiter (pruefungstrainer/index.html).
+
+   Er meldet mit dem Ereignis "trainer" an seinem Rahmen, welcher Tab gerade
+   dran ist, ob eine Fragerunde läuft und ob sein Fenster offen ist
+   (pruefungstrainer/app.js, melde). */
+const LERN_TABS = [
+    ["heute", "Heute", LernHeute],
+    ["themen", "Themen", LernThemen],
+    ["ueben", "Üben", LernUeben],
+    ["plan", "Lernplan", Wegweiser],
+];
+function LernTabs({ aktiv, onWahl }) {
+    return (React.createElement("nav", { className: "pl-himmel pl-lerntabs", "aria-label": "Lernen" }, LERN_TABS.map(([k, lbl, Icon]) => (React.createElement("button", { key: k, onClick: () => onWahl(k), "aria-current": aktiv === k ? "page" : undefined },
+        React.createElement(Icon, { size: 24 }),
+        React.createElement("span", null, lbl))))));
+}
+const TRAINER_SEITE = "pruefungstrainer/index.html";
+/* Einmal geöffnet bleibt der Rahmen im Hintergrund stehen: Eine angefangene
+   Fragerunde ist noch da, wenn man zurückkommt. */
 function LernBereich({ sichtbar, teil, onTeil, plan }) {
     const [offen, setOffen] = useState(false);
     const [oben, setOben] = useState(100);
+    const [ort, setOrt] = useState({ tab: 0, runde: false, blatt: false, da: false });
+    const huelle = useRef(null);
     const rahmen = useRef(null);
     const zeigt = sichtbar && teil === "trainer";
+    const laeuft = offen || zeigt;
+    /* In einer Fragerunde lenken die Tabs nur ab, und ein falscher Tipp
+       würde sie beenden. */
+    const runde = zeigt && ort.runde;
     useEffect(() => {
         if (zeigt)
             setOffen(true);
     }, [zeigt]);
-    /* Er füllt genau den Platz zwischen Umschalter und unterer Leiste.
-       Gemessen statt fest eingetragen, weil die obere Zeile je nach
-       Schrift und Meldung unterschiedlich hoch ist. */
+    useEffect(() => {
+        const el = rahmen.current;
+        if (!laeuft || !el)
+            return;
+        const gemeldet = (e) => setOrt({ ...e.detail, da: true });
+        el.addEventListener("trainer", gemeldet);
+        return () => el.removeEventListener("trainer", gemeldet);
+    }, [laeuft]);
+    /* Er füllt genau den Platz zwischen Tabs und unterer Leiste. Gemessen
+       statt fest eingetragen, weil die obere Zeile je nach Schrift und
+       Meldung unterschiedlich hoch ist. */
     useLayoutEffect(() => {
         if (!zeigt)
             return;
-        const messen = () => rahmen.current
-            && setOben(Math.round(rahmen.current.getBoundingClientRect().top + window.scrollY));
+        const messen = () => huelle.current
+            && setOben(Math.round(huelle.current.getBoundingClientRect().top + window.scrollY));
         messen();
         window.addEventListener("resize", messen);
         return () => window.removeEventListener("resize", messen);
-    }, [zeigt]);
+    }, [zeigt, runde]);
+    /* Ein Tipp auf den abgedunkelten Himmel schließt das Fenster, so wie
+       einer daneben im Trainer */
+    const blatt = zeigt && ort.blatt;
+    useEffect(() => {
+        if (!blatt)
+            return;
+        const d = document.documentElement;
+        const zu = (e) => {
+            if (!e.target.closest(".pl-himmel,.pl-leiste") || !rahmen.current)
+                return;
+            const fenster = rahmen.current.contentDocument.querySelector("dialog[open]");
+            if (fenster)
+                fenster.close();
+        };
+        d.classList.add("pl-trainerblatt");
+        d.addEventListener("click", zu);
+        return () => {
+            d.classList.remove("pl-trainerblatt");
+            d.removeEventListener("click", zu);
+        };
+    }, [blatt]);
+    const wahl = (k) => {
+        if (k === "plan")
+            return onTeil("plan");
+        onTeil("trainer");
+        if (!rahmen.current)
+            return;
+        try {
+            const w = rahmen.current.contentWindow;
+            if (!ort.da)
+                rahmen.current.src = TRAINER_SEITE + "#" + k; /* noch nicht geladen */
+            else if ((w.location.hash.slice(1) || "heute") === k)
+                w.scrollTo({ top: 0, behavior: "smooth" });
+            else
+                w.location.hash = k;
+        }
+        catch (e) {
+            rahmen.current.src = TRAINER_SEITE + "#" + k;
+        }
+    };
     return (React.createElement("div", { style: sichtbar ? undefined : { display: "none" } },
-        React.createElement("div", { className: "px-4 md:px-6 pb-3 md:max-w-2xl md:mx-auto flex gap-1" },
-            React.createElement(TabBtn, { active: teil === "trainer", onClick: () => onTeil("trainer"), icon: Hut, label: "Prüfungstrainer" }),
-            React.createElement(TabBtn, { active: teil === "plan", onClick: () => onTeil("plan"), icon: Target, label: "Lernplan" })),
+        !runde && React.createElement(LernTabs, { aktiv: teil === "plan" ? "plan" : LERN_TABS[ort.tab][0], onWahl: wahl }),
         React.createElement("div", {
-            ref: rahmen, className: "pl-trainer",
+            ref: huelle, className: "pl-trainer",
             style: { "--oben": oben + "px", display: teil === "trainer" ? "block" : "none" },
-        }, (offen || zeigt) && React.createElement("iframe", { src: "pruefungstrainer/index.html", title: "Prüfungstrainer" })),
-        sichtbar && teil === "plan" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" }, plan()))));
+        }, laeuft && React.createElement("iframe", { ref: rahmen, src: TRAINER_SEITE, title: "Prüfungstrainer" })),
+        sichtbar && teil === "plan" && (React.createElement(React.Fragment, null,
+            React.createElement(Horizont, null),
+            React.createElement("div", { className: "pl-unterrand" },
+                React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" }, plan()))))));
 }
 function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, weekIdx, setWeekIdx, today, onWeekField, onAddTask, onEditTask, onDeleteTask, onExamField, onAddExam, onDeleteExam, onDeleteVorbei, onReset, lernProjekte = [], projectStats, onPlanProject, minuten = {} }) {
     const [openSubject, setOpenSubject] = useState(null);

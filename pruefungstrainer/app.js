@@ -85,19 +85,20 @@ function werte(k, gut) {                     // gut: 1 richtig, .5 halb, 0 falsc
 }
 
 // ---------- Lernplan ----------
-const PLAN = {                               // sym und farbe: so sieht die Aufgabe in den Listen aus
-  no: { g: 'no', name: () => '3 Prüfungsfragen aus deinen Notizen', href: () => '#notizen', sym: () => 'notizen', farbe: () => 'k4' },
-  th: { g: 'th', name: k => thema(k).titel, href: k => '#thema-' + k, sym: k => 't' + k, farbe: k => kap(k) },
-  re: { g: 're', name: k => 'Beispiel ' + rechnung(k).name, href: k => '#rechnen-' + k, sym: () => 'rechnen', farbe: k => kap(rechnung(k).t) },
-  pr: { g: 'pr', name: k => F.proben[k].name, href: k => '#probe-' + (k + 1), sym: () => 'probe', farbe: () => 'k1' } };
+const PLAN = {                               // z und farbe: so sieht die Aufgabe in den Listen aus. Eine Farbe heißt immer ein Kapitel.
+  no: { g: 'no', name: () => '3 Prüfungsfragen aus deinen Notizen', href: () => '#notizen', z: () => zeichen('notizen'), farbe: () => '' },
+  th: { g: 'th', name: k => thema(k).titel, href: k => '#thema-' + k, z: k => berg(k), farbe: k => kap(k) },
+  re: { g: 're', name: k => 'Beispiel ' + rechnung(k).name, href: k => '#rechnen-' + k, z: () => zeichen('rechnen'), farbe: k => kap(rechnung(k).t) },
+  pr: { g: 'pr', name: k => F.proben[k].name, href: k => '#probe-' + (k + 1), z: () => zeichen('probe'), farbe: () => '' } };
 const rechnung = k => F.rechnen.find(r => r.id === k);
 const erledigt = p => da(PLAN[p[0]].g, p[1]);
+const dauer = a => a.reduce((s, p) => s + p[2], 0);
 const vonHeute = p => erledigt(p) && iso(new Date(S[PLAN[p[0]].g][p[1]].t)) === heute();
 function plane() {                           // verteilt alles Offene auf die Tage bis zur Prüfung
   const offen = F.plan.filter(p => !erledigt(p)), tage = [];
   let i = 0;
   for (let d = heute(); d < F.pruefung; d = plus(d, 1)) {
-    let frei = (F.zeitProTag[d] ?? 30) - (d === heute() ? F.plan.filter(vonHeute).reduce((s, p) => s + p[2], 0) : 0);
+    let frei = (F.zeitProTag[d] ?? 30) - (d === heute() ? dauer(F.plan.filter(vonHeute)) : 0);
     const dran = [];
     while (i < offen.length && (offen[i][2] <= frei + 5 || (offen[i][2] >= 60 && !dran.length && frei >= 45))) { frei -= offen[i][2]; dran.push(offen[i++]); }
     tage.push({ d, dran });
@@ -107,51 +108,57 @@ function plane() {                           // verteilt alles Offene auf die Ta
 
 // ---------- Ansichten ----------
 const kap = t => 'k' + (F.kapitel.findIndex(c => c.t.includes(+t)) + 1);     // jedes Kapitel hat seine Farbe
-const kachel = s => `<span class="kachel">${SYM[s]}</span>`;
-// Farbiger Kopf. o: zu = [Ziel, Wort] für den Rückweg, r = Angabe rechts oben, k = Farbe, s = Symbol, u = Text darunter, m = gelbe Marke, w = breit
-const kopf = (titel, o = {}) => `<header class="band ${o.k || 'k1'}"><div class="innen${o.w ? '' : ' schmal'}">${o.zu ? `<div class="oben"><a href="${o.zu[0]}">${SYM.zurueck}${o.zu[1]}</a><span>${o.r || ''}</span></div>` : ''}
-  <div class="titel">${o.s ? kachel(o.s) : ''}<div><h1>${titel}</h1>${o.u ? `<p>${o.u}</p>` : ''}</div></div>${o.m ? `<p class="marke">${o.m}</p>` : ''}</div></header>`;
-const eintrag = (ziel, s, k, titel, klein, rechts, gut) => `<li class="${k}"><a class="zeile" href="${ziel}">${kachel(s)}<span class="t">${titel}${klein ? `<small>${klein}</small>` : ''}</span>${rechts ? `<span class="st${gut ? ' gut' : ''}">${gut ? SYM.haken : ''}${rechts}</span>` : ''}</a></li>`;
+const zeichen = s => `<span class="zeichen">${SYM[s]}</span>`;
+// Ein Thema als Berg: Form je Thema, Höhe nach der Zahl der Fragen, gefüllt bis zum Anteil, der sitzt
+const ANZAHL = F.themen.map(t => kartenVon(t.id).length), WENIG = Math.min(...ANZAHL), VIEL = Math.max(...ANZAHL);
+const sitzt = t => { const k = kartenVon(t); return k.filter(kann).length / k.length; };
+const hoehe = t => (ANZAHL[t - 1] - WENIG) / (VIEL - WENIG || 1);
+const berg = (t, anteil = sitzt(t)) => `<span class="zeichen">${gipfel(t - 1, hoehe(t), anteil)}</span>`;
+// Kopf einer Seite: Himmel, unten der Kamm. o: zu = [Ziel, Wort] für den Rückweg, r = Angabe rechts oben, u = Text darunter, m = gelbes Schild,
+// b = Berg im Kamm, w = breit, tab = die Seite gehört zu einem Tab, der den Namen schon sagt
+const kopf = (titel, o = {}) => `<header class="himmel${o.b ? ' mitberg' : ''}${o.tab ? ' tabseite' : ''}"><div class="innen${o.w ? '' : ' schmal'}">${o.zu ? `<div class="oben"><a href="${o.zu[0]}">${SYM.zurueck}${o.zu[1]}</a><span>${o.r || ''}</span></div>` : ''}
+  <h1>${titel}</h1>${o.u ? `<p>${o.u}</p>` : ''}${o.m ? `<p class="marke">${o.m}</p>` : ''}</div><div class="kamm">${o.b || ''}</div></header>`;
+const eintrag = (ziel, z, k, titel, klein, rechts, gut) => `<li class="${k}"><a class="zeile" href="${ziel}">${z}<span class="t">${titel}${klein ? `<small>${klein}</small>` : ''}</span>${rechts ? `<span class="st${gut ? ' gut' : ''}">${gut ? SYM.haken : ''}${rechts}</span>` : ''}</a></li>`;
 const hakenliste = (a, feld) => `<div class="karte hakenliste">${a.map((x, n) => `<label class="haken"><input type="checkbox" ${feld(n)}><span>${txt(x)}</span></label>`).join('')}</div>`;
 const wegliste = w => `<ol class="weg">${w.map(([a, b]) => `<li><b>${txt(a)}</b>${txt(b)}</li>`).join('')}</ol>`;
 
-let Tag = '', pegel = null;                     // im Kalender gewählter Tag, zuletzt gezeigter Wasserstand
+let Tag = '';                                   // im Kalender gewählter Tag
 function kalender(tage) {
   const h = heute(), wt = d => (alsDatum(d).getDay() + 6) % 7, plan = Object.fromEntries(tage.map(t => [t.d, t.dran])), getan = {};
   for (const p of F.plan.filter(erledigt)) (getan[iso(new Date(S[PLAN[p[0]].g][p[1]].t))] ??= []).push(p);
   const wahl = Tag >= h && Tag <= F.pruefung ? Tag : plus(h, 1);
   const zelle = d => {
-    const zahl = d.endsWith('-01') ? `1.${+d.slice(5, 7)}.` : +d.slice(8), pkt = `<span class="pkt">${[...(getan[d] || []).map(() => '<i class="ok"></i>'), ...(plan[d] || []).map(() => '<i></i>')].slice(0, 4).join('')}</span>`;   // mehr als vier Punkte haben keinen Platz
-    if (d < h || d > F.pruefung) return `<td><span class="vorbei">${zahl}${pkt}</span></td>`;
+    const zahl = d.endsWith('-01') ? `1.${+d.slice(5, 7)}.` : +d.slice(8), fertig = dauer(getan[d] || []), alle = fertig + dauer(plan[d] || []), ziel = d === F.pruefung;
+    // Jeder Tag ist ein Berg: so hoch wie seine Minuten (ab einer Stunde ist er ausgewachsen), gefüllt so weit er erledigt ist
+    const inhalt = `${tagberg(wt(d), ziel ? 23 : alle ? Math.round(8 + 23 * Math.min(1, alle / 60)) : 2, ziel ? 0 : fertig / (alle || 1), ziel ? 'fahne' : d === h ? 'punkt' : '')}<span>${zahl}</span>`;
+    if (d < h || d > F.pruefung) return `<td><span class="tag vorbei">${inhalt}</span></td>`;
     const was = d === F.pruefung ? 'Prüfung' : (plan[d] || []).map(p => PLAN[p[0]].name(p[1])).join(', ') || 'nur wiederholen';
-    return `<td><button data-tu="tag" data-d="${d}" class="${d === h ? 'jetzt' : d === F.pruefung ? 'pruefung' : ''}" aria-pressed="${d === wahl}" aria-label="${esc(`${tagName(d)}: ${was}`)}">${zahl}${pkt}</button></td>`;
+    return `<td><button data-tu="tag" data-d="${d}" class="tag${d === h ? ' jetzt' : ziel ? ' pruefung' : ''}" aria-pressed="${d === wahl}" aria-label="${esc(`${tagName(d)}: ${was}`)}">${inhalt}</button></td>`;
   };
   let wochen = '';
   for (let m = plus(h, -wt(h)); m <= F.pruefung; m = plus(m, 7)) wochen += `<tr>${[0, 1, 2, 3, 4, 5, 6].map(i => zelle(plus(m, i))).join('')}</tr>`;
-  const dran = plan[wahl] || [], min = dran.reduce((s, p) => s + p[2], 0);
-  return `<div class="karte kal"><table><thead><tr>${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(x => `<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${wochen}</tbody></table>
-    <div class="kaltext" aria-live="polite"><h3>${wahl === h ? 'Heute' : wahl === plus(h, 1) ? 'Morgen' : tagName(wahl)}${min ? `<span>${min} min</span>` : ''}</h3>${dran.length ? dran.map(p => `<a class="${PLAN[p[0]].farbe(p[1])}" href="${PLAN[p[0]].href(p[1])}">${SYM[PLAN[p[0]].sym(p[1])]}<span>${txt(PLAN[p[0]].name(p[1]))}</span></a>`).join('')
+  const dran = plan[wahl] || [], min = dauer(dran);
+  return `<div class="karte kal k1"><table><thead><tr>${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(x => `<th scope="col">${x}</th>`).join('')}</tr></thead><tbody>${wochen}</tbody></table>
+    <div class="kaltext" aria-live="polite"><h3>${wahl === h ? 'Heute' : wahl === plus(h, 1) ? 'Morgen' : tagName(wahl)}${min ? `<span>${min} min</span>` : ''}</h3>${dran.length ? dran.map(p => `<a class="${PLAN[p[0]].farbe(p[1])}" href="${PLAN[p[0]].href(p[1])}">${PLAN[p[0]].z(p[1])}<span>${txt(PLAN[p[0]].name(p[1]))}</span></a>`).join('')
       : `<p>${wahl === F.pruefung ? `Prüfung ${F.name}, ${F.zeit}, ${F.ort}` : F.fhTage.includes(wahl) ? 'FH-Tag, da wiederholst du nur.' : 'Da wiederholst du nur.'}</p>`}</div></div>`;
 }
 
 const SEITE = {
   heute() {
-    const n = tageBis(F.pruefung), { tage, rest } = plane(), dran = tage[0]?.dran || [], fertig = F.plan.filter(vonHeute), wdh = faellig().length, min = a => a.reduce((s, p) => s + p[2], 0);
-    const minuten = min(dran) + Math.ceil(wdh * .4), stand = min(F.plan.filter(erledigt)) / min(F.plan), vorher = pegel;
+    const n = tageBis(F.pruefung), { tage, rest } = plane(), dran = tage[0]?.dran || [], fertig = F.plan.filter(vonHeute), wdh = faellig().length;
+    const minuten = dauer(dran) + Math.ceil(wdh * .4), stand = dauer(F.plan.filter(erledigt)) / dauer(F.plan);
     const titel = n > 1 ? `Noch ${n} Tage` : n === 1 ? 'Morgen ist Prüfung' : n === 0 ? 'Heute ist Prüfung' : 'Prüfung vorbei';
     const erstes = dran[0], naechstes = !erstes && tage.find(t => t.dran.length)?.dran[0], naechste = TERMINE.find(t => tageBis(t[0]) >= 0);
-    const zeile = (p, zu) => { const q = PLAN[p[0]]; return `<li class="aufgabe ${q.farbe(p[1])}${zu ? ' zu' : ''}"><a class="zeile" href="${q.href(p[1])}">${kachel(q.sym(p[1]))}<span class="t">${txt(q.name(p[1]))}<small>${p[2]} min</small></span></a><button class="kreis" data-tu="abhaken" data-g="${p[0]}" data-k="${p[1]}" aria-pressed="${!!zu}" aria-label="${esc(q.name(p[1]))} abhaken"><i>${SYM.haken}</i></button></li>`; };
-    pegel = stand;
-    return `<header class="himmel"><div class="innen"><div><p class="fach">${F.name}</p><h1>${titel}</h1>${n >= 0 ? `<p>${tagName(F.pruefung)}, ${F.zeit}<br>${F.ort}</p>` : ''}</div>
-      ${anlage(stand, `${Math.round(stand * 100)} % vom Lernplan geschafft`, vorher)}</div></header>
+    const zeile = (p, zu) => { const q = PLAN[p[0]]; return `<li class="aufgabe ${q.farbe(p[1])}${zu ? ' zu' : ''}"><a class="zeile" href="${q.href(p[1])}">${q.z(p[1])}<span class="t">${txt(q.name(p[1]))}<small>${p[2]} min</small></span></a><button class="kreis" data-tu="abhaken" data-g="${p[0]}" data-k="${p[1]}" aria-pressed="${!!zu}" aria-label="${esc(q.name(p[1]))} abhaken"><i>${SYM.haken}</i></button></li>`; };
+    return `<header class="himmel start"><div class="innen"><p class="fach">${F.name}</p><h1>${titel}</h1>${n >= 0 ? `<p>${tagName(F.pruefung)}, ${F.zeit}<br>${F.ort}</p>` : ''}</div>${pruefungsberg(stand, `${Math.round(stand * 100)} % vom Lernplan geschafft`)}</header>
       <div class="innen spalten"><div>
       ${n > 0 ? `<h2>Heute${minuten ? `<small>ca. ${minuten} min</small>` : ''}</h2>
-        ${dran.length || wdh || fertig.length ? `<ul class="liste karte">${wdh ? eintrag('#fragen-heute', 'nochmal', 'k1', `${wdh === 1 ? '1 Frage' : wdh + ' Fragen'} wiederholen`, `${Math.ceil(wdh * .4)} min`) : ''}${dran.map(p => zeile(p)).join('')}${fertig.map(p => zeile(p, 1)).join('')}</ul>` : ''}
+        ${dran.length || wdh || fertig.length ? `<ul class="liste karte">${wdh ? eintrag('#fragen-heute', zeichen('nochmal'), '', `${wdh === 1 ? '1 Frage' : wdh + ' Fragen'} wiederholen`, `${Math.ceil(wdh * .4)} min`) : ''}${dran.map(p => zeile(p)).join('')}${fertig.map(p => zeile(p, 1)).join('')}</ul>` : ''}
         ${!dran.length && !wdh ? `<p style="margin-top:14px">${fertig.length ? 'Für heute bist du fertig.' : 'Heute steht nichts Neues an.'}</p>` : ''}
         <div class="knoepfe">${erstes ? `<a class="knopf" href="${PLAN[erstes[0]].href(erstes[1])}">Los geht’s</a>` : wdh ? '<a class="knopf" href="#fragen-heute">Wiederholen</a>'
           : naechstes ? `<a class="knopf leer" href="${PLAN[naechstes[0]].href(naechstes[1])}"><span>Weiter mit ${txt(PLAN[naechstes[0]].name(naechstes[1]))}</span></a>` : '<a class="knopf leer" href="#fragen-mix">Gemischte Fragen</a>'}</div>
-        <h2>Bis zur Prüfung<small class="legende"><i></i>geplant<i class="ok"></i>erledigt</small></h2>${kalender(tage)}
-        ${rest.length ? `<p class="hinweis">Das geht sich nicht ganz aus: ${min(rest)} min bleiben übrig.</p>` : ''}` : ''}
+        <h2>Bis zur Prüfung<small class="legende k1"><i></i>geplant<i class="ok"></i>erledigt</small></h2>${kalender(tage)}
+        ${rest.length ? `<p class="hinweis">Das geht sich nicht ganz aus: ${dauer(rest)} min bleiben übrig.</p>` : ''}` : ''}
       ${n === 0 ? '<div class="knoepfe"><a class="knopf" href="#notizen">Die 3 Prüfungsfragen nochmal lesen</a></div>' : ''}</div>
       <div><h2>Alle Prüfungen</h2><ul class="liste karte">${TERMINE.map(t => { const [d, z, name] = t, r = tageBis(d), x = alsDatum(d); return `<li class="zeile${t === naechste ? ' erste' : ''}"><span class="datum">${MON[x.getMonth()].slice(0, 3)}<b>${x.getDate()}</b></span><span class="t">${esc(name)}<small>${WT[x.getDay()]}, ${z} Uhr</small></span><span class="st">${r < 0 ? 'vorbei' : r === 0 ? 'heute' : `${r} ${r === 1 ? 'Tag' : 'Tage'}`}</span></li>`; }).join('')}</ul><p class="mu fuss">Stoff und Fragen gibt es bis jetzt für ${F.name}.</p></div></div>`;
   },
@@ -160,9 +167,9 @@ const SEITE = {
     const alle = Object.keys(KARTEN), extra = F.kapitel.filter(k => !k.t.length), klein = x => x[0].toLowerCase() + x.slice(1);
     const kapitel = (k, i) => `<section class="k${i + 1}"><h2>${k.name}</h2><ul class="liste karte">${k.t.map(id => {
       const t = thema(id), von = kartenVon(id), g = von.filter(kann).length, voll = g === von.length;
-      return `<li><a class="zeile" href="#thema-${id}">${kachel('t' + id)}<span class="t">${txt(t.titel)}${t.stern ? '<br><span class="marke">Prüfungsfrage</span>' : ''}${g && !voll ? `<span class="fort"><i style="width:${g / von.length * 100}%"></i></span>` : ''}</span><span class="st${voll ? ' gut' : ''}">${voll ? SYM.haken : ''}${g} von ${von.length}</span></a></li>`;
+      return `<li><a class="zeile" href="#thema-${id}">${berg(id)}<span class="t">${txt(t.titel)}${t.stern ? '<br><span class="marke">Prüfungsfrage</span>' : ''}</span><span class="st${voll ? ' gut' : ''}">${voll ? SYM.haken : ''}${g} von ${von.length}</span></a></li>`;
     }).join('')}</ul></section>`, k = F.kapitel.map((x, i) => x.t.length ? kapitel(x, i) : '');
-    return `${kopf('Themen', { w: 1, u: `${alle.filter(kann).length} von ${alle.length} Fragen hattest du zuletzt richtig.` })}<div class="innen spalten"><div>${k.slice(0, 2).join('')}</div><div>${k.slice(2).join('')}
+    return `${kopf('Themen', { w: 1, tab: 1, u: `${alle.filter(kann).length} von ${alle.length} Fragen hattest du zuletzt richtig.` })}<div class="innen spalten"><div>${k.slice(0, 2).join('')}</div><div>${k.slice(2).join('')}
       <div class="mu fuss"><p>Gelb heißt: Das hast du in deinen Notizen als Prüfungsfrage markiert.</p>${extra.map(x => `<p>${x.name} ${txt(klein(x.text))}</p>`).join('')}<p>Der Stoff kommt aus den Folien der Vorlesung (WS 2026/27).</p></div></div></div>`;
   },
 
@@ -175,7 +182,7 @@ const SEITE = {
     // ein Abschnitt je Schaubild: am PC steht es links, die Punkte dazu rechts
     const ab = t.tabelle?.oben ? [] : t.kern.map((_, i) => i).filter(i => !i || an(i).length), punkte = a => `<div class="punkte2">${a.map(([x, y]) => `<section class="punkt"><h2>${txt(x)}</h2><p>${txt(y)}</p></section>`).join('')}</div>`;
     const teile = ab.map((i, n) => { const b = !i && t.regler ? '<div id="regler"></div>' : an(i).join(''); return `<div class="karte block${b ? '' : ' ohne'}">${b}${punkte(t.kern.slice(i, ab[n + 1]))}</div>`; }).join('');
-    return `${kopf(weich(t.titel), { w: 1, zu: ['#themen', 'Themen'], r: txt(t.s), k: kap(id), s: 't' + id, m: t.stern && txt(t.stern) })}<div class="innen ${kap(id)}">
+    return `${kopf(weich(t.titel), { w: 1, zu: ['#themen', 'Themen'], r: txt(t.s), b: kammberg(id - 1, hoehe(id), sitzt(id)), m: t.stern && txt(t.stern) })}<div class="innen ${kap(id)}">
       <div class="fragzeile">${t.bilder ? `<button class="text" data-tu="verdecken" aria-pressed="false">${SYM.auge}<span>Beschriftung verdecken</span></button>` : ''}${fragLink('thema-' + id, 1)}</div>
       ${t.tabelle?.oben ? `<div class="karte bilder2">${an(0).join('')}</div>${tab}<div class="karte block ohne">${punkte(t.kern)}</div>` : teile + trio + tab}
       ${(t.achtung || []).map(a => `<p class="hinweis"><b>Fehler auf der Folie</b>${txt(a)}</p>`).join('')}
@@ -185,31 +192,31 @@ const SEITE = {
 
   ueben() {
     const w = faellig().length, r = F.rechnen.filter(x => da('re', x.id)).length, o = F.offen.filter(x => da('of', x.k)).length, p = F.proben.filter((x, i) => da('pr', i)).length;
-    const feld = (ziel, s, k, a, b, c = '', breit = '') => `<a class="karte feld2 ${k}${breit}" href="${ziel}">${kachel(s)}<span><b>${a}</b><small>${b}</small></span>${c ? `<span class="st">${c}</span>` : ''}</a>`;
-    return `${kopf('Üben', { w: 1, u: 'Such dir aus, wie du lernen willst.' })}<div class="innen"><div class="raster">
-      ${feld('#fragen-heute', 'nochmal', 'k1', 'Wiederholen', 'Was heute wieder dran ist', w ? `${w} fällig` : 'nichts fällig')}
-      ${feld('#fragen-mix', 'mix', 'k3', 'Gemischte Fragen', 'Quer durch deine Themen', '15 Fragen')}
-      ${feld('#rechnen', 'rechnen', 'k2', 'Rechnen', 'Beispiele mit Lösungsweg', `${r} von ${F.rechnen.length}`)}
-      ${feld('#erklaeren', 'erklaeren', 'k4', 'Erklären', 'Offene Fragen in eigenen Worten', `${o} von ${F.offen.length}`)}
-      ${feld('#probe', 'probe', 'k1', 'Probeprüfung', '60 Minuten auf Papier', `${p} von ${F.proben.length}`, ' breit')}</div></div>`;
+    const feld = (ziel, s, a, b, c = '', breit = '') => `<a class="karte feld2${breit}" href="${ziel}">${zeichen(s)}<span><b>${a}</b><small>${b}</small></span>${c ? `<span class="st">${c}</span>` : ''}</a>`;
+    return `${kopf('Üben', { w: 1, tab: 1, u: 'Such dir aus, wie du lernen willst.' })}<div class="innen"><div class="raster">
+      ${feld('#fragen-heute', 'nochmal', 'Wiederholen', 'Was heute wieder dran ist', w ? `${w} fällig` : 'nichts fällig')}
+      ${feld('#fragen-mix', 'mix', 'Gemischte Fragen', 'Quer durch deine Themen', '15 Fragen')}
+      ${feld('#rechnen', 'rechnen', 'Rechnen', 'Beispiele mit Lösungsweg', `${r} von ${F.rechnen.length}`)}
+      ${feld('#erklaeren', 'erklaeren', 'Erklären', 'Offene Fragen in eigenen Worten', `${o} von ${F.offen.length}`)}
+      ${feld('#probe', 'probe', 'Probeprüfung', '60 Minuten auf Papier', `${p} von ${F.proben.length}`, ' breit')}</div></div>`;
   },
 
   notizen() {
     const B = { isolieren: 'isolierung', verlegen: 'verlegen', kreislauf: 'kreislauf' };
-    return `${kopf('Aus deinen Notizen', { w: 1, zu: ['#heute', 'Heute'], k: 'k4', s: 'notizen', u: 'Diese drei hast du in den Folien mit „Prüfungsfrage“ markiert.' })}<div class="innen k4">
-      ${F.offen.filter(o => o.stern).map(o => `<h2 class="gross">${txt(o.q)}</h2><div class="karte block"><figure>${bild(B[o.k])}</figure><div class="notiz"><ul class="punkte">${o.p.map(x => `<li>${txt(x)}</li>`).join('')}</ul><div class="fragzeile"><a class="text" href="#erklaeren-${o.k}">${SYM.ueben}Selbst erklären</a>${fragLink('o-' + o.k, 1)}</div></div></div>`).join('')}
+    return `${kopf('Aus deinen Notizen', { w: 1, zu: ['#heute', 'Heute'], u: 'Diese drei hast du in den Folien mit „Prüfungsfrage“ markiert.' })}<div class="innen k4">
+      ${F.offen.filter(o => o.stern).map(o => `<h2 class="gross">${txt(o.q)}</h2><div class="karte block"><figure>${bild(B[o.k])}</figure><div class="notiz"><ul class="punkte">${o.p.map(x => `<li>${txt(x)}</li>`).join('')}</ul><div class="fragzeile"><a class="text" href="#erklaeren-${o.k}">Selbst erklären${SYM.vor}</a>${fragLink('o-' + o.k, 1)}</div></div></div>`).join('')}
       <div class="knoepfe mitte">${da('no', 0) ? '<a class="knopf leer" href="#heute">Zurück zu Heute</a>' : '<button class="knopf" data-tu="gelesen">Gelesen, abhaken</button>'}</div></div>`;
   },
 
   rechnen(id) {
     const r = id && rechnung(id);
     if (!r) {
-      const l = k => `<ul class="liste karte">${F.rechnen.filter(x => !!x.kurz === k).map(x => eintrag('#rechnen-' + x.id, 't' + x.t, kap(x.t), txt(x.name), '', da('re', x.id) ? 'gelöst' : '', da('re', x.id))).join('')}</ul>`;
-      return `${kopf('Rechnen', { w: 1, zu: ['#ueben', 'Üben'], k: 'k2', s: 'rechnen', u: 'Mit Lösungsweg Schritt für Schritt und immer neuen Zahlen.' })}<div class="innen spalten"><div><h2>Beispiele aus der Vorlesung</h2>${l(false)}</div><div><h2>Kurz gerechnet</h2>${l(true)}</div></div>`;
+      const l = k => `<ul class="liste karte">${F.rechnen.filter(x => !!x.kurz === k).map(x => eintrag('#rechnen-' + x.id, berg(x.t, da('re', x.id) ? 1 : 0), kap(x.t), txt(x.name), '', da('re', x.id) ? 'gelöst' : '', da('re', x.id))).join('')}</ul>`;
+      return `${kopf('Rechnen', { w: 1, zu: ['#ueben', 'Üben'], u: 'Mit Lösungsweg Schritt für Schritt und immer neuen Zahlen.' })}<div class="innen spalten"><div><h2>Beispiele aus der Vorlesung</h2>${l(false)}</div><div><h2>Kurz gerechnet</h2>${l(true)}</div></div>`;
     }
     const x = R[id] ??= { v: r.start, e: {}, n: 0, p: 0 }, l = r.loes(x.v), wege = r.wege(x.v, l);
     const alleGut = x.p && r.felder.every(f => stimmt(x.e[f[0]], l[f[0]], f[4]));
-    return `${kopf(weich(r.name), { w: 1, zu: ['#rechnen', 'Rechnen'], r: r.kurz ? '' : 'Vorlesung', k: kap(r.t), s: 't' + r.t })}<div class="innen rechnung ${kap(r.t)}"><div>
+    return `${kopf(weich(r.name), { w: 1, zu: ['#rechnen', 'Rechnen'], r: r.kurz ? '' : 'Vorlesung', b: kammberg(r.t - 1, hoehe(r.t), da('re', id) ? 1 : 0) })}<div class="innen rechnung ${kap(r.t)}"><div>
       ${r.bild ? `<figure class="karte">${bild(r.bild, x.v)}</figure>` : ''}<div class="karte angabe">${r.angabe(x.v).map(a => `<p>${txt(a)}</p>`).join('')}</div></div>
       <div><form data-form="rechnen"><div class="karte eingabe">${r.felder.map(([k, n, e, d, tol]) => { const g = x.p && x.e[k] ? stimmt(x.e[k], l[k], tol) : null; return `<label class="feld"><span>${weich(n)}${g === null ? '' : `<br><em class="${g ? 'gut' : 'weg'}">${g ? 'stimmt' : 'stimmt noch nicht'}</em>`}</span><input class="zahl" id="e-${k}" name="${k}" inputmode="decimal" autocomplete="off" value="${esc(x.e[k] || '')}"><i>${txt(e)}</i></label>`; }).join('')}</div>
       ${alleGut ? `<p class="rueck" role="status"><b>Alles richtig.</b></p>` : ''}<div class="knoepfe"><button class="knopf">Prüfen</button></div></form>
@@ -220,11 +227,11 @@ const SEITE = {
   erklaeren(k) {
     const o = k && F.offen.find(x => x.k === k);
     if (!o) {
-      const gruppe = (name, c, a, auf) => `<details class="karte ${c}"${auf ? ' open' : ''}><summary>${name}<span class="st">${a.filter(x => da('of', x.k)).length} von ${a.length}</span></summary><ul class="liste">${a.map(x => { const e = S.of[x.k], gut = e && e.p >= e.m * .8; return eintrag('#erklaeren-' + x.k, 't' + x.t, kap(x.t), txt(x.q), '', e ? `${String(e.p).replace('.', ',')} von ${e.m}` : '', gut); }).join('')}</ul></details>`;
-      return `${kopf('Erklären', { w: 1, zu: ['#ueben', 'Üben'], k: 'k4', s: 'erklaeren', u: 'Schreib oder sprich die Antwort in eigenen Worten. Dann siehst du, was gefehlt hat.' })}<div class="innen gruppen">
+      const gruppe = (name, c, a, auf) => `<details class="karte ${c}"${auf ? ' open' : ''}><summary>${name}<span class="st">${a.filter(x => da('of', x.k)).length} von ${a.length}</span></summary><ul class="liste">${a.map(x => { const e = S.of[x.k], gut = e && e.p >= e.m * .8; return eintrag('#erklaeren-' + x.k, berg(x.t, e ? e.p / e.m : 0), kap(x.t), txt(x.q), '', e ? `${String(e.p).replace('.', ',')} von ${e.m}` : '', gut); }).join('')}</ul></details>`;
+      return `${kopf('Erklären', { w: 1, zu: ['#ueben', 'Üben'], u: 'Schreib oder sprich die Antwort in eigenen Worten. Dann siehst du, was gefehlt hat.' })}<div class="innen gruppen">
         ${gruppe('Aus deinen Notizen', 'k4', F.offen.filter(x => x.stern), 1)}${F.kapitel.filter(c => c.t.length).map((c, i) => gruppe(c.name, 'k' + (i + 1), F.offen.filter(x => !x.stern && c.t.includes(x.t)))).join('')}</div>`;
     }
-    return `${kopf(txt(o.q), { zu: ['#erklaeren', 'Erklären'], r: txt(o.s), k: kap(o.t) })}<div class="innen schmal">
+    return `${kopf(txt(o.q), { zu: ['#erklaeren', 'Erklären'], r: txt(o.s) })}<div class="innen schmal">
       <textarea id="antwort" aria-label="Deine Antwort" placeholder="In eigenen Worten. Stichworte reichen.">${esc(E[k]?.text || '')}</textarea>
       <div class="fragzeile"><div id="foto" hidden><input type="file" id="datei" accept="image/*" hidden><button class="text" data-tu="foto">Foto dazu</button></div>${fragLink('o-' + k, E[k]?.html)}</div>
       <div class="knoepfe" id="pruefknoepfe"><button class="knopf" data-tu="pruefen" id="pruefen" hidden>Von Claude prüfen lassen</button><button class="knopf leer" data-tu="vergleichen">Selbst vergleichen</button></div>
@@ -233,9 +240,9 @@ const SEITE = {
 
   probe(n) {
     const p = F.proben[n - 1];
-    if (!p) return `${kopf('Probeprüfung', { zu: ['#ueben', 'Üben'], s: 'probe', u: 'Sieben offene Fragen und ein Rechenbeispiel, 60 Minuten. Der echte Aufbau ist nicht bekannt, das hier ist eine Annahme.' })}<div class="innen schmal"><ul class="liste karte" style="margin-top:22px">${F.proben.map((x, i) => { const e = S.pr[i]; return eintrag('#probe-' + (i + 1), 'probe', 'k1', x.name, '', da('pr', i) && e.m ? `${e.p} von ${e.m} Punkten` : ''); }).join('')}</ul></div>`;
+    if (!p) return `${kopf('Probeprüfung', { zu: ['#ueben', 'Üben'], u: 'Sieben offene Fragen und ein Rechenbeispiel, 60 Minuten. Der echte Aufbau ist nicht bekannt, das hier ist eine Annahme.' })}<div class="innen schmal"><ul class="liste karte" style="margin-top:12px">${F.proben.map((x, i) => { const e = S.pr[i]; return eintrag('#probe-' + (i + 1), zeichen('probe'), '', x.name, '', da('pr', i) && e.m ? `${e.p} von ${e.m} Punkten` : ''); }).join('')}</ul></div>`;
     const offen = p.offen.map(k => F.offen.find(o => o.k === k)), r = rechnung(p.rechnen), l = r.loes(p.zahlen), max = offen.reduce((s, o) => s + o.p.length, 0) + r.felder.length * 2, rname = txt(r.name.replace(/^[\d.]+ /, ''));
-    if (!Probe || Probe.n !== n) return `${kopf(p.name, { zu: ['#probe', 'Probeprüfungen'], s: 'probe' })}<div class="innen schmal">
+    if (!Probe || Probe.n !== n) return `${kopf(p.name, { zu: ['#probe', 'Probeprüfungen'] })}<div class="innen schmal">
       <div class="karte angabe"><p>Leg dir Papier, Stift und Taschenrechner her. Du hast ${p.min} Minuten für ${max} Punkte. Nachher vergleichst du deine Antworten Punkt für Punkt.</p></div><div class="knoepfe"><button class="knopf" data-tu="probestart" data-n="${n}">Start</button></div></div>`;
     if (!Probe.ende) return `<div class="stoppuhr"><div class="innen schmal"><b id="rest"></b><span>${max} Punkte</span></div></div><div class="innen schmal">
       <ol class="karte probe">${offen.map(o => `<li><b>${txt(o.q)}</b><small>${o.p.length} Punkte</small></li>`).join('')}
@@ -265,8 +272,8 @@ function neueRunde(was, karten) {
 }
 function runde() {
   const L = Lauf, zu = r => ({ zu: [L.zurueck, 'Beenden'], r });
-  if (!L.karten.length) return `${kopf('Nichts fällig', { ...zu(''), s: 'nochmal' })}<div class="innen schmal"><div class="karte angabe"><p>Beantwortete Fragen kommen nach 1, 2, 4, 8 und 14 Tagen wieder. Was du falsch hattest, kommt am nächsten Tag.</p></div><div class="knoepfe"><a class="knopf" href="#fragen-mix">Gemischte Fragen</a></div></div>`;
-  if (L.i >= L.karten.length) return `${kopf(`${String(L.gut).replace('.', ',')} von ${L.karten.length} richtig`, { ...zu(''), k: L.fehler.length ? 'k1' : 'k5', s: 'haken', u: L.fehler.length ? '' : 'Kein Fehler. Die Fragen kommen in ein paar Tagen wieder.' })}<div class="innen schmal">
+  if (!L.karten.length) return `${kopf('Nichts fällig', zu(''))}<div class="innen schmal"><div class="karte angabe"><p>Beantwortete Fragen kommen nach 1, 2, 4, 8 und 14 Tagen wieder. Was du falsch hattest, kommt am nächsten Tag.</p></div><div class="knoepfe"><a class="knopf" href="#fragen-mix">Gemischte Fragen</a></div></div>`;
+  if (L.i >= L.karten.length) return `${kopf(`${String(L.gut).replace('.', ',')} von ${L.karten.length} richtig`, { ...zu(''), b: kammberg(0, 1, L.gut / L.karten.length), u: L.fehler.length ? '' : 'Kein Fehler. Die Fragen kommen in ein paar Tagen wieder.' })}<div class="innen schmal">
     ${L.fehler.length ? `<h2>Das kommt morgen wieder</h2><div class="karte punkte2">${L.fehler.map(k => { const c = KARTEN[k]; return `<section class="punkt"><p class="mu">${txt(c.q)}</p>${c.art === 'wahl' ? `<p><b>${txt(c.a[0])}</b></p>` : `<ul class="punkte">${c.a.map(x => `<li>${txt(x)}</li>`).join('')}</ul>`}</section>`; }).join('')}</div>` : ''}
     <div class="knoepfe"><a class="knopf" href="#heute">Fertig</a>${L.fehler.length ? '<button class="knopf leer" data-tu="fehlernochmal">Fehler gleich nochmal</button>' : ''}</div></div>`;
   const k = L.karten[L.i], c = KARTEN[k], quelle = `<p class="quelle"><small>${txt(c.s)}</small>${fragLink(k, 1)}</p>`, weiter = '<div class="fertig"><button class="knopf" data-tu="weiter">Weiter</button></div>';
@@ -285,8 +292,8 @@ function runde() {
     inhalt = L.a === null ? '<p class="mu anweisung">Offene Frage. Sag die Antwort laut oder schreib Stichworte auf.</p><div class="knoepfe"><button class="knopf" data-tu="aufdecken">Antwort zeigen</button></div>'
       : `<p class="mu anweisung">Hak an, was du hattest.</p>${hakenliste(c.a, n => `data-n="${n}"`)}${quelle}${weiter}`;
   }
-  return `<header class="band k1"><div class="innen schmal"><div class="oben"><a href="${L.zurueck}">${SYM.zurueck}Beenden</a><span>${L.i + 1} von ${L.karten.length}</span></div><div class="balken"><i style="width:${L.i / L.karten.length * 100}%"></i></div>
-    <p class="thema">${SYM['t' + c.t]}<span>${txt(thema(c.t).titel)}</span>${L.a === null ? fragLink(k, 0) : ''}</p><h1 class="frage">${txt(c.q)}</h1></div></header><div class="innen schmal">${inhalt}</div>`;
+  return `<header class="himmel"><div class="innen schmal"><div class="oben"><a href="${L.zurueck}">${SYM.zurueck}Beenden</a><span>${L.i + 1} von ${L.karten.length}</span></div>
+    <p class="thema"><span>${txt(thema(c.t).titel)}</span>${L.a === null ? fragLink(k, 0) : ''}</p><h1 class="frage">${txt(c.q)}</h1></div>${rundenkamm(L.i / L.karten.length)}</header><div class="innen schmal">${inhalt}</div>`;
 }
 function verbuche(gut) { const L = Lauf, k = L.karten[L.i]; werte(k, gut); L.gut += gut; if (gut < .5) L.fehler.push(k); }
 
@@ -443,7 +450,7 @@ function malFenster() {
 const zumLetzten = () => { const d = [...verlauf.querySelectorAll('.du')].at(-1); if (d) verlauf.scrollTop = d.offsetTop - verlauf.offsetTop; };
 function oeffne(k, nach) {
   fenster = { k, nach }; $('#fragetext').value = Q[k]?.entwurf || '';
-  malFenster(); if (!blatt.open) blatt.showModal();
+  malFenster(); if (!blatt.open) { blatt.showModal(); melde({ blatt: true }); }
   zumLetzten();
 }
 async function frage(k, nach, text, kurz) {          // kurz: Anzeige im Verlauf, wenn die Frage vom Knopf kommt
@@ -472,7 +479,7 @@ async function frage(k, nach, text, kurz) {          // kurz: Anzeige im Verlauf
   if (hier()) { malFenster(); if (folgt) zumLetzten(); }
   malLinks();
 }
-blatt.addEventListener('close', () => { fenster = null; malLinks(); });
+blatt.addEventListener('close', () => { fenster = null; malLinks(); melde({ blatt: false }); });
 blatt.addEventListener('click', e => { if (e.target === blatt) blatt.close(); });   // Tipp neben das Fenster
 blatt.addEventListener('input', e => { (Q[fenster.k] ??= {}).entwurf = e.target.value; });
 for (const w of ['pointerdown', 'wheel']) verlauf.addEventListener(w, () => { folgt = false; }, { passive: true });
@@ -572,7 +579,7 @@ const TU = {
     for (const k of F0.offen) { const o = F.offen.find(x => x.k === k), g = haupt.querySelectorAll(`[data-p^="${k}."]:checked`).length; werte('o-' + k, g >= o.p.length * .75 ? 1 : g >= o.p.length * .45 ? .5 : 0); if (g < o.p.length * .6) schwach.push(o.t); }
     for (const t of schwach) for (const k of kartenVon(t)) if (KARTEN[k].art !== 'offen') S.f[k] = { b: 0, ...(S.f[k] || {}), d: heute(), t: Date.now() };
     merke('pr', n - 1, { p, m, weg: 0 }); Probe = null; merkeProbe();
-    haupt.innerHTML = `${kopf(`${p} von ${m} Punkten`, { zu: ['#probe', 'Probeprüfungen'], r: `${Math.round(p / m * 100)} %`, s: 'probe', u: schwach.length ? '' : 'Kein Thema unter 60 %.' })}<div class="innen schmal">${schwach.length ? `<h2>Das schaust du dir nochmal an</h2><ul class="liste karte">${[...new Set(schwach)].map(t => eintrag('#thema-' + t, 't' + t, kap(t), txt(thema(t).titel))).join('')}</ul><p class="mu fuss">Die Fragen dazu stehen ab jetzt unter Wiederholen.</p>` : ''}<div class="knoepfe"><a class="knopf" href="#heute">Fertig</a></div></div>`;
+    haupt.innerHTML = `${kopf(`${p} von ${m} Punkten`, { zu: ['#probe', 'Probeprüfungen'], r: `${Math.round(p / m * 100)} %`, b: kammberg(3, 1, p / m), u: schwach.length ? '' : 'Kein Thema unter 60 %.' })}<div class="innen schmal">${schwach.length ? `<h2>Das schaust du dir nochmal an</h2><ul class="liste karte">${[...new Set(schwach)].map(t => eintrag('#thema-' + t, berg(t), kap(t), txt(thema(t).titel))).join('')}</ul><p class="mu fuss">Die Fragen dazu stehen ab jetzt unter Wiederholen.</p>` : ''}<div class="knoepfe"><a class="knopf" href="#heute">Fertig</a></div></div>`;
     scrollTo(0, 0);
   },
 };
@@ -604,14 +611,26 @@ document.addEventListener('keydown', e => {   // am PC: Enter schickt die Frage 
 
 // ---------- Anzeigen ----------
 document.querySelectorAll('#leiste a').forEach(a => a.insertAdjacentHTML('afterbegin', SYM[a.hash.slice(1)]));
+const stelle = {};                           // wo der rote Punkt zuletzt stand, je Weg (WEGE in symbole.js)
+function wandere() {
+  for (const p of haupt.querySelectorAll('[data-weg]')) {
+    const w = p.dataset.weg, von = stelle[w], bis = stelle[w] = +p.dataset.bis;
+    if (von == null || von === bis || (w === 'runde' && von > bis) || sanft === 'auto') continue;   // eine neue Runde fängt einfach vorne an
+    p.animate(WEGE[w].strecke(von, bis), { duration: w === 'runde' ? 450 : 1100, easing: 'cubic-bezier(.4,0,.3,1)' });
+  }
+}
+// Im Planer sitzen die Tabs oben in dessen Himmel. Er hört auf dieses Ereignis an seinem Rahmen (app.js, LernBereich):
+// tab = welcher dran ist, runde = es läuft eine Fragerunde, blatt = das Fenster "Claude fragen" ist offen
+const lage = { tab: 0, runde: false, blatt: false };
+function melde(neu) { Object.assign(lage, neu); try { frameElement?.dispatchEvent(new parent.CustomEvent('trainer', { detail: { ...lage } })); } catch { /* läuft allein */ } }
 let erste = true;                            // beim Öffnen den Fokus nicht verschieben, erst beim Blättern
 function zeig(bleib) {
   const [n, arg] = seite(), y = scrollY;
   if (n !== 'fragen') Lauf = null;
   haupt.classList.remove('verdeckt');
   haupt.innerHTML = SEITE[n](n === 'probe' ? +arg : arg);
-  document.body.classList.toggle('runde', n === 'fragen' || (n === 'probe' && !!Probe && Probe.n === +arg));
-  const tab = { heute: 0, notizen: 0, themen: 1, thema: 1 }[n] ?? 2;
+  const tab = { heute: 0, notizen: 0, themen: 1, thema: 1 }[n] ?? 2, rundeAn = n === 'fragen' || (n === 'probe' && !!Probe && Probe.n === +arg);
+  document.body.classList.toggle('runde', rundeAn); melde({ tab, runde: rundeAn }); wandere();
   document.querySelectorAll('#leiste a').forEach((a, i) => i === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (!bleib) for (const q of Object.values(Q)) delete q.ab;
   if (!bleib && blatt.open) blatt.close();

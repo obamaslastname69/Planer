@@ -10,7 +10,7 @@ window.Z = (() => {
   const kr = (x, y, r, c = '') => `<circle class="s ${c}" cx="${x}" cy="${y}" r="${r}"/>`;
   // Beschriftung. o: a = Ausrichtung, b = fett, f = fix (wird nicht verdeckt), c = Farbklasse, g = Größe
   const T = (x, y, s, o = {}) => {
-    const a = o.a || 'start', z = (Array.isArray(s) ? s : [s]).map(String), g = o.g || 12.5;
+    const a = o.a || 'start', z = (Array.isArray(s) ? s : [s]).map(String), g = o.g || 12;
     const w = Math.max(...z.map(t => t.length)) * g * .52 + 10, h = z.length * 15 + 4;
     const l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w + 5 : x - 5;
     return `<g class="l ${o.c || ''}"${o.f ? '' : ' data-l'}><rect x="${l.toFixed(1)}" y="${y - 12.5}" width="${w.toFixed(1)}" height="${h}" rx="5"/>` +

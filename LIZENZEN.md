@@ -51,9 +51,7 @@ Overpass von The Overpass Project Authors, liegt als
 <https://github.com/RedHatOfficial/Overpass>
 
 Der Lizenztext steht daneben in `schrift/OFL.txt` und muss dort bleiben.
-
-Der Prüfungstrainer lädt zusätzlich Manrope und Source Sans 3 von Google
-Fonts, ebenfalls **SIL Open Font License 1.1**.
+Der Prüfungstrainer benutzt dieselbe Datei.
 
 ## React
 

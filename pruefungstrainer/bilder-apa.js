@@ -193,7 +193,7 @@ window.BILD = window.BILD || {};
     P('M80 172V28M280 172V28'), P('M66 28H294', '', 'stroke-width="5"'), P('M80 92H280', '', 'stroke-width="3"'), Q('M80 152H280V169H80Z', 'fi'),
     P('M180 32V88', 'n a'), P('M180 88V32', 'n a'), P('M180 96V150', 'n a'), P('M180 150V96', 'n a'), T(188, 64, 'max. 500 mm'), T(188, 126, 'max. 500 mm'),
     P('M320 172V28M314 172H326M314 28H326', 'n'), T(354, 96, ['min.', '1.100', 'mm'], { a: 'end', b: 1 }),
-    P('M44 152V172M38 152H50M38 172H50', 'n'), T(34, 156, ['min.', '100 mm'], { a: 'end', g: 11 }),
+    P('M44 152V172M38 152H50M38 172H50', 'n'), T(34, 150, ['min.', '100', 'mm'], { a: 'end', g: 11 }),
     T(180, 18, 'Handlauf', { a: 'middle', b: 1 }), T(92, 86, 'Knieleiste'), T(180, 200, 'Fußleiste, Spalt max. 10 mm', { a: 'middle' }));
 
   const mensch = (x, y, c = '') => kr(x, y, 6, c) + P(`M${x} ${y + 6}V${y + 26}M${x - 9} ${y + 13}L${x} ${y + 10}L${x + 9} ${y + 13}M${x} ${y + 26}L${x - 7} ${y + 42}M${x} ${y + 26}L${x + 7} ${y + 42}`, c);
