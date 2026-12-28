@@ -601,7 +601,7 @@ function datumLang(schluessel) {
     const d = new Date(teile[0], teile[1] - 1, teile[2]);
     return `${WOCHENTAGE_LANG[d.getDay()]}, ${teile[2]}. ${MONATE_LANG[teile[1] - 1]} ${teile[0]}`;
 }
-const APP_VERSION = "2026-12-27 · Lernbereich";
+const APP_VERSION = "2026-12-28 · Erinnerungen";
 const STORE_KEY = "planner:v1";
 const TIMER_KEY = "planer:timer";
 const FOCUS_MIN = 25;
@@ -623,13 +623,20 @@ function tonFreischalten() {
     }
     catch (e) { /* kein Ton möglich - dann bleibt es eben still */ }
 }
-/* ── Erinnerungen bei geschlossener App ─────────────────────
-   Ein eigener kleiner Dienst weckt die App. Er bekommt nur Zeitpunkte,
-   keine Titel — was ansteht, legt die App hier im Gerät ab, damit der
-   Service Worker es beim Aufwachen selbst lesen kann. */
+/* ── Erinnerungen ───────────────────────────────────────────
+   Drei Wege führen zum Klingeln, und welcher gilt, entscheidet das Gerät:
+
+   1. In der eigenen Android-App stellt Android den Wecker (weckerNativ).
+   2. Im Browser weckt ein eigener kleiner Dienst (push-worker/). Er
+      bekommt nur Zeitpunkte, keine Titel — was ansteht, liegt im Gerät.
+   3. Ist die App offen, klingelt sie selbst, auch ohne Dienst.
+
+   Was alle gemeinsam haben, steht in hinweise.js: der Speicher, der Text
+   auf dem Hinweis und die Regel, dass jeder genau einmal kommt. */
 const PUSH_DIENST = (typeof window !== "undefined" && window.PLANER_PUSH_URL) || "";
 const PUSH_KEY = (typeof window !== "undefined" && window.PLANER_PUSH_KEY) || "";
 const pushMoeglich = () => !!(PUSH_DIENST && PUSH_KEY && "serviceWorker" in navigator && "PushManager" in window);
+const dienstAngaben = () => ({ adresse: PUSH_DIENST, schluessel: PUSH_KEY });
 /* ── Erinnerungen in der eigenen App ────────────────────────
    Eine WebView kennt weder Push noch die Notification-Schnittstelle des
    Browsers. Die App bringt deshalb einen eigenen Wecker mit und stellt
@@ -654,133 +661,216 @@ const weckerErlaubt = () => {
         return false;
     }
 };
-function b64urlZuBytes(s) {
-    const roh = atob(String(s).replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
-    return Uint8Array.from(roh, (c) => c.charCodeAt(0));
-}
-function hinweisSpeicher() {
-    return new Promise((fertig, schief) => {
-        const a = indexedDB.open("planer-hinweise", 1);
-        a.onupgradeneeded = () => {
-            if (!a.result.objectStoreNames.contains("termine"))
-                a.result.createObjectStore("termine", { keyPath: "id" });
-        };
-        a.onsuccess = () => fertig(a.result);
-        a.onerror = () => schief(a.error);
-    });
-}
-/* Die Termine, die der Service Worker beim Aufwachen braucht */
-async function hinweiseAblegen(liste) {
-    const db = await hinweisSpeicher();
-    await new Promise((fertig) => {
-        const t = db.transaction("termine", "readwrite");
-        const laden = t.objectStore("termine");
-        laden.clear();
-        for (const e of liste)
-            laden.put(e);
-        t.oncomplete = t.onerror = () => fertig();
-    });
-}
-async function pushAnmelden() {
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-        sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: b64urlZuBytes(PUSH_KEY),
-        });
-    }
-    return sub;
-}
-/* Weckzeiten zum Dienst schicken. Titel bleiben ausdrücklich hier. */
-async function pushZeitenMelden(weckzeiten) {
-    if (!pushMoeglich())
-        return { ok: false, grund: "nicht eingerichtet" };
-    const sub = await pushAnmelden();
-    const antwort = await fetch(PUSH_DIENST.replace(/\/$/, "") + "/anmelden", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ subscription: sub.toJSON ? sub.toJSON() : sub, weckzeiten: weckzeiten }),
-    });
-    if (!antwort.ok)
-        throw new Error("Dienst antwortet mit " + antwort.status);
-    /* Der Dienst hat schon einfachen Text statt JSON geschickt. Ohne
-       diese Klammer stand dann die rohe englische Fehlermeldung des
-       Browsers mitten in der App: "Unexpected token 'P' ... is not
-       valid JSON". Das versteht niemand. */
+/* Führt aus der App hinaus in den Browser - nur der kann laden */
+const APP_LADEN = "https://github.com/obamaslastname69/planer/raw/main/app.apk";
+/* Ab Fassung 2 kann die App mehr: Knöpfe am Hinweis, eine echte Probe und
+   Auskunft darüber, was sie bremst. Ältere bekommen dasselbe wie bisher. */
+const weckerNeu = () => {
+    const w = weckerNativ();
+    return w && typeof w.zustand === "function" ? w : null;
+};
+function weckerZustand() {
     try {
-        return await antwort.json();
+        return JSON.parse(weckerNeu().zustand());
     }
     catch (e) {
-        throw new Error("Der Erinnerungsdienst hat unverständlich geantwortet");
-    }
-}
-async function pushAbmelden() {
-    try {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        if (!sub)
-            return;
-        await fetch(PUSH_DIENST.replace(/\/$/, "") + "/abmelden", {
-            method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ endpoint: sub.endpoint }),
-        }).catch(() => { });
-        await sub.unsubscribe();
-    }
-    catch (e) { }
-}
-/* Eine Nachricht über den Dienst anfordern. Prüft die ganze Kette: ob dieses
-   Gerät angemeldet ist, ob der Schlüssel stimmt und ob die Zustellung klappt.
-   "Hinweis ausprobieren" daneben zeigt nur lokal etwas an und berührt den
-   Dienst gar nicht - deshalb braucht es beides. */
-async function pushDienstTesten() {
-    if (!pushMoeglich())
-        return { ok: false, grund: "Kein Push-Dienst hinterlegt" };
-    /* serviceWorker.ready löst nie auf, wenn der Hintergrunddienst nicht
-       startet - ohne Frist drehte sich der Knopf dann ewig und sagte nichts. */
-    const reg = await Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise((_, ab) => setTimeout(() => ab(new Error("Zeit abgelaufen")), 5000)),
-    ]).catch(() => null);
-    if (!reg)
-        return { ok: false, grund: "Der Hintergrunddienst der App ist nicht bereit — App einmal ganz schließen und neu öffnen" };
-    const sub = await reg.pushManager.getSubscription().catch(() => null);
-    if (!sub)
-        return { ok: false, grund: "Dieses Gerät ist nicht angemeldet — Erinnerungen aus- und wieder einschalten" };
-    let antwort;
-    try {
-        antwort = await fetch(PUSH_DIENST.replace(/\/$/, "") + "/test", {
-            method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ endpoint: sub.endpoint }),
-        });
-    }
-    catch (e) {
-        return { ok: false, grund: "Dienst nicht erreichbar" };
-    }
-    let daten = null;
-    try {
-        daten = await antwort.json();
-    }
-    catch (e) { }
-    if (antwort.status === 404)
-        return { ok: false, grund: "Beim Dienst nicht angemeldet — Erinnerungen aus- und wieder einschalten" };
-    if (!antwort.ok || (daten && daten.ok === false))
-        return { ok: false, grund: (daten && daten.grund) || ("Dienst antwortet mit " + antwort.status) };
-    return { ok: true };
-}
-/* Auskunft des Dienstes holen - sagt vor allem, ob der Cron-Auslöser läuft */
-async function pushDienstStatus() {
-    if (!PUSH_DIENST)
         return null;
+    }
+}
+/* An oder aus gilt für dieses Gerät. Früher stand es im abgeglichenen
+   Stand: Wer am Tablet ausschaltete, hatte auch am Handy keine Erinnerung
+   mehr. Ist hier noch nichts gewählt, zählt weiter der alte Wert. */
+const ERINNERN_KEY = "planer:erinnern";
+function erinnernGemerkt() {
     try {
-        const a = await fetch(PUSH_DIENST.replace(/\/$/, "") + "/status");
-        if (!a.ok)
-            return null;
+        return localStorage.getItem(ERINNERN_KEY) || "";
+    }
+    catch (e) {
+        return "";
+    }
+}
+/* Der Hintergrunddienst der App. serviceWorker.ready löst nie auf, wenn er
+   nicht startet — ohne Frist hinge alles Weitere dann ewig. */
+function hintergrundDienst() {
+    if (!("serviceWorker" in navigator))
+        return Promise.resolve(null);
+    return Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((fertig) => setTimeout(() => fertig(null), 8000)),
+    ]).catch(() => null);
+}
+const dienstPfad = (pfad) => PUSH_DIENST.replace(/\/$/, "") + pfad;
+/* Was der Dienst oder der Browser als Grund nennt, verständlich gesagt */
+const DIENST_ALT = "Der Push-Dienst ist noch die alte Fassung und verstummt jeden Tag am späten Nachmittag. "
+    + "Dagegen hilft nur, in Cloudflare einmal den neuen Code einzuspielen, siehe push-worker/ANLEITUNG.md.";
+function dienstGrund(grund) {
+    const g = String(grund || "");
+    if (g === "speicher_voll" || g === "speicher_voll_alt") {
+        /* Cloudflare zählt den Tag nach Weltzeit */
+        const d = new Date();
+        return "Der Push-Dienst hat sein Tageslimit verbraucht und macht erst um "
+            + Hinweise.uhr(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)) + " weiter."
+            + (g === "speicher_voll" ? "" : " Das passiert jeden Tag, bis in Cloudflare der neue Code eingespielt ist, "
+                + "siehe push-worker/ANLEITUNG.md.");
+    }
+    if (g === "nicht_bereit")
+        return "Der Hintergrunddienst der App ist nicht bereit. Einmal ganz schließen und neu öffnen.";
+    if (g === "abgelaufen")
+        return "Die Anmeldung dieses Geräts war abgelaufen. Nochmal ausprobieren, dann ist sie frisch.";
+    if (/nicht angemeldet/.test(g))
+        return "Der Push-Dienst kennt dieses Gerät noch nicht. In einer Minute nochmal ausprobieren.";
+    if (/permission|denied/i.test(g))
+        return "Der Browser lässt die Anmeldung für Hinweise nicht zu.";
+    if (/push service|registration failed/i.test(g))
+        return "Der Browser erreicht den Push-Dienst seines Herstellers nicht.";
+    if (!g || NETZ_WEG.test(g))
+        return "Der Push-Dienst ist nicht erreichbar.";
+    if (g === "fehler" || g.indexOf("http ") === 0)
+        return "Der Push-Dienst hatte gerade einen Aussetzer" + (g === "fehler" ? "." : " (" + g.slice(5) + ").");
+    return "Der Push-Dienst meldet: " + g + ".";
+}
+/* So sagen Chrome, Firefox und Safari, dass keine Antwort kam */
+const NETZ_WEG = /failed to fetch|networkerror|load failed/i;
+/* Keine Antwort kann zweierlei heißen: kein Netz — oder der Dienst ist da
+   und darf für heute nichts mehr speichern. Die alte Fassung zeigt dann eine
+   Fehlerseite, die der Browser nicht herausgibt. Ihre Startseite kommt ohne
+   Speicher aus: Antwortet die, liegt es am Limit. */
+async function dienstWarum(e) {
+    const g = String((e && e.message) || "");
+    if (NETZ_WEG.test(g))
+        try {
+            if ((await fetch(dienstPfad("/"))).ok)
+                return dienstGrund("speicher_voll_alt");
+        }
+        catch (e) { }
+    return dienstGrund(g);
+}
+/* Die Liste dorthin bringen, wo geklingelt wird. Zurück kommt, was
+   gestellt ist und ob dabei etwas im Weg war. */
+let weckerZuletzt = "";
+async function hinweiseStellen(liste) {
+    let jetzt = Date.now();
+    const w = weckerNativ();
+    if (w) {
+        const neu = weckerNeu();
+        let was = liste;
+        if (!neu) {
+            /* Eine ältere App klingelt zum Fokus-Ende auch dann, wenn sie
+               offen ist — und das tut der Timer dort schon selbst. */
+            const kommend = () => Hinweise.kommende(liste, jetzt).filter((e) => e.art !== "fokus");
+            was = kommend();
+            /* Neu stellen heißt für sie: erst alles absagen, dann nur
+               annehmen, was noch mindestens fünf Sekunden hin ist. Steht
+               gerade etwas unmittelbar bevor, erst das klingeln lassen. */
+            if (was.length && was[0].weckzeit - jetzt < 8000) {
+                await new Promise((weiter) => setTimeout(weiter, was[0].weckzeit - jetzt + 2000));
+                jetzt = Date.now();
+                was = kommend();
+            }
+            /* Den Text rechnet sie nicht selbst aus */
+            was = was.map((e) => ({ ...e, text: Hinweise.text(e, e.weckzeit) }));
+        }
+        const json = JSON.stringify(was);
+        if (json !== weckerZuletzt) {
+            const gestellt = w.stellen(json);
+            weckerZuletzt = json;
+            protokoll("Wecker gestellt", { anzahl: gestellt });
+        }
+        /* Die neue App führt ihre Liste selbst weiter: Dort steht auch, was
+           am Hinweis auf später verschoben wurde. */
+        return { kommend: Hinweise.kommende(neu ? JSON.parse(neu.liste()) : was, jetzt), fehler: "" };
+    }
+    const stand = await Hinweise.ablegen(liste, jetzt);
+    let fehler = "";
+    if (pushMoeglich()) {
+        try {
+            const reg = await hintergrundDienst();
+            if (!reg)
+                throw new Error("nicht_bereit");
+            const antwort = await Hinweise.dienstMelden(reg, dienstAngaben());
+            if (!(antwort.fassung >= 2))
+                fehler = DIENST_ALT;
+        }
+        catch (e) {
+            fehler = await dienstWarum(e) + " Neue Termine werden nachgemeldet, sobald es wieder geht.";
+        }
+    }
+    return { kommend: Hinweise.kommende(stand, jetzt), fehler: fehler, nochmal: !!fehler && fehler !== DIENST_ALT };
+}
+/* Ausschalten heißt aus: Was schon gestellt war, wird abgesagt, und der
+   Dienst vergisst dieses Gerät. */
+async function hinweiseAbstellen() {
+    const w = weckerNativ();
+    if (w) {
+        weckerZuletzt = "";
+        w.stellen("[]");
+        return;
+    }
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    await Hinweise.abmelden(reg, dienstAngaben());
+}
+/* Auskunft des Dienstes holen */
+async function pushDienstStatus() {
+    try {
+        const a = await fetch(dienstPfad("/status"));
         return await a.json();
     }
     catch (e) {
         return null;
     }
+}
+/* Die ganze Kette durchgehen und jeden Schritt melden: Anmeldung, Dienst,
+   Zustellung. Am Ende steht, ob wirklich etwas angekommen ist — "müsste
+   gehen" hilft niemandem, der auf seine Erinnerung wartet. */
+async function dienstProbe(schritt) {
+    const reg = await hintergrundDienst();
+    if (!reg)
+        return schritt(false, dienstGrund("nicht_bereit"));
+    try {
+        await Hinweise.dienstMelden(reg, dienstAngaben(), true);
+    }
+    catch (e) {
+        return schritt(false, await dienstWarum(e));
+    }
+    schritt(true, "Dieses Gerät ist beim Push-Dienst angemeldet.");
+    const s = await pushDienstStatus();
+    if (!s || s.ok === false)
+        return schritt(false, dienstGrund(s && s.grund));
+    if (!s.schluesselHinterlegt)
+        return schritt(false, "Beim Push-Dienst fehlt der private Schlüssel (VAPID_JWK).");
+    /* Erst die Fassung, dann der Auslöser: Ist bei der alten das Tageslimit
+       verbraucht, kommt auch kein Lebenszeichen mehr. */
+    if (!(s.fassung >= 2))
+        schritt(false, DIENST_ALT);
+    else if (s.cronLaeuft)
+        schritt(true, "Er sieht jede Minute nach, ob etwas ansteht.");
+    else
+        schritt(false, "Er sieht nicht nach, ob etwas ansteht. In Cloudflare braucht es unter Settings → Trigger Events "
+            + "einen Cron Trigger mit „* * * * *“. Ist der gerade erst angelegt, dauert es ein paar Minuten.");
+    const los = Date.now();
+    await Hinweise.zettelSchreiben("_probe", { zeit: los });
+    let antwort = null;
+    try {
+        const sub = await reg.pushManager.getSubscription();
+        const a = await fetch(dienstPfad("/test"), {
+            method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+        antwort = await a.json();
+    }
+    catch (e) { }
+    if (!antwort || !antwort.ok)
+        return schritt(false, antwort && antwort.status
+            ? "Der Hersteller des Browsers lehnt die Nachricht ab (" + antwort.status + ")."
+            : dienstGrund(antwort && antwort.grund));
+    schritt(null, "Abgeschickt, jetzt muss es klingeln …");
+    while (Date.now() - los < 25000) {
+        await new Promise((weiter) => setTimeout(weiter, 400));
+        const p = await Hinweise.zettel("_probe");
+        if (p && p.angekommen)
+            return schritt(true, "Angekommen, in " + Math.max(1, Math.ceil((p.angekommen - los) / 1000)) + " s.");
+    }
+    return schritt(false, "Abgeschickt, aber hier kommt nichts an. Meist bremst das Akku-Sparen den Browser: "
+        + "In den Handy-Einstellungen beim Browser „Keine Beschränkung“ wählen.");
 }
 function klingel(mal) {
     try {
@@ -1236,30 +1326,145 @@ function zeitInMinuten(s) {
 }
 /* Erinnerungen für Gewohnheiten der nächsten Tage. Ein bereits abgehakter
    Tag erzeugt keine - sonst mahnt die App etwas an, das längst steht. */
-function gewohnheitWeckzeiten(routines, checks, tage) {
+function gewohnheitWeckzeiten(routines, checks, tage, jetzt) {
     const raus = [];
-    const jetzt = Date.now();
     for (const r of (routines || []).filter(istGewohnheit)) {
         const min = zeitInMinuten(r.zeit);
         if (min === null)
             continue;
         for (let i = 0; i < tage; i++) {
-            const d = addDays(new Date(), i);
-            const k = dayKey(d);
-            if ((checks[k] || []).includes(r.id))
+            const k = dayKey(addDays(new Date(jetzt || Date.now()), i));
+            if (((checks || {})[k] || []).includes(r.id))
                 continue;
-            const weckzeit = new Date(k + "T00:00:00").getTime() + min * 60000;
-            if (weckzeit <= jetzt + 30000)
-                continue;
+            const weckzeit = Hinweise.zeitpunkt(k, min);
             raus.push({
                 id: "gewohnheit-" + r.id + "-" + k,
-                weckzeit: weckzeit,
+                art: "gewohnheit",
+                weckzeit: weckzeit, beginn: weckzeit,
+                /* Nachholen lässt sie sich, bis der Tag vorbei ist */
+                ende: Hinweise.zeitpunkt(k, 1440),
                 titel: r.title,
-                text: "Gewohnheit · " + minsToLabel(min),
+                routine: r.id, tag: k,
             });
         }
     }
     return raus;
+}
+/* ── Woran erinnert wird ────────────────────────────────────
+   Aus allem, was der Planer weiß, die nächsten vierzehn Tage. Bewusst
+   unabhängig davon, welche Woche gerade auf dem Bildschirm steht: Früher
+   zählte nur, was geladen war. Wer in die nächste Woche blätterte oder
+   ohne gültige Google-Anmeldung startete, verlor die Erinnerungen an alle
+   Vorlesungen. */
+const HINWEIS_TAGE = 14;
+function hinweisListe(stand, jetzt) {
+    const { blocks, template, materialized, routines, checks, kurse, vorrat, fokus } = stand;
+    const notify = stand.notify || {};
+    const vorlauf = (Number(notify.vorlauf) || 0) * 60000;
+    const tage = Array.from({ length: HINWEIS_TAGE }, (_, i) => dayKey(addDays(new Date(jetzt), i)));
+    const raus = new Map();
+    const dazu = (e) => {
+        if (!raus.has(e.id) && Hinweise.brauchbar(e, jetzt))
+            raus.set(e.id, e);
+    };
+    const eigener = (id, tag, b) => {
+        const beginn = Hinweise.zeitpunkt(tag, b.start);
+        dazu({
+            id: id, art: "termin", weckzeit: beginn - vorlauf,
+            beginn: beginn, ende: beginn + (Number(b.dur) || 0) * 60000,
+            titel: b.title, ort: b.ort || "",
+        });
+    };
+    for (const b of blocks || [])
+        if (b.title && !b.allDay && !b.status && tage.includes(b.day))
+            eigener(String(b.id), b.day, b);
+    /* Wöchentliche Blöcke stehen erst im Plan, wenn man die Woche zum
+       ersten Mal aufschlägt. Erinnern sollen sie auch dann, wenn am Montag
+       noch niemand hineingeschaut hat. */
+    for (const t of (template || []).filter((t) => t.auto && t.title))
+        for (const tag of tage) {
+            const d = new Date(tag + "T00:00:00");
+            if ((d.getDay() + 6) % 7 !== t.weekday || (materialized || {})[dayKey(mondayOf(d))])
+                continue;
+            if (!(blocks || []).some((b) => b.day === tag && b.tplId === t.id))
+                eigener("vorlage-" + t.id + "-" + tag, tag, t);
+        }
+    if (notify.kalender !== false) {
+        /* Selbst eingetragenes, das im Kalender gesichert ist, steht dort
+           ein zweites Mal */
+        const doppelt = new Set((blocks || []).map((b) => b.gcalId).filter(Boolean));
+        for (const tag of tage)
+            for (const t of ((vorrat || {}).tage || {})[tag] || []) {
+                if (doppelt.has(t.gcalRawId))
+                    continue;
+                dazu({
+                    id: t.id, art: "kalender", weckzeit: t.von - vorlauf,
+                    beginn: t.von, ende: t.bis, titel: t.title,
+                    ort: mitKurs({ ...t, external: true }, kurse).ort || "",
+                });
+            }
+    }
+    for (const g of gewohnheitWeckzeiten(routines, checks, HINWEIS_TAGE, jetzt))
+        dazu(g);
+    /* Der Fokus-Timer klingelt nur in der offenen App. Ist das Handy
+       gesperrt, übernimmt das hier - außer der Weckton ist abgeschaltet. */
+    if (fokus && !fokus.paused && fokus.phase !== "done" && fokus.endsAt && notify.ton !== false) {
+        const pause = fokus.phase === "focus" && fokus.round < fokus.rounds;
+        dazu({
+            id: "fokus-" + fokus.endsAt, art: "fokus", weckzeit: fokus.endsAt,
+            beginn: fokus.endsAt, ende: fokus.endsAt + 10 * 60000,
+            titel: pause ? "Zeit für eine Pause" : fokus.phase === "focus" ? "Fokus geschafft" : "Weiter geht's",
+            text: pause ? BREAK_MIN + " Minuten durchatmen"
+                : fokus.phase === "focus" ? fokus.title + " · alle Runden durch"
+                    : fokus.title + " · Runde " + (fokus.round + 1) + " von " + fokus.rounds,
+        });
+    }
+    return Array.from(raus.values()).sort((a, b) => a.weckzeit - b.weckzeit);
+}
+/* ── Kalendervorrat ─────────────────────────────────────────
+   Die Anmeldung bei Google gilt eine Stunde, erinnert werden soll aber
+   rund um die Uhr. Deshalb merkt sich das Gerät die Termine der nächsten
+   Tage, und zwar jeden Tag für sich: Frisch Gelesenes ersetzt genau die
+   gelesenen Tage, alles andere bleibt stehen. Liegt nur auf diesem Gerät
+   und wird nicht abgeglichen. */
+const VORRAT_KEY = "planer:kalendervorrat";
+function vorratLesen() {
+    try {
+        const v = JSON.parse(localStorage.getItem(VORRAT_KEY));
+        if (v && v.tage)
+            return v;
+    }
+    catch (e) { }
+    return { stand: 0, tage: {} };
+}
+function vorratSchreiben(v) {
+    try {
+        if (v)
+            localStorage.setItem(VORRAT_KEY, JSON.stringify(v));
+        else
+            localStorage.removeItem(VORRAT_KEY);
+    }
+    catch (e) { /* Speicher voll: dann gilt es eben bis zum Schließen */ }
+}
+function vorratDazu(vorrat, von, anzahl, gelesen, jetzt) {
+    const heute = dayKey(new Date(jetzt));
+    const tage = {};
+    for (const tag of Object.keys(vorrat.tage))
+        if (tag >= heute)
+            tage[tag] = vorrat.tage[tag];
+    let stand = vorrat.stand;
+    for (let i = 0; i < anzahl; i++) {
+        const tag = dayKey(addDays(von, i));
+        if (tag < heute)
+            continue;
+        if (tag === heute)
+            stand = jetzt;
+        /* Ein Kalender, der gerade klemmt, verliert dadurch nichts */
+        const bleibt = (tage[tag] || []).filter((t) => gelesen.fehlend
+            .some((f) => t.id.indexOf("gc-" + f.praefix + "-") === 0));
+        tage[tag] = bleibt.concat(gelesen.wecken.filter((t) => t.tag === tag));
+    }
+    return { stand: stand, tage: tage };
 }
 /* ── Google Calendar über OAuth ────────────────────────────
    Client-ID unten eintragen — Anleitung in SETUP.md.
@@ -2199,10 +2404,10 @@ async function gcFetch(url, opts, retried) {
         throw new Error("Google " + res.status);
     return res.json();
 }
-async function loadCalendar(weekStart) {
-    const from = new Date(weekStart);
+async function kalenderLesen(von, tage) {
+    const from = new Date(von);
     from.setHours(0, 0, 0, 0);
-    const to = addDays(from, 7);
+    const to = addDays(from, tage);
     const q = new URLSearchParams({
         timeMin: from.toISOString(), timeMax: to.toISOString(),
         singleEvents: "true", orderBy: "startTime", maxResults: "250",
@@ -2216,24 +2421,29 @@ async function loadCalendar(weekStart) {
        zu brauchen */
     gcKontoMerken(eigene.summary);
     const weitere = await Promise.allSettled(cals.slice(1).map((cal) => gcFetch(gcEventsUrl(cal.id) + "?" + q, { nebensache: true })));
-    const out = [];
-    gcUebersprungen = [];
-    sammleTermine(eigene, cals[0], "c0", out);
+    const out = [], wecken = [], fehlend = [];
+    sammleTermine(eigene, cals[0], "c0", out, wecken);
     weitere.forEach((antwort, i) => {
         const cal = cals[i + 1];
         /* Ein Zusatzkalender, der klemmt (gelöscht, kein Zugriff), wird
            übersprungen statt den ganzen Abgleich scheitern zu lassen. */
         if (antwort.status === "rejected") {
-            gcUebersprungen.push(cal.label || cal.id);
+            fehlend.push({ praefix: "c" + (i + 1), name: cal.label || cal.id });
             console.warn("Kalender übersprungen: " + cal.id, antwort.reason && antwort.reason.message);
             return;
         }
-        sammleTermine(antwort.value, cal, "c" + (i + 1), out);
+        sammleTermine(antwort.value, cal, "c" + (i + 1), out, wecken);
     });
-    return out;
+    return { termine: out, wecken: wecken, fehlend: fehlend };
+}
+/* Die sieben Tage, die der Wochenplan zeigt */
+async function loadCalendar(weekStart) {
+    const gelesen = await kalenderLesen(weekStart, 7);
+    gcUebersprungen = gelesen.fehlend.map((f) => f.name);
+    return gelesen;
 }
 /* Termine eines Kalenders in Tagesblöcke übersetzen und an "out" anhängen */
-function sammleTermine(data, cal, praefix, out) {
+function sammleTermine(data, cal, praefix, out, wecken) {
     for (const ev of data.items || []) {
         const color = GC_COLORS[ev.colorId] || cal.color || null;
         const title = ev.summary || "Termin";
@@ -2265,6 +2475,13 @@ function sammleTermine(data, cal, praefix, out) {
         if (isNaN(s0))
             continue;
         const end = isNaN(e0) || e0 <= s0 ? new Date(s0.getTime() + 3600000) : e0;
+        /* Für die Erinnerungen zählt der ganze Termin, nicht das Stück im
+           Raster: Der Zug um 5:10 ist dort gar nicht zu sehen. */
+        if (wecken)
+            wecken.push({
+                id: "gc-" + eid + "-" + dayKey(s0), tag: dayKey(s0), title: title,
+                von: s0.getTime(), bis: end.getTime(), ort: base.ort, gcalRawId: base.gcalRawId,
+            });
         let cur = new Date(s0);
         let guard = 0;
         while (cur < end && guard++ < 30) {
@@ -4412,6 +4629,18 @@ function PlannerApp() {
     const [state, setState] = useState(DEFAULT_STATE);
     const [loaded, setLoaded] = useState(false);
     const [external, setExternal] = useState([]);
+    /* Dieselben Termine, aber für die Erinnerungen: zwei Wochen voraus und
+       auch dann noch da, wenn die Anmeldung bei Google abgelaufen ist */
+    const [vorrat, setVorrat] = useState(vorratLesen);
+    const vorratMerken = useCallback((von, anzahl, gelesen) => setVorrat((alt) => {
+        const neu = vorratDazu(alt, von, anzahl, gelesen, Date.now());
+        vorratSchreiben(neu);
+        return neu;
+    }), []);
+    const vorratVergessen = () => {
+        vorratSchreiben(null);
+        setVorrat({ stand: 0, tage: {} });
+    };
     const [sync, setSync] = useState({ status: "idle", msg: "" });
     const [view, setView] = useState(START_BEREICH);
     /* Lernen-Tab: "trainer" (Prüfungstrainer) oder "plan" (Lernplan) */
@@ -4454,9 +4683,6 @@ function PlannerApp() {
     /* Wann zuletzt von selbst abgeglichen wurde - gegen zu häufiges Nachfragen */
     const autoSyncRef = useRef(0);
     const undoRef = useRef([]);
-    /* Schon gemeldete Termine, damit beim Neustellen der Wecker nichts
-       doppelt kommt. Wechselt der Tag, fangen wir wieder bei null an. */
-    const notifyRef = useRef({ tag: "", gemeldet: {} });
     /* Ob der Fokus-Wecker klingeln darf. Als Ref, weil advanceFocus sonst
        bei jeder Änderung neu gebaut würde. */
     const tonRef = useRef(true);
@@ -4686,8 +4912,10 @@ function PlannerApp() {
     const fetchCal = useCallback(async () => {
         setSync({ status: "loading", msg: "Kalender wird gelesen…" });
         try {
-            const evs = await loadCalendar(weekStart);
+            const gelesen = await loadCalendar(weekStart);
+            const evs = gelesen.termine;
             setExternal(evs);
+            vorratMerken(weekStart, 7, gelesen);
             setSync({
                 status: gcUebersprungen.length ? "error" : "ok",
                 msg: (evs.length ? `${evs.length} Termine geladen` : "Keine Termine in dieser Woche")
@@ -4698,7 +4926,7 @@ function PlannerApp() {
         catch (err) {
             setSync({ status: "error", msg: gcConfigured() ? ("Kalender: " + err.message) : "Keine Google-Client-ID hinterlegt — siehe SETUP.md" });
         }
-    }, [weekStart]);
+    }, [weekStart, vorratMerken]);
     useEffect(() => {
         const keys = Array.from({ length: 7 }, (_, i) => dayKey(addDays(weekStart, i)));
         setSelectedDay((cur) => (keys.includes(cur) ? cur : keys.includes(todayKey) ? todayKey : keys[0]));
@@ -4715,9 +4943,11 @@ function PlannerApp() {
         let abgebrochen = false;
         setSync({ status: "loading", msg: "Kalender wird gelesen…" });
         loadCalendar(weekStart)
-            .then((evs) => {
+            .then((gelesen) => {
+            vorratMerken(weekStart, 7, gelesen);
             if (abgebrochen)
                 return;
+            const evs = gelesen.termine;
             setExternal(evs);
             setSync({
                 status: gcUebersprungen.length ? "error" : "ok",
@@ -4729,7 +4959,7 @@ function PlannerApp() {
             .catch(() => { if (!abgebrochen)
             setSync({ status: "idle", msg: "" }); });
         return () => { abgebrochen = true; };
-    }, [loaded, weekStart]);
+    }, [loaded, weekStart, vorratMerken]);
     /* Vorlage: automatische Einträge einmal pro Woche anlegen */
     useEffect(() => {
         var _a;
@@ -4877,14 +5107,24 @@ function PlannerApp() {
         projects: (prev.projects || []).map((p) => (p.id === id ? { ...p, imLernen: !p.imLernen } : p)),
     }));
     /* ── Erinnerungen ───────────────────────────────────────
-       Läuft ohne fremden Dienst, dafür nur solange die App geöffnet ist
-       (auch im Hintergrund). Ganz geschlossen kann eine Seite ohne Server
-       niemanden wecken - dafür gäbe es keinen Weg im Browser. */
+       Was wann klingelt, rechnet hinweisListe() aus, und hinweiseStellen()
+       bringt es dorthin, wo geklingelt wird. Hier steht nur, wer es
+       einschaltet und wann neu gestellt wird. */
     const notify = state.notify || DEFAULT_STATE.notify;
     const setNotify = (patch) => persist((prev) => ({
         ...prev,
         notify: { ...DEFAULT_STATE.notify, ...(prev.notify || {}), ...patch },
     }));
+    const [geraetWahl, setGeraetWahl] = useState(erinnernGemerkt);
+    const erinnern = geraetWahl ? geraetWahl === "an" : !!notify.an;
+    const erinnernSetzen = (an) => {
+        const wahl = an ? "an" : "aus";
+        try {
+            localStorage.setItem(ERINNERN_KEY, wahl);
+        }
+        catch (e) { }
+        setGeraetWahl(wahl);
+    };
     /* In der eigenen App entscheidet der Android-Wecker, nicht der
        Browser: Dort gibt es die Notification-Schnittstelle gar nicht,
        und ohne diese Abfrage stünde hier "Dieser Browser kann keine
@@ -4893,65 +5133,63 @@ function PlannerApp() {
         ? (weckerErlaubt() ? "granted" : "default")
         : (typeof Notification !== "undefined" ? Notification.permission : "unsupported");
     const [notifyRecht, setNotifyRecht] = useState(rechtLesen);
-    /* Die Erlaubnis erteilt Android in einem eigenen Fenster. Wenn wir
-       danach zurückkommen, noch einmal nachsehen. */
+    const [rechtFrage, setRechtFrage] = useState(false);
+    /* Erlauben und verbieten lässt sich auch in den Einstellungen des
+       Geräts. Kommt man von dort zurück, noch einmal nachsehen. */
     useEffect(() => {
-        if (!weckerNativ())
-            return;
         const nachsehen = () => {
             if (document.visibilityState === "visible")
-                setNotifyRecht(weckerErlaubt() ? "granted" : "default");
+                setNotifyRecht(rechtLesen());
         };
         document.addEventListener("visibilitychange", nachsehen);
         return () => document.removeEventListener("visibilitychange", nachsehen);
     }, []);
-    const notifyAnschalten = useCallback(async () => {
+    const notifyAnschalten = async () => {
         const w = weckerNativ();
-        if (w) {
+        if (w && !weckerErlaubt()) {
+            /* Android fragt in einem eigenen Fenster, und das bleibt offen,
+               solange der Mensch davor überlegt. Früher wurde nach einer
+               halben Sekunde ein einziges Mal nachgesehen - da war noch gar
+               nichts angetippt, und die Erinnerungen blieben aus. */
+            setRechtFrage(true);
             try {
-                if (!w.erlaubt())
-                    w.erlaubnisAnfragen();
+                w.erlaubnisAnfragen();
             }
             catch (e) { }
-            /* Android antwortet nicht sofort - kurz später nachsehen */
-            setTimeout(() => {
-                const ok = weckerErlaubt();
-                setNotifyRecht(ok ? "granted" : "default");
-                if (ok)
-                    setNotify({ an: true });
-            }, 600);
-            return;
+            for (let i = 0; i < 240 && !weckerErlaubt(); i++)
+                await new Promise((weiter) => setTimeout(weiter, 500));
+            setRechtFrage(false);
         }
-        if (typeof Notification === "undefined")
-            return;
-        let recht = Notification.permission;
-        if (recht === "default") {
+        else if (!w && typeof Notification !== "undefined" && Notification.permission === "default") {
             try {
-                recht = await Notification.requestPermission();
+                await Notification.requestPermission();
             }
             catch (e) { /* Nutzer hat abgelehnt oder Browser blockt */ }
         }
+        const recht = rechtLesen();
         setNotifyRecht(recht);
         if (recht === "granted")
-            setNotify({ an: true });
-    }, []);
-    /* Einen Hinweis zeigen - über den Service Worker, damit er auch
-       ankommt, wenn die App gerade nicht im Vordergrund ist */
-    const zeigeHinweis = useCallback(async (b) => {
-        const text = `${minsToLabel(b.start)} · ${durLabel(b.dur)}`;
-        try {
-            const reg = navigator.serviceWorker && (await navigator.serviceWorker.getRegistration());
-            if (reg && reg.showNotification) {
-                await reg.showNotification(b.title || "Termin", {
-                    body: text, icon: "icon-192.png", badge: "icon-192.png",
-                    tag: "planer-" + b.id, renotify: false,
-                });
-                return;
-            }
-            new Notification(b.title || "Termin", { body: text, icon: "icon-192.png" });
-        }
-        catch (e) { /* kein Recht oder kein Service Worker - dann eben nicht */ }
-    }, []);
+            erinnernSetzen(true);
+    };
+    /* null heißt: noch nicht gestellt */
+    const [hinweisStand, setHinweisStand] = useState({ kommend: null, fehler: "" });
+    /* Zählt hoch, wenn auf Wunsch neu gestellt werden soll */
+    const [neuStellen, setNeuStellen] = useState(0);
+    /* Alles, was stellt oder absagt, geht der Reihe nach. Überholte eine
+       ältere Meldung die neuere, stünde beim Dienst wieder der alte Plan. */
+    const stellReihe = useRef(Promise.resolve());
+    const anstellen = (was) => {
+        stellReihe.current = stellReihe.current.then(was)
+            .catch((e) => console.warn("Erinnerungen:", e && e.message));
+    };
+    /* Aus heißt aus — auch für das, was noch von früher gestellt ist: Lange
+       hat das Ausschalten nur verhindert, dass Neues dazukommt. */
+    useEffect(() => {
+        if (!loaded || erinnern)
+            return;
+        setHinweisStand({ kommend: null, fehler: "" });
+        anstellen(hinweiseAbstellen);
+    }, [loaded, erinnern]);
     /* ── Rezepte ────────────────────────────────────────── */
     /* Immer frisch aus dem Zustand lesen, damit die Sheets Änderungen sofort zeigen */
     const offenesRezept = (state.recipes || []).find((r) => r.id === recipeOpen) || null;
@@ -5333,6 +5571,7 @@ function PlannerApp() {
     const resetAll = () => {
         persist({ ...DEFAULT_STATE });
         setExternal([]);
+        vorratVergessen();
         setSync({ status: "ok", msg: "Alles zurückgesetzt" });
     };
     const testConfetti = () => {
@@ -5427,114 +5666,141 @@ function PlannerApp() {
         const t = setTimeout(() => setBestaetigt(""), 4500);
         return () => clearTimeout(t);
     }, [bestaetigt]);
-    /* Wecker für die Termine von heute stellen. Steht hier, weil es
-       blocksFor braucht. Wird neu gestellt, sobald die App wieder sichtbar
-       wird: im Hintergrund bremsen Browser die Zeitgeber aus, danach
-       stimmen sie sonst nicht mehr. */
+    /* ── Erinnerungen stellen ─────────────────────────────── */
+    const hinweisTag = dayKey(now);
     useEffect(() => {
-        if (!loaded || !notify.an || notifyRecht !== "granted")
+        if (!loaded || !erinnern || notifyRecht !== "granted")
             return;
-        let wecker = [];
+        let weg = false, uhr = 0, versuch = 0;
         const stellen = () => {
-            wecker.forEach(clearTimeout);
-            wecker = [];
-            const jetzt = Date.now();
-            if (notifyRef.current.tag !== todayKey)
-                notifyRef.current = { tag: todayKey, gemeldet: {} };
-            const gemeldet = notifyRef.current.gemeldet;
-            for (const b of blocksFor(todayKey)) {
-                if (b.allDay || b.status || !b.title)
-                    continue;
-                if (b.external && notify.kalender === false)
-                    continue;
-                const beginn = new Date(b.day + "T00:00:00").getTime() + b.start * 60000;
-                const wann = beginn - (Number(notify.vorlauf) || 0) * 60000;
-                if (wann <= jetzt || gemeldet[b.id])
-                    continue;
-                wecker.push(setTimeout(() => {
-                    gemeldet[b.id] = true;
-                    zeigeHinweis(b);
-                }, wann - jetzt));
-            }
-        };
-        stellen();
-        const beiRueckkehr = () => { if (document.visibilityState === "visible")
-            stellen(); };
-        document.addEventListener("visibilitychange", beiRueckkehr);
-        return () => {
-            wecker.forEach(clearTimeout);
-            document.removeEventListener("visibilitychange", beiRueckkehr);
-        };
-    }, [loaded, notify.an, notify.vorlauf, notify.kalender, notifyRecht, blocksFor, todayKey, zeigeHinweis]);
-    /* Für die geschlossene App: die nächsten Tage an den Push-Dienst melden.
-       Dorthin gehen nur Zeitpunkte; Titel und Text bleiben im Gerät. */
-    useEffect(() => {
-        if (!loaded || !notify.an || notifyRecht !== "granted")
-            return;
-        /* Entweder der eigene Wecker in der App oder der Push-Dienst im
-           Browser - eines von beidem muss es geben. */
-        if (!weckerNativ() && !pushMoeglich())
-            return;
-        let abgebrochen = false;
-        const melden = async () => {
-            const jetzt = Date.now();
-            const vorlauf = (Number(notify.vorlauf) || 0) * 60000;
-            const eintraege = [];
-            /* Vierzehn Tage im Voraus reichen; der Dienst vergisst Altes selbst */
-            for (let i = 0; i < 14; i++) {
-                const tag = dayKey(addDays(new Date(), i));
-                for (const b of blocksFor(tag)) {
-                    if (b.allDay || b.status || !b.title)
-                        continue;
-                    /* Kalender-Termine erinnern mit, sofern gewünscht. Sie
-                       liegen allerdings nur für die geladene Woche vor -
-                       weiter voraus weiß der Planer nichts von ihnen. */
-                    if (b.external && notify.kalender === false)
-                        continue;
-                    const beginn = new Date(b.day + "T00:00:00").getTime() + b.start * 60000;
-                    const weckzeit = beginn - vorlauf;
-                    if (weckzeit <= jetzt + 30000)
-                        continue;
-                    eintraege.push({
-                        id: String(b.id), weckzeit: weckzeit,
-                        titel: b.title,
-                        text: `${minsToLabel(b.start)} · ${durLabel(b.dur)}`,
-                    });
-                }
-            }
-            /* Gewohnheiten mit fester Uhrzeit melden sich ebenso - sonst
-               bliebe es beim guten Vorsatz ohne Anstupser. */
-            for (const g of gewohnheitWeckzeiten(state.routines, state.checks, 14))
-                eintraege.push(g);
-            eintraege.sort((a, b) => a.weckzeit - b.weckzeit);
-            const knapp = eintraege.slice(0, 200);
-            try {
-                await hinweiseAblegen(knapp);
-                if (abgebrochen)
+            clearTimeout(uhr);
+            uhr = 0;
+            anstellen(async () => {
+                if (weg)
                     return;
-                const w = weckerNativ();
-                if (w) {
-                    /* In der App stellt Android die Wecker selbst. Dabei
-                       bleibt auch der Inhalt hier - zum Push-Dienst gingen
-                       immerhin noch die Uhrzeiten. */
-                    const gestellt = w.stellen(JSON.stringify(knapp.map((e) => ({
-                        weckzeit: e.weckzeit, titel: e.titel, text: e.text,
-                    }))));
-                    protokoll("Wecker gestellt", { anzahl: gestellt });
-                }
-                else {
-                    await pushZeitenMelden(knapp.map((e) => e.weckzeit));
-                }
-            }
-            catch (e) {
-                if (!abgebrochen)
-                    console.warn("Erinnerungen nicht gestellt:", e.message);
+                const erg = await hinweiseStellen(hinweisListe({
+                    blocks: state.blocks, template: state.template, materialized: state.materialized,
+                    routines: state.routines, checks: state.checks, kurse: state.kurse,
+                    notify: notify, vorrat: vorrat, fokus: timer,
+                }, Date.now()));
+                if (weg)
+                    return;
+                setHinweisStand(erg);
+                /* Kein Netz oder der Dienst klemmt: dranbleiben */
+                if (erg.nochmal && !uhr)
+                    uhr = setTimeout(stellen, [1, 5, 15][Math.min(versuch++, 2)] * 60000);
+            });
+        };
+        /* Kurz warten, damit nicht jede Tasteneingabe eine Meldung auslöst.
+           Geht die App in den Hintergrund, aber sofort: Wer etwas einträgt
+           und sie gleich wegwischt, soll trotzdem erinnert werden. */
+        uhr = setTimeout(stellen, 1500);
+        const sofort = () => { if (uhr)
+            stellen(); };
+        const beimGehen = () => { if (document.visibilityState === "hidden")
+            sofort(); };
+        document.addEventListener("visibilitychange", beimGehen);
+        window.addEventListener("pagehide", sofort);
+        window.addEventListener("online", sofort);
+        return () => {
+            weg = true;
+            clearTimeout(uhr);
+            document.removeEventListener("visibilitychange", beimGehen);
+            window.removeEventListener("pagehide", sofort);
+            window.removeEventListener("online", sofort);
+        };
+    }, [loaded, erinnern, notifyRecht, hinweisTag, neuStellen, notify, vorrat, timer,
+        state.blocks, state.template, state.materialized, state.routines, state.checks, state.kurse]);
+    /* Solange die App offen ist, klingelt sie selbst - pünktlicher als jeder
+       Dienst und auch ohne Netz. In der eigenen App macht das Android. */
+    useEffect(() => {
+        if (!loaded || !erinnern || notifyRecht !== "granted" || weckerNativ())
+            return;
+        let weg = false, uhr = 0;
+        const naechster = async () => {
+            clearTimeout(uhr);
+            const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+            /* Beim Öffnen nur nachreichen, was gerade erst war */
+            await Hinweise.zeigeFaellige(reg, { frist: 10 * 60000, sichtbar: document.visibilityState === "visible" });
+            const n = Hinweise.kommende(await Hinweise.alle(), Date.now())[0];
+            if (n && !weg)
+                uhr = setTimeout(los, Math.min(n.weckzeit - Date.now(), 3600000) + 20);
+        };
+        const los = () => { naechster().catch((e) => console.warn("Erinnerungen:", e && e.message)); };
+        los();
+        const beiRueckkehr = () => { if (document.visibilityState === "visible")
+            los(); };
+        const vomDienst = (e) => { if (e.data && e.data.planerHinweis === "gestellt")
+            los(); };
+        document.addEventListener("visibilitychange", beiRueckkehr);
+        if (navigator.serviceWorker)
+            navigator.serviceWorker.addEventListener("message", vomDienst);
+        return () => {
+            weg = true;
+            clearTimeout(uhr);
+            document.removeEventListener("visibilitychange", beiRueckkehr);
+            if (navigator.serviceWorker)
+                navigator.serviceWorker.removeEventListener("message", vomDienst);
+        };
+    }, [loaded, erinnern, notifyRecht, hinweisStand]);
+    /* "Erledigt" am Hinweis hakt die Gewohnheit ab, auch wenn der Planer
+       dabei zu war: Der Griff liegt bereit, bis ihn hier jemand abholt. */
+    useEffect(() => {
+        if (!loaded)
+            return;
+        const holen = async () => {
+            const w = weckerNeu();
+            const griffe = w ? JSON.parse(w.handgriffe() || "[]")
+                : weckerNativ() ? [] : await Hinweise.handgriffeHolen();
+            for (const g of griffe) {
+                if (g.was !== "erledigt" || !g.routine || !g.tag)
+                    continue;
+                persist((prev) => {
+                    const hat = (prev.checks || {})[g.tag] || [];
+                    return hat.includes(g.routine) ? prev
+                        : { ...prev, checks: { ...prev.checks, [g.tag]: [...hat, g.routine] } };
+                });
             }
         };
-        /* Kurz warten, damit nicht jede Tasteneingabe eine Meldung auslöst */
-        const wecker = setTimeout(melden, 3000);
-        return () => { abgebrochen = true; clearTimeout(wecker); };
-    }, [loaded, notify.an, notify.vorlauf, notify.kalender, notifyRecht, state.blocks, state.routines, state.checks, blocksFor]);
+        const los = () => { holen().catch((e) => console.warn("Handgriffe:", e && e.message)); };
+        los();
+        const beiRueckkehr = () => { if (document.visibilityState === "visible")
+            los(); };
+        const vomDienst = (e) => { if (e.data && e.data.planerHinweis === "handgriff")
+            los(); };
+        document.addEventListener("visibilitychange", beiRueckkehr);
+        /* So meldet sich die eigene App, wenn der Planer gerade offen ist */
+        window.addEventListener("planer-handgriff", los);
+        if (navigator.serviceWorker)
+            navigator.serviceWorker.addEventListener("message", vomDienst);
+        return () => {
+            document.removeEventListener("visibilitychange", beiRueckkehr);
+            window.removeEventListener("planer-handgriff", los);
+            if (navigator.serviceWorker)
+                navigator.serviceWorker.removeEventListener("message", vomDienst);
+        };
+    }, [loaded, persist]);
+    /* Für die Erinnerungen zwei Wochen Kalender vorauslesen, egal welche
+       Woche gerade offen ist. Nur mit gültigem Zugang - sonst ginge hier
+       eine Anmeldung auf, nach der niemand gefragt hat. */
+    const vorratGelesen = useRef(0);
+    useEffect(() => {
+        if (!loaded || !erinnern || notify.kalender === false || !gcConfigured())
+            return;
+        const holen = () => {
+            if (document.visibilityState !== "visible" || !(gcHasToken() || gcDauerhaft())
+                || Date.now() - vorratGelesen.current < 15 * 60000)
+                return;
+            vorratGelesen.current = Date.now();
+            const heute = new Date();
+            kalenderLesen(heute, HINWEIS_TAGE)
+                .then((gelesen) => vorratMerken(heute, HINWEIS_TAGE, gelesen))
+                .catch(() => { vorratGelesen.current = 0; });
+        };
+        holen();
+        document.addEventListener("visibilitychange", holen);
+        return () => document.removeEventListener("visibilitychange", holen);
+    }, [loaded, erinnern, notify.kalender, external, cloud.state, vorratMerken]);
     /* Freie Lücken eines Tages */
     const gapsFor = useCallback((key) => {
         const bs = blocksFor(key);
@@ -6931,12 +7197,14 @@ function PlannerApp() {
                 React.createElement(ReviewPanel, { stats: weekStats, routines: state.routines, yearGrid: yearGrid, onPickWeek: (d) => setWeekStart(mondayOf(d)), onDemo: loadDemo, onReset: resetAll, onConfetti: testConfetti, onStatus: setBlockStatus, onOpen: (id) => setDetailId(id) }),
                 React.createElement(ProjectPanel, { projects: state.projects || [], stats: projectStats, onAdd: addProject, onRemove: removeProject, onTarget: setProjectTarget, onPlan: startPlacing, onToggleLearn: toggleProjectLearn }),
                 React.createElement(NotifyPanel, {
-                    notify: notify, recht: notifyRecht,
+                    an: erinnern && notifyRecht === "granted",
+                    notify: notify, recht: notifyRecht, fragt: rechtFrage,
+                    stand: hinweisStand, gelesen: vorrat.stand, jetzt: now,
                     onAnschalten: notifyAnschalten,
-                    onAus: () => setNotify({ an: false }),
+                    onAus: () => erinnernSetzen(false),
+                    onGeprueft: () => setNeuStellen((n) => n + 1),
                     onVorlauf: (m) => setNotify({ vorlauf: m }),
                     onKalender: (an) => setNotify({ kalender: an }),
-                    onTest: () => zeigeHinweis({ id: "test", title: "So sieht ein Hinweis aus", start: now.getHours() * 60 + now.getMinutes(), dur: 60 }),
                 }),
                 React.createElement(PostfachPanel, {
                     anzahl: mails.length, fehler: postFehler,
@@ -7006,6 +7274,7 @@ function PlannerApp() {
                    die Erlaubnis bei Google weiter stünde. */
                 gcDauerzugangAufgeben();
                 gcKontoVergessen(); gcClearToken(); setKontoName("");
+                vorratVergessen();
                 setCloud({ state: "idle", msg: "Konto vergessen — beim nächsten Abgleich neu wählen" });
             },
             onTheme: toggleTheme,
@@ -10902,98 +11171,165 @@ function ProjectPanel({ projects, stats, onAdd, onRemove, onTarget, onPlan, onTo
                             React.createElement(Trash2, { size: 12 })))));
             }))));
 }
-function NotifyPanel({ notify, recht, onAnschalten, onAus, onVorlauf, onTest, onKalender }) {
-    const nichtMoeglich = recht === "unsupported";
-    const blockiert = recht === "denied";
-    const an = notify.an && recht === "granted";
-    const [pruefung, setPruefung] = useState("");
-    const [befund, setBefund] = useState(null);
-    /* Geht den ganzen Weg durch: erst fragen, ob der Dienst überhaupt
-       nachsieht (ohne Cron-Auslöser kann nie etwas kommen), dann eine
-       echte Nachricht anfordern. */
-    const dienstPruefen = async () => {
-        setPruefung("laeuft");
-        setBefund(null);
-        const status = await pushDienstStatus();
-        if (status && status.cronLaeuft === false) {
-            setPruefung("");
-            setBefund({
-                gut: false,
-                text: "Der Dienst läuft, sieht aber nie nach: Der Cron-Auslöser fehlt. "
-                    + "In Cloudflare unter Settings → Trigger Events → Add → Cron Trigger "
-                    + "mit „* * * * *“ anlegen. Ohne ihn kann keine Erinnerung ankommen.",
-            });
-            return;
+/* Wann etwas ist: "heute 14:35", "morgen 08:50", "Montag 09:50" */
+function wannWort(ms, jetzt) {
+    const d = new Date(ms), tag = dayKey(d);
+    const um = " " + Hinweise.uhr(ms);
+    if (tag === dayKey(jetzt))
+        return "heute" + um;
+    if (tag === dayKey(addDays(jetzt, 1)))
+        return "morgen" + um;
+    if (tag < dayKey(addDays(jetzt, 7)))
+        return WOCHENTAGE_LANG[d.getDay()] + um;
+    return d.getDate() + ". " + MONATE_LANG[d.getMonth()] + um;
+}
+/* Und wie lange etwas her ist */
+function seitWort(ms, jetzt) {
+    const tage = tageBis(dayKey(new Date(ms)), dayKey(jetzt)) - 1;
+    return tage < 1 ? "heute " + Hinweise.uhr(ms) : tage === 1 ? "gestern " + Hinweise.uhr(ms) : "vor " + tage + " Tagen";
+}
+/* Eine Zeile Befund: Haken, Kreuz oder nur ein Hinweis (gut === null) */
+function Befund({ gut, children, knopf, onKnopf, adresse }) {
+    const farbe = gut === null ? "var(--muted)" : lift(gut ? "#1E6E5A" : "#8A4E1C");
+    return (React.createElement("div", { className: "flex items-start gap-2 text-xs leading-relaxed", style: { color: farbe } },
+        React.createElement("span", { className: "shrink-0", style: { paddingTop: 3 } }, React.createElement(gut === null ? Timer : gut ? Check : AlertCircle, { size: 13 })),
+        React.createElement("div", { className: "flex-1 flex flex-col gap-1.5 items-start" },
+            React.createElement("span", null, children),
+            knopf && React.createElement(adresse ? "a" : "button", {
+                href: adresse, onClick: onKnopf, className: "pl-btn px-2.5 py-1.5 rounded text-xs",
+                style: adresse ? { color: "var(--ink)", textDecoration: "none" } : {},
+            }, knopf))));
+}
+/* Was Android der App in den Weg legt, und wie man es wegräumt */
+const WECKER_BREMSEN = [
+    ["hinweise", "Android zeigt von dieser App keine Hinweise an.", "Hinweise erlauben"],
+    ["genau", "Genaue Wecker sind nicht erlaubt. Erinnerungen kommen dann ein paar Minuten zu spät.", "Genaue Wecker erlauben"],
+    ["akku", "Das Akku-Sparen darf die App schlafen legen. Dann bleiben Erinnerungen aus.", "Ausnahme erlauben"],
+];
+/* Eine echte Probe: Der Wecker geht denselben Weg wie jede Erinnerung.
+   Klingelt er bei gesperrtem Handy, klingeln die anderen auch. */
+async function weckerProbe(schritt) {
+    const los = Date.now();
+    weckerNeu().probe(10);
+    schritt(null, "Sperr jetzt das Handy. In zehn Sekunden klingelt es.");
+    do {
+        await new Promise((weiter) => setTimeout(weiter, 1000));
+        const z = weckerZustand();
+        if (z && z.probe >= los)
+            return schritt(true, "Hat geklingelt, nach " + Math.round((z.probe - los) / 1000) + " Sekunden.");
+    } while (Date.now() - los < 45000);
+    return schritt(false, "Der Wecker ist nicht angekommen. Erlaub der App in den Handy-Einstellungen den Autostart und stell den Akku auf „Keine Beschränkung“.");
+}
+function NotifyPanel({ an, notify, recht, fragt, stand, gelesen, jetzt, onAnschalten, onAus, onVorlauf, onKalender, onGeprueft }) {
+    const [probe, setProbe] = useState(null);
+    const [autostart, setAutostart] = useState(() => {
+        try {
+            return !localStorage.getItem("planer:autostart");
         }
-        if (status && !status.schluesselHinterlegt) {
-            setPruefung("");
-            setBefund({ gut: false, text: "Beim Dienst fehlt der private Schlüssel (VAPID_JWK)." });
-            return;
+        catch (e) {
+            return false;
         }
-        const e = await pushDienstTesten();
-        setPruefung("");
-        if (!e.ok) {
-            setBefund({ gut: false, text: e.grund });
-            return;
+    });
+    const nativ = weckerNativ(), neu = weckerNeu();
+    const zustand = neu ? weckerZustand() : null;
+    const ausprobieren = async () => {
+        const zeilen = [];
+        const schritt = (gut, text) => {
+            /* Ein vorläufiger Hinweis macht dem Ergebnis Platz */
+            if (zeilen.length && zeilen[zeilen.length - 1].gut === null)
+                zeilen.pop();
+            zeilen.push({ gut: gut, text: text });
+            setProbe({ laeuft: true, zeilen: zeilen.slice() });
+        };
+        setProbe({ laeuft: true, zeilen: [] });
+        try {
+            if (neu)
+                await weckerProbe(schritt);
+            else if (nativ) {
+                nativ.testen();
+                schritt(true, "So sieht eine Erinnerung aus.");
+            }
+            else if (pushMoeglich())
+                await dienstProbe(schritt);
+            else {
+                const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+                const t = Date.now();
+                await Hinweise.zeige(reg, { id: "probe", art: "fokus", beginn: t, titel: "Klappt!", text: "So sieht eine Erinnerung aus." }, t);
+                schritt(true, "So sieht eine Erinnerung aus.");
+            }
         }
-        setBefund({
-            gut: true,
-            text: "Abgeschickt. Kommt gleich nichts an, ist die Zustellung das Problem — "
-                + "nicht die Einrichtung.",
-        });
+        catch (e) {
+            schritt(false, "Hat nicht geklappt: " + (e && e.message));
+        }
+        setProbe({ laeuft: false, zeilen: zeilen });
+        onGeprueft();
     };
+    /* Gestellt wurde vielleicht schon vor Stunden */
+    const kommend = Hinweise.kommende(stand.kommend || [], Date.now());
+    const klein = "text-xs pl-muted leading-relaxed";
     return (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-3" },
         React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Erinnerungen"),
-        React.createElement("div", { className: "mono text-xs pl-muted leading-relaxed" }, (weckerNativ() || pushMoeglich())
-            ? "Erinnert dich kurz vor einem Termin — auch dann, wenn der Planer geschlossen ist."
-            : "Erinnert dich kurz vor einem Termin, solange der Planer läuft."),
-        nichtMoeglich && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, "Dieser Browser kann keine Hinweise anzeigen.")),
-        blockiert && (React.createElement("p", { className: "mono text-xs", style: { color: lift("#8A4E1C") } }, "Hinweise sind für diese Seite gesperrt. Das lässt sich nur in den Browser-Einstellungen wieder freigeben — beim Schloss-Symbol neben der Adresse.")),
-        !nichtMoeglich && !blockiert && (React.createElement(React.Fragment, null,
-            React.createElement("button", { onClick: an ? onAus : onAnschalten, className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: an ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
-                an ? React.createElement(Check, { size: 13 }) : React.createElement(AlertCircle, { size: 13 }),
-                an ? "Erinnerungen sind an" : "Erinnerungen einschalten"),
-            an && (React.createElement(React.Fragment, null,
-                React.createElement("div", null,
-                    React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Wie lange vorher?"),
-                    React.createElement("div", { className: "flex flex-wrap gap-1.5" }, [0, 5, 10, 15, 30, 60].map((m) => {
-                        const gewaehlt = Number(notify.vorlauf) === m;
-                        return (React.createElement("button", { key: m, onClick: () => onVorlauf(m), className: "px-2.5 py-1 rounded-full mono text-xs", style: {
-                                background: gewaehlt ? "var(--ink)" : "transparent",
-                                color: gewaehlt ? "var(--paper)" : "var(--muted)",
-                                border: `1px solid ${gewaehlt ? "var(--ink)" : "var(--line)"}`,
-                            } }, m === 0 ? "punktgenau" : m + " min"));
-                    }))),
-                /* Termine aus dem Google-Kalender erinnern mit, wenn
-                   gewünscht. Abschaltbar, weil ein voller Stundenplan
-                   sonst den ganzen Tag klingelt. */
-                React.createElement("button", { onClick: () => onKalender(notify.kalender === false), className: "flex items-center gap-2 text-left" },
-                    React.createElement("span", { className: "w-4 h-4 rounded-sm shrink-0 flex items-center justify-center", style: {
-                            background: notify.kalender === false ? "transparent" : lift("#1E6E5A"),
-                            border: `1.5px solid ${notify.kalender === false ? "var(--line)" : lift("#1E6E5A")}`,
-                        } }, notify.kalender === false ? null : React.createElement(Check, { size: 11, color: "#FFF" })),
-                    React.createElement("span", { className: "mono text-xs pl-muted leading-relaxed" }, "auch Termine aus dem Google-Kalender")),
-                React.createElement("div", { className: "flex flex-wrap gap-2" },
-                    React.createElement("button", { onClick: onTest, className: "pl-btn px-3 py-2 rounded mono text-xs" }, "Hinweis ausprobieren"),
-                    /* In der App prüft der eigene Wecker, im Browser der
-                       Push-Dienst - beides führt denselben Beweis: Kommt
-                       eine echte Nachricht an? */
-                    weckerNativ()
-                        ? React.createElement("button", { onClick: () => { try {
-                                weckerNativ().testen();
-                            }
-                            catch (e) { } }, className: "pl-btn px-3 py-2 rounded mono text-xs" }, "Wecker ausprobieren")
-                        : pushMoeglich() && (React.createElement("button", { onClick: dienstPruefen, disabled: pruefung === "laeuft", className: "pl-btn px-3 py-2 rounded mono text-xs" }, pruefung === "laeuft" ? "prüft…" : "Dienst prüfen"))),
-                /* Der lokale Hinweis sagt nichts über den Dienst aus. Diese
-                   Prüfung geht den ganzen Weg: Anmeldung, Schlüssel, Cron. */
-                befund && (React.createElement("p", { className: "mono text-xs leading-relaxed", style: { color: befund.gut ? lift("#1E6E5A") : lift("#8A4E1C") } }, befund.text)),
-                /* Was die Technik hergibt, offen gesagt - damit niemand auf
-                   einen Weckruf wartet, der nicht kommen kann */
-                weckerNativ()
-                    ? React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Die App stellt die Wecker über Android — Hinweise kommen auch bei geschlossener App und nach einem Neustart. Dabei verlässt nichts das Gerät, nicht einmal die Uhrzeiten.")
-                    : pushMoeglich()
-                        ? React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Dein Push-Dienst ist eingerichtet — Hinweise kommen auch bei geschlossener App. Dorthin gehen nur die Uhrzeiten; was ansteht, bleibt auf diesem Gerät.")
-                    : React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Die Hinweise kommen, solange der Planer läuft — auch im Hintergrund. Ist er ganz geschlossen, bleibt es still: Ohne eigenen Dienst kann niemand die Seite wecken. Der Push-Dienst dafür liegt im Ordner push-worker.")))))));
+        !an && (React.createElement("div", { className: klein }, (nativ || pushMoeglich())
+            ? "Meldet sich kurz vor einem Termin und bei Gewohnheiten mit Uhrzeit, auch wenn der Planer zu ist."
+            : "Meldet sich kurz vor einem Termin, solange der Planer offen ist.")),
+        recht === "unsupported" && React.createElement(Befund, { gut: false }, "Dieser Browser kann keine Hinweise anzeigen."),
+        recht === "denied" && (React.createElement(Befund, { gut: false }, "Hinweise sind für diese Seite gesperrt. Freigeben lässt sich das nur im Browser, beim Schloss-Symbol neben der Adresse.")),
+        (recht === "granted" || recht === "default") && (React.createElement("button", { onClick: an ? onAus : onAnschalten, "aria-pressed": an, className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: an ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
+            React.createElement(an ? Check : AlertCircle, { size: 13 }),
+            an ? "Erinnerungen sind an" : "Erinnerungen einschalten")),
+        fragt && (React.createElement(Befund, { gut: null, knopf: neu && "Einstellungen öffnen", onKnopf: () => neu.einstellung("hinweise") }, "Android fragt um Erlaubnis. Kommt kein Fenster, geht es in den Handy-Einstellungen: Apps → Planer → Benachrichtigungen.")),
+        an && (React.createElement(React.Fragment, null,
+            /* Das Wichtigste zuerst: Was kommt als Nächstes? Steht hier etwas
+               Falsches oder nichts, sieht man es, bevor man etwas verpasst. */
+            React.createElement("div", { className: "rounded px-3 py-2.5", style: { background: "var(--feld)" } }, kommend.length
+                ? React.createElement(React.Fragment, null,
+                    React.createElement("div", { className: "text-xs pl-muted" }, "Als Nächstes klingelt es " + wannWort(kommend[0].weckzeit, jetzt)),
+                    React.createElement("div", { className: "text-sm", style: { fontWeight: 600 } }, kommend[0].titel),
+                    kommend.length > 1 && React.createElement("div", { className: "text-xs pl-muted" }, "danach " + (kommend.length === 2 ? "eine weitere" : (kommend.length - 1) + " weitere")
+                        + " bis " + wannWort(kommend[kommend.length - 1].weckzeit, jetzt).replace(/ [\d:]+$/, "")))
+                : React.createElement("div", { className: "text-xs pl-muted" }, stand.kommend
+                    ? "In den nächsten zwei Wochen steht nichts mit Uhrzeit an." : "Wird gerade gestellt …")),
+            stand.fehler && React.createElement(Befund, { gut: false }, stand.fehler),
+            zustand && WECKER_BREMSEN.filter(([was]) => zustand[was] === false).map(([was, text, knopf]) => (React.createElement(Befund, { key: was, gut: false, knopf: knopf, onKnopf: () => neu.einstellung(was) }, text))),
+            zustand && zustand.xiaomi && autostart && (React.createElement(Befund, { gut: null, knopf: "Autostart öffnen", onKnopf: () => {
+                    neu.einstellung("autostart");
+                    try {
+                        localStorage.setItem("planer:autostart", "1");
+                    }
+                    catch (e) { }
+                    setAutostart(false);
+                } }, "Auf Xiaomi-Handys braucht die App dazu den Autostart. Sonst sind alle Erinnerungen weg, sobald du sie wegwischst.")),
+            React.createElement("div", null,
+                React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Wie lange vorher?"),
+                React.createElement("div", { className: "flex flex-wrap gap-1.5" }, [0, 5, 10, 15, 30, 60].map((m) => {
+                    const gewaehlt = (Number(notify.vorlauf) || 0) === m;
+                    return (React.createElement("button", { key: m, onClick: () => onVorlauf(m), "aria-pressed": gewaehlt, className: "px-2.5 py-1 rounded-full mono text-xs", style: {
+                            background: gewaehlt ? "var(--ink)" : "transparent",
+                            color: gewaehlt ? "var(--paper)" : "var(--muted)",
+                            border: `1px solid ${gewaehlt ? "var(--ink)" : "var(--line)"}`,
+                        } }, m === 0 ? "punktgenau" : m + " min"));
+                }))),
+            /* Termine aus dem Google-Kalender erinnern mit, wenn
+               gewünscht. Abschaltbar, weil ein voller Stundenplan
+               sonst den ganzen Tag klingelt. */
+            React.createElement("button", { onClick: () => onKalender(notify.kalender === false), "aria-pressed": notify.kalender !== false, className: "flex items-start gap-2 text-left" },
+                React.createElement("span", { className: "w-4 h-4 rounded-sm shrink-0 flex items-center justify-center", style: {
+                        marginTop: 2,
+                        background: notify.kalender === false ? "transparent" : lift("#1E6E5A"),
+                        border: `1.5px solid ${notify.kalender === false ? "var(--line)" : lift("#1E6E5A")}`,
+                    } }, notify.kalender === false ? null : React.createElement(Check, { size: 11, color: "#FFF" })),
+                React.createElement("span", { className: klein }, "auch Termine aus dem Google-Kalender",
+                    notify.kalender !== false && gcConfigured() && (React.createElement("span", { className: "block" }, !gelesen
+                        ? "Hier noch nie gelesen. Einmal „Geräte abgleichen“ antippen, dann sind die nächsten zwei Wochen dabei."
+                        : "zuletzt gelesen " + seitWort(gelesen, jetzt) + (jetzt - gelesen > 3 * 86400000 ? ". Für neue Termine einmal „Geräte abgleichen“ antippen." : ""))))),
+            React.createElement("button", { onClick: ausprobieren, disabled: !!(probe && probe.laeuft), className: "pl-btn px-3 py-2 rounded mono text-xs self-start" }, probe && probe.laeuft ? "läuft …" : "Ausprobieren"),
+            probe && probe.zeilen.length > 0 && (React.createElement("div", { className: "flex flex-col gap-1.5", role: "status" }, probe.zeilen.map((z, i) => React.createElement(Befund, { key: i, gut: z.gut }, z.text)))),
+            nativ && !neu && (React.createElement(Befund, { gut: null, knopf: "Neue Fassung laden", adresse: APP_LADEN }, "Es gibt eine neue Fassung der App: mit Knöpfen direkt am Hinweis und Vibration, und sie sagt dir, wenn das Handy sie bremst.")),
+            React.createElement("p", { className: klein }, nativ
+                ? "Android stellt die Wecker, auch bei geschlossener App. Dabei verlässt nichts das Gerät."
+                : pushMoeglich()
+                    ? "Kommt auch bei geschlossener App. An den Dienst gehen nur die Uhrzeiten, was ansteht, bleibt auf diesem Gerät. An und aus gilt je Gerät."
+                    : "Kommt, solange der Planer läuft, auch im Hintergrund. Für Erinnerungen bei geschlossener App gibt es den Push-Dienst im Ordner push-worker.")))));
 }
 /* Zeigt, was bei der Anmeldung tatsächlich passiert ist. Die Anmeldung
    läuft über App, Browser und Google hinweg - geht unterwegs etwas

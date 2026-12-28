@@ -22,9 +22,9 @@
 </head>
 <body>
 <h1>Push-Dienst — Selbsttest</h1>
-<p class="hinweis">Prüft <b>worker.js</b> — vor allem die dauerhafte
-Google-Anmeldung. Speicher und Google sind dabei nachgebaut: Es wird
-<b>nichts</b> ins Netz geschickt, kein echtes Konto angefasst und kein
+<p class="hinweis">Prüft <b>worker.js</b>: das Erinnern und die dauerhafte
+Google-Anmeldung. Speicher, Google und die Push-Dienste der Browser sind
+dabei nachgebaut: Es wird <b>nichts</b> ins Netz geschickt, kein echtes Konto angefasst und kein
 Schlüssel gebraucht. Die Seite muss über den lokalen Server geöffnet
 werden (<code>http://localhost:8765/push-worker/selbsttest.html</code>),
 nicht per Doppelklick — ein Modul lässt sich nicht aus einer Datei laden.</p>
@@ -88,9 +88,17 @@ function speicherNeu() {
    jeweilige Fall braucht. */
 let googleGesehen = [];
 let googleAntwort = { status: 200, daten: {} };
+/* ── Nachgebaute Push-Dienste der Browser ── */
+let geklingelt = [];
+let pushAntwort = () => 201;
 const echtesFetch = window.fetch.bind(window);
 window.fetch = async function (ziel, opts) {
   const url = String(ziel && ziel.url ? ziel.url : ziel);
+  if (url.startsWith("https://push.test/")) {
+    const status = pushAntwort(url);
+    if (status < 300) geklingelt.push({ url, um: Date.now(), kopf: opts.headers });
+    return new Response(null, { status });
+  }
   if (url.includes("oauth2.googleapis.com")) {
     const felder = {};
     for (const [k, v] of new URLSearchParams(String((opts && opts.body) || "")))
@@ -118,7 +126,9 @@ async function ruf(pfad, rumpf, env, methode) {
     headers: { "content-type": "application/json" },
     body: rumpf === undefined ? undefined : JSON.stringify(rumpf),
   });
-  const antwort = await worker.fetch(anfrage, env);
+  let antwort;
+  try { antwort = await worker.fetch(anfrage, env); }
+  catch (e) { return { status: 0, daten: {}, text: String(e) }; }
   const text = await antwort.text();
   let daten = null;
   try { daten = JSON.parse(text); } catch (e) { }
@@ -324,6 +334,158 @@ gruppe("Push-Dienst — nicht durcheinander");
   gleich("und hat den Dauerzugang nicht angefasst",
     (await geraeteImSpeicher(env)).length, 1);
 }
+
+/* ── Erinnern: ein ganzer Tag im Zeitraffer ──
+   Cloudflares Gratisstufe zählt mit: am Tag 1.000-mal schreiben, 1.000-mal
+   auflisten, 100.000-mal lesen. Die erste Fassung des Dienstes hat das
+   übersehen und war jeden Tag ab dem späten Nachmittag stumm. */
+const GRENZE = { get: 100000, put: 1000, list: 1000, delete: 1000 };
+const TAG = Date.UTC(2027, 0, 13);
+const MIN = 60000;
+const paar = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const jwk = JSON.stringify(await crypto.subtle.exportKey("jwk", paar.privateKey));
+
+function speicherGezaehlt() {
+  const innen = speicherNeu();
+  const zahl = { get: 0, put: 0, list: 0, delete: 0 };
+  const aussen = { _m: innen._m, zahl };
+  for (const was of Object.keys(zahl))
+    aussen[was] = async (...a) => {
+      if (++zahl[was] > GRENZE[was]) throw new Error("KV " + was + "() limit exceeded for the day.");
+      return innen[was](...a);
+    };
+  return aussen;
+}
+const pushEnv = () => ({ ...env0(), PLANER: speicherGezaehlt(), VAPID_JWK: jwk, VAPID_SUBJECT: "mailto:test@example.com" });
+const melden = (env, name, weckzeiten) =>
+  ruf("/anmelden", { subscription: { endpoint: "https://push.test/" + name }, weckzeiten }, env);
+
+/* Minute für Minute durch einen Zeitraum, die Uhr läuft mit. Gibt zurück,
+   was unterwegs geklingelt hat. */
+async function laufen(env, von, bis, faelltAus) {
+  geklingelt = [];
+  for (let m = Math.ceil(von / MIN); m * MIN <= bis; m++) {
+    /* Cloudflare fängt selten auf die Sekunde genau an */
+    Date.now = () => m * MIN + 7000;
+    if (faelltAus && faelltAus(m * MIN)) continue;
+    const wartet = [];
+    await worker.scheduled({ scheduledTime: m * MIN }, env, { waitUntil: (p) => wartet.push(p) });
+    await Promise.allSettled(wartet);
+  }
+  return geklingelt;
+}
+const echteUhr = Date.now, echterWecker = window.setTimeout;
+window.setTimeout = (tun) => echterWecker(tun, 0);
+
+gruppe("Erinnern — ein ganzer Tag");
+{
+  const env = pushEnv();
+  Date.now = () => TAG;
+  const zeiten = Array.from({ length: 16 }, (_, i) => TAG + (6 + i) * 60 * MIN + 15 * MIN);
+  await melden(env, "handy", zeiten);
+  const kam = await laufen(env, TAG + MIN, TAG + 1439 * MIN);
+  gleich("16 Erinnerungen, von früh bis spät, jede genau einmal",
+    kam.map((k) => Math.floor(k.um / MIN)), zeiten.map((z) => z / MIN));
+  const z = env.PLANER.zahl;
+  pruefe("geschrieben wird dabei nur ein Bruchteil des Erlaubten", z.put < 250, "geschrieben: " + z.put);
+  pruefe("aufgelistet auch", z.list < 100, "aufgelistet: " + z.list);
+  pruefe("und gelesen", z.get < 10000, "gelesen: " + z.get);
+
+  const kopf = (kam[0] || { kopf: {} }).kopf;
+  gleich("ein schlafendes Handy wird geweckt, nicht erst beim nächsten Entsperren", kopf.Urgency, "high");
+  pruefe("ist es kurz ohne Netz, wartet die Nachricht", Number(kopf.TTL) >= 3600);
+  const [, t, k] = /^vapid t=(\S+), k=(\S+)$/.exec(kopf.Authorization || "") || [, "..", ""];
+  const teile = t.split(".");
+  const bytes = (x) => Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  pruefe("der Nachweis trägt eine gültige Unterschrift", await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" }, paar.publicKey, bytes(teile[2]), new TextEncoder().encode(teile[0] + "." + teile[1])));
+  const inhalt = JSON.parse(new TextDecoder().decode(bytes(teile[1] || "e30")) || "{}");
+  gleich("für genau diesen Push-Dienst", inhalt.aud, "https://push.test");
+  pruefe("und höchstens einen Tag lang", inhalt.exp * 1000 - kam[0].um <= 86400000 && inhalt.exp * 1000 > kam[0].um);
+  gleich("mit dem Schlüssel, den der Browser kennt", k, env.VAPID_PUBLIC);
+}
+{
+  const env = pushEnv();
+  Date.now = () => TAG;
+  await melden(env, "handy", [TAG + 600 * MIN, TAG + 600 * MIN + 20000, TAG + 601 * MIN]);
+  gleich("zwei Termine in derselben Minute: ein Weckruf, der nächste eine Minute später",
+    (await laufen(env, TAG + 590 * MIN, TAG + 640 * MIN)).map((x) => Math.floor((x.um - TAG) / MIN)), [600, 601]);
+}
+
+gruppe("Erinnern — wenn etwas klemmt");
+{
+  const env = pushEnv(), um = TAG + 600 * MIN;
+  Date.now = () => TAG;
+  await melden(env, "handy", [um]);
+  let versuche = 0;
+  pushAntwort = () => (++versuche <= 2 ? 503 : 201);
+  gleich("hat der Browserhersteller einen Aussetzer, kommt sie drei Minuten später",
+    (await laufen(env, um - 5 * MIN, um + 40 * MIN)).map((x) => Math.floor((x.um - um) / MIN)), [3]);
+  const s = (await ruf("/status", undefined, env)).daten;
+  gleich("und die Auskunft nennt den Grund", s.letzterFehler && s.letzterFehler.status, 503);
+  pushAntwort = () => 201;
+}
+{
+  const env = pushEnv(), um = TAG + 600 * MIN;
+  Date.now = () => TAG;
+  await melden(env, "handy", [um]);
+  gleich("setzt der Auslöser sechs Minuten aus, wird nachgeholt",
+    (await laufen(env, um - 5 * MIN, um + 40 * MIN, (t) => t >= um && t < um + 6 * MIN)).map((x) => Math.floor((x.um - um) / MIN)), [8]);
+}
+{
+  const env = pushEnv(), um = TAG + 600 * MIN;
+  Date.now = () => TAG;
+  await melden(env, "alt", [um]);
+  await melden(env, "handy", [um]);
+  pushAntwort = (url) => (url.endsWith("/alt") ? 410 : 201);
+  gleich("kennt der Browser eine Anmeldung nicht mehr, klingelt das andere Gerät trotzdem",
+    (await laufen(env, um - 5 * MIN, um + 40 * MIN)).map((x) => x.url), ["https://push.test/handy"]);
+  gleich("und die tote wird vergessen", (await ruf("/status", undefined, env)).daten.angemeldeteGeraete, 1);
+  pushAntwort = (url) => { if (url.endsWith("/handy")) throw new Error("kaputt"); return 201; };
+  await melden(env, "tablet", [um + 60 * MIN]);
+  await melden(env, "handy", [um + 60 * MIN]);
+  gleich("dasselbe, wenn eines einen Fehler wirft",
+    (await laufen(env, um + 55 * MIN, um + 80 * MIN)).map((x) => x.url), ["https://push.test/tablet"]);
+  pushAntwort = () => 201;
+}
+{
+  const env = pushEnv(), um = TAG + 600 * MIN;
+  Date.now = () => TAG;
+  await melden(env, "handy", [um]);
+  env.PLANER.zahl.put = GRENZE.put;
+  const kam = await laufen(env, um - 5 * MIN, um + 60 * MIN);
+  gleich("ist das Tageslimit fürs Schreiben verbraucht, klingelt es trotzdem pünktlich", kam[0] && Math.floor((kam[0].um - um) / MIN), 0);
+  pruefe("und klopft danach nicht minutenlang weiter", kam.length <= 4, "so oft: " + kam.length);
+  const a = await ruf("/anmelden", { subscription: { endpoint: "https://push.test/neu" }, weckzeiten: [] }, env);
+  gleich("neue Termine lehnt er dann verständlich ab", [a.status, a.daten && a.daten.grund], [503, "speicher_voll"]);
+}
+
+gruppe("Erinnern — anmelden, ausprobieren, abmelden");
+{
+  const env = pushEnv();
+  Date.now = () => TAG;
+  const a = await melden(env, "handy", [TAG + 60 * MIN, "morgen", null, { titel: "geheim" }, TAG - 86400000, TAG + 90 * 86400000]);
+  gleich("behalten werden nur Zeitpunkte, und nur sinnvolle", a.daten.gemerkt, 1);
+  pruefe("er sagt, welche Fassung läuft", a.daten.fassung >= 2, JSON.stringify(a.daten));
+  const s = await ruf("/status", undefined, env);
+  gleich("die Auskunft kennt das Gerät", [s.daten.angemeldeteGeraete, s.daten.offeneWeckzeiten, s.daten.naechsteWeckzeitIn], [1, 1, "60 Minuten"]);
+  pruefe("verrät aber seine Adresse nicht", !s.text.includes("push.test"));
+
+  geklingelt = [];
+  gleich("Ausprobieren klingelt sofort", (await ruf("/test", { endpoint: "https://push.test/handy" }, env)).daten.ok, true);
+  gleich("und zwar einmal", geklingelt.length, 1);
+  gleich("ein fremdes Gerät kann das nicht", (await ruf("/test", { endpoint: "https://push.test/fremd" }, env)).status, 404);
+  pushAntwort = () => 410;
+  const ab = await ruf("/test", { endpoint: "https://push.test/handy" }, env);
+  gleich("ist die Anmeldung abgelaufen, sagt er das", [ab.status, ab.daten.grund], [410, "abgelaufen"]);
+  pushAntwort = () => 201;
+
+  await melden(env, "handy", [TAG + 60 * MIN]);
+  await ruf("/abmelden", { endpoint: "https://push.test/handy" }, env);
+  gleich("abgemeldet heißt still", (await laufen(env, TAG + 50 * MIN, TAG + 90 * MIN)).length, 0);
+}
+Date.now = echteUhr;
+window.setTimeout = echterWecker;
 
 ausgeben();
 </script>

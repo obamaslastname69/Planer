@@ -28,7 +28,7 @@
 <h1>Datenschutzerklärung</h1>
 <p class="stand">Für den Wochenplaner unter
 <a href="https://obamaslastname69.github.io/Planer/">obamaslastname69.github.io/Planer</a>
-· Stand: 27. Dezember 2026</p>
+· Stand: 28. Dezember 2026</p>
 
 <h2>Worum es sich handelt</h2>
 <p>Der Planer ist eine private Anwendung einer einzelnen Person für den
@@ -61,14 +61,17 @@ Berechtigungen:</p>
       kein Zugriff.</li>
 </ul>
 <p>Diese Daten bleiben im Google-Konto der Person, die sich anmeldet.
-Sie werden an keine andere Stelle übertragen. Die Berechtigung lässt
-sich jederzeit unter
+Sie werden an keine andere Stelle übertragen. Für die Erinnerungen
+merkt sich das Gerät gelesene Termine, bis sie vorbei sind; auch das
+bleibt auf dem Gerät. Die Berechtigung lässt sich jederzeit unter
 <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>
 widerrufen.</p>
 
 <h2>Eigener Erinnerungsdienst</h2>
-<p>Für Erinnerungen bei geschlossener Anwendung wird ein selbst
-betriebener Dienst bei Cloudflare Workers verwendet
+<p>In der eigenen Android-App stellt das Gerät die Wecker selbst, dabei
+wird nichts übertragen. Im Browser wird für Erinnerungen bei
+geschlossener Anwendung ein selbst betriebener Dienst bei Cloudflare
+Workers verwendet
 (<code>planer-push.harrerjonathan49.workers.dev</code>). An ihn werden
 übermittelt: die Push-Kennung des Browsers (ein vom Browserhersteller
 vergebener Adressat für Benachrichtigungen) sowie die reinen
@@ -109,8 +112,9 @@ Prüfungstrainer. Von Google werden keine Schriften geladen.</p>
 durch Leeren der Websitedaten im Browser. Die Sicherungsdatei in Google
 Drive lässt sich über die Verbindungseinstellungen des Google-Kontos
 entfernen. Beim eigenen Erinnerungsdienst verfallen abgelaufene
-Weckzeiten selbsttätig; die Anmeldung eines Geräts endet beim Abmelden
-oder nach längerer Nichtnutzung.</p>
+Weckzeiten selbsttätig; die Anmeldung eines Geräts endet, sobald die
+Erinnerungen dort ausgeschaltet werden, spätestens aber nach sechzig
+Tagen ohne Nutzung.</p>
 
 <h2>Verantwortlich</h2>
 <p>Jonathan Harrer, Österreich. Anfragen über die im Google-Projekt

@@ -11,6 +11,30 @@
    Die Push-Nachricht selbst ist leer. Das erspart die Verschlüsselung nach
    RFC 8291 und ist hier ausreichend, weil ohnehin nichts zu übertragen ist. */
 
+/* Steht in jeder Antwort auf eine Anmeldung und in der Auskunft (/status).
+   Daran merkt der Planer, ob hier noch eine alte Fassung läuft, und sagt es
+   unter "Erinnerungen" dazu. */
+const FASSUNG = 2;
+
+/* ── Sparsam mit dem Speicher ──────────────────────────────
+   Cloudflares Gratisstufe erlaubt am Tag 100.000-mal lesen, aber nur
+   1.000-mal schreiben und 1.000-mal auflisten. Der Auslöser läuft
+   1.440-mal am Tag. Die erste Fassung hat bei jedem Lauf einmal
+   geschrieben und einmal aufgelistet — am späten Nachmittag war das
+   Kontingent verbraucht, jeder weitere Lauf brach ab, und bis ein Uhr
+   früh kam keine einzige Erinnerung mehr.
+
+   Deshalb gilt: Im Minutentakt wird nur GELESEN. Geschrieben wird, wenn
+   wirklich geweckt wurde, und alle zehn Minuten ein Lebenszeichen. */
+const LEBENSZEICHEN_ALLE = 10 * 60000;
+const AUFLISTEN_ALLE = 30; /* Minuten */
+/* Ist ein Lauf ausgefallen oder eine Zustellung gescheitert, wird
+   nachgeholt, so viele Minuten danach. Nicht in jedem Lauf: Ist das
+   Kontingent doch einmal verbraucht, lässt sich auch nicht vermerken, dass
+   schon geweckt wurde, und dann klopfte der Dienst eine Viertelstunde lang
+   umsonst an. */
+const NACHHOLEN = [3, 8, 15];
+
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const textB64url = (s) => b64url(new TextEncoder().encode(s));
@@ -34,6 +58,16 @@ async function vapidToken(aud, jwkText, subject) {
   return `${kopf}.${rumpf}.${b64url(signatur)}`;
 }
 
+/* Drei Angaben entscheiden, ob der Weckruf ein schlafendes Handy erreicht:
+
+   Urgency  Ohne "high" darf Android die Nachricht liegen lassen, bis das
+            Gerät von selbst aufwacht. Liegt es eine Weile auf dem Tisch,
+            kann das eine Stunde dauern.
+   TTL      So lange hebt der Push-Dienst sie auf, wenn das Gerät gerade
+            nicht erreichbar ist. Früher waren es drei Minuten — zusammen
+            mit dem Punkt oben verfiel die Erinnerung, bevor sie ankam.
+   Topic    Stauen sich mehrere, bleibt nur die jüngste übrig. Eine genügt:
+            Was alles fällig ist, liest das Gerät ohnehin selbst nach. */
 async function pushSenden(endpoint, env) {
   const aud = new URL(endpoint).origin;
   const token = await vapidToken(aud, env.VAPID_JWK, env.VAPID_SUBJECT);
@@ -41,7 +75,9 @@ async function pushSenden(endpoint, env) {
     method: "POST",
     headers: {
       Authorization: `vapid t=${token}, k=${env.VAPID_PUBLIC}`,
-      TTL: "180",
+      TTL: "3600",
+      Urgency: "high",
+      Topic: "planer",
       "Content-Length": "0",
     },
   });
@@ -61,6 +97,116 @@ async function kennung(endpoint) {
    Auskunft falsch und der Cron-Lauf liest jede Minute Einträge, die ihn
    nichts angehen. */
 const istPushGeraet = (name) => !name.startsWith("_") && !name.startsWith("g:");
+
+/* Welche Geräte angemeldet sind. Auflisten ist teuer (siehe oben), darum
+   steht die Liste unter "_geraete" und wird nur jede halbe Stunde mit dem
+   echten Bestand verglichen. Das heilt auch den seltenen Fall, dass sich
+   zwei Geräte im selben Augenblick anmelden und eines das andere
+   überschreibt. */
+async function geraeteKennungen(env, vergleichen) {
+  let bekannt = null;
+  try { bekannt = JSON.parse(await env.PLANER.get("_geraete")); } catch (e) { }
+  if (!Array.isArray(bekannt)) bekannt = null;
+  if (bekannt && !vergleichen) return bekannt;
+  let echt;
+  try {
+    echt = (await env.PLANER.list()).keys.map((k) => k.name).filter(istPushGeraet).sort();
+  } catch (e) {
+    return bekannt || [];
+  }
+  if (JSON.stringify(echt) !== JSON.stringify(bekannt))
+    await env.PLANER.put("_geraete", JSON.stringify(echt)).catch(() => { });
+  return echt;
+}
+
+async function geraetVormerken(env, id) {
+  const bekannt = await geraeteKennungen(env, false);
+  if (bekannt.includes(id)) return;
+  await env.PLANER.put("_geraete", JSON.stringify([...bekannt, id].sort())).catch(() => { });
+}
+
+/* Damit sich von außen unterscheiden lässt, ob nichts fällig war oder ob
+   nie jemand nachsieht. Alle zehn Minuten genügt dafür. */
+async function lebenszeichen(env, jetzt) {
+  const zuletzt = Number(await env.PLANER.get("_letzterLauf")) || 0;
+  if (jetzt - zuletzt < LEBENSZEICHEN_ALLE - 5000) return;
+  await env.PLANER.put("_letzterLauf", String(jetzt), { expirationTtl: 7 * 86400 });
+}
+
+/* Wird eine Nachricht abgelehnt, steht der Grund in der Auskunft. Höchstens
+   alle halbe Stunde ein Eintrag — sonst frisst ein dauerhafter Fehler
+   genau das Kontingent auf, um das es oben geht. */
+async function fehlerMerken(env, jetzt, status, endpoint) {
+  let alt = null;
+  try { alt = JSON.parse(await env.PLANER.get("_letzterFehler")); } catch (e) { }
+  if (alt && jetzt - alt.zeit < 30 * 60000) return;
+  let wo = "";
+  try { wo = new URL(endpoint).hostname; } catch (e) { }
+  await env.PLANER.put("_letzterFehler", JSON.stringify({ zeit: jetzt, status, wo }),
+    { expirationTtl: 7 * 86400 });
+}
+
+/* Zweimal versuchen: Ein Aussetzer beim Push-Dienst des Browsers ist nach
+   ein paar Sekunden meist vorbei. */
+async function pushVersuchen(endpoint, env) {
+  for (let versuch = 0; ; versuch++) {
+    let antwort = null;
+    try { antwort = await pushSenden(endpoint, env); } catch (e) { }
+    const nochmal = !antwort || antwort.status === 429 || antwort.status >= 500;
+    if (!nochmal || versuch) return antwort || { ok: false, status: 0 };
+    await new Promise((weiter) => setTimeout(weiter, 4000));
+  }
+}
+
+/* Zu welcher Minute eine Weckzeit gehört */
+const minuteVon = (z) => Math.ceil(z / 60000 - 0.5);
+
+/* Ein Gerät wecken, wenn etwas fällig ist.
+
+   Jede Weckzeit gehört zu genau einer Minute, und jede Minute zu genau
+   einem Lauf — egal, ob der ein paar Sekunden zu spät anfängt. So geht
+   jede Nachricht einmal hinaus, ohne dass dafür etwas aufgeschrieben und
+   wieder gelesen werden müsste: Was hier geschrieben wird, sieht der
+   nächste Lauf womöglich erst eine Minute später.
+
+   Für das Nachholen braucht es trotzdem einen Vermerk. Er steht in einem
+   eigenen Eintrag und nicht in der Liste der Weckzeiten: Die kann die App
+   in derselben Sekunde neu schreiben, und dann hätte der Dienst mit seiner
+   älteren Kopie einen eben eingetragenen Termin wieder gelöscht. */
+async function geraetWecken(env, id, minute) {
+  const roh = await env.PLANER.get(id);
+  if (!roh) return;
+  let satz;
+  try { satz = JSON.parse(roh); } catch (e) { return; }
+  const zeiten = satz.zeiten || [];
+  let faellig = zeiten.filter((z) => minuteVon(z) === minute);
+  const verpasst = zeiten.filter((z) => NACHHOLEN.includes(minute - minuteVon(z)));
+  if (verpasst.length) {
+    const geweckt = Number(await env.PLANER.get("_geweckt:" + id)) || 0;
+    faellig = faellig.concat(verpasst.filter((z) => z > geweckt));
+  }
+  if (!faellig.length) return;
+
+  const antwort = await pushVersuchen(satz.endpoint, env);
+  /* 404/410: Der Browser kennt diese Anmeldung nicht mehr */
+  if (antwort.status === 404 || antwort.status === 410) {
+    await env.PLANER.delete(id);
+    return;
+  }
+  if (!antwort.ok) {
+    await fehlerMerken(env, Date.now(), antwort.status, satz.endpoint);
+    return;
+  }
+  await env.PLANER.put("_geweckt:" + id, String(Math.max(...faellig)), { expirationTtl: 86400 });
+}
+
+async function nachsehen(env, minute) {
+  await lebenszeichen(env, Date.now()).catch(() => { });
+  const geraete = await geraeteKennungen(env, minute % AUFLISTEN_ALLE === 5);
+  /* Jedes Gerät für sich: Klemmt eines, bekommen die anderen trotzdem
+     ihre Erinnerung. */
+  await Promise.allSettled(geraete.map((id) => geraetWecken(env, id, minute)));
+}
 
 /* Vergleich in gleichbleibender Zeit. Ein gewoehnlicher Vergleich bricht
    beim ersten falschen Zeichen ab - aus den Zeitunterschieden liesse sich
@@ -157,8 +303,8 @@ function zielErlaubt(ziel) {
   return /^https:\/\/[^\s]+$/.test(z) || /^http:\/\/localhost(:\d+)?\//.test(z);
 }
 
-export default {
-  async fetch(anfrage, env) {
+const wege = {
+  async bedienen(anfrage, env) {
     if (anfrage.method === "OPTIONS")
       return new Response(null, { headers: cors });
 
@@ -188,7 +334,8 @@ export default {
         zeiten,
         gesehen: Date.now(),
       }), { expirationTtl: 60 * 86400 });
-      return new Response(JSON.stringify({ ok: true, gemerkt: zeiten.length }),
+      await geraetVormerken(env, id);
+      return new Response(JSON.stringify({ ok: true, gemerkt: zeiten.length, fassung: FASSUNG }),
         { headers: { ...cors, "content-type": "application/json" } });
     }
 
@@ -214,19 +361,28 @@ export default {
         if (!roh) continue;
         let satz;
         try { satz = JSON.parse(roh); } catch (e) { continue; }
-        const zeiten = satz.zeiten || [];
+        const zeiten = (satz.zeiten || []).filter((z) => z > Date.now());
         offeneZeiten += zeiten.length;
         for (const z of zeiten)
-          if (z > Date.now() && (naechste === null || z < naechste)) naechste = z;
+          if (naechste === null || z < naechste) naechste = z;
       }
       const letzterLauf = Number(await env.PLANER.get("_letzterLauf")) || 0;
       const her = letzterLauf ? Math.round((Date.now() - letzterLauf) / 1000) : null;
+      let fehler = null;
+      try { fehler = JSON.parse(await env.PLANER.get("_letzterFehler")); } catch (e) { }
       return new Response(JSON.stringify({
+        fassung: FASSUNG,
         angemeldeteGeraete: geraete.length,
         offeneWeckzeiten: offeneZeiten,
         naechsteWeckzeitIn: naechste ? Math.round((naechste - Date.now()) / 60000) + " Minuten" : null,
-        cronLaeuft: her !== null && her < 300,
+        /* Das Lebenszeichen kommt nur alle zehn Minuten */
+        cronLaeuft: her !== null && her < 25 * 60,
         letzterCronLaufVorSekunden: her,
+        letzterFehler: fehler && {
+          vorMinuten: Math.round((Date.now() - fehler.zeit) / 60000),
+          status: fehler.status,
+          wo: fehler.wo,
+        },
         schluesselHinterlegt: !!env.VAPID_JWK,
         oeffentlicherSchluesselHinterlegt: !!env.VAPID_PUBLIC,
         /* Für die dauerhafte Anmeldung. Stehen beide auf true und
@@ -256,6 +412,12 @@ export default {
       } catch (e) {
         return new Response(JSON.stringify({ ok: false, grund: String(e && e.message || e) }),
           { status: 500, headers: { ...cors, "content-type": "application/json" } });
+      }
+      /* Anmeldung verfallen: hier gleich vergessen, dann legt der Planer
+         beim nächsten Melden eine frische an */
+      if (antwort.status === 404 || antwort.status === 410) {
+        await env.PLANER.delete(id);
+        return jsonAntwort({ ok: false, grund: "abgelaufen" }, 410);
       }
       return new Response(JSON.stringify({ ok: antwort.ok, status: antwort.status }),
         { headers: { ...cors, "content-type": "application/json" } });
@@ -295,7 +457,9 @@ export default {
       const liste = Object.keys(nach).map((k) => nach[k])
         .sort((a, b) => b.zeit - a.zeit)
         .slice(0, 50);
-      await env.PLANER.put("_mails", JSON.stringify(liste), { expirationTtl: 30 * 86400 });
+      /* Nichts Neues, nichts zu schreiben */
+      if (neu)
+        await env.PLANER.put("_mails", JSON.stringify(liste), { expirationTtl: 30 * 86400 });
       return new Response(JSON.stringify({ ok: true, neu: neu, gesamt: liste.length }),
         { headers: { ...cors, "content-type": "application/json" } });
     }
@@ -400,11 +564,13 @@ export default {
          Google schickt gelegentlich einen neuen Erneuerungsschlüssel
          mit - dann gilt ab jetzt der. */
       const jetzt = Date.now();
-      await env.PLANER.put(id, JSON.stringify({
-        ...satz,
-        erneuerung: g.refresh_token || satz.erneuerung,
-        gesehen: jetzt,
-      }), { metadata: { gesehen: jetzt }, expirationTtl: GERAET_TTL });
+      try {
+        await env.PLANER.put(id, JSON.stringify({
+          ...satz,
+          erneuerung: g.refresh_token || satz.erneuerung,
+          gesehen: jetzt,
+        }), { metadata: { gesehen: jetzt }, expirationTtl: GERAET_TTL });
+      } catch (e) { /* Speicher heute voll: Der Zugang gilt trotzdem */ }
 
       return jsonAntwort({
         ok: true,
@@ -452,38 +618,25 @@ export default {
     return new Response("Push-Dienst des Wochenplaners", { headers: cors });
   },
 
+};
+
+export default {
+  /* Bricht unterwegs etwas ab — etwa weil der Speicher für heute voll ist —,
+     bekommt die App eine Antwort, mit der sie etwas anfangen kann. Vorher
+     kam Cloudflares Fehlerseite, und die ließ der Browser gar nicht erst
+     durch: In der App sah es aus, als gäbe es den Dienst nicht. */
+  async fetch(anfrage, env) {
+    try {
+      return await wege.bedienen(anfrage, env);
+    } catch (e) {
+      const voll = /limit/i.test(String(e && e.message || e));
+      return jsonAntwort({ ok: false, grund: voll ? "speicher_voll" : "fehler" }, 503);
+    }
+  },
+
   /* Läuft laut wrangler.toml jede Minute */
   async scheduled(ereignis, env, ctx) {
-    ctx.waitUntil((async () => {
-      const jetzt = Date.now();
-      /* Festhalten, dass der Cron läuft — sonst lässt sich von außen nicht
-         unterscheiden, ob nichts fällig war oder ob nie jemand nachsieht. */
-      await env.PLANER.put("_letzterLauf", String(jetzt), { expirationTtl: 7 * 86400 });
-      const liste = await env.PLANER.list();
-      for (const eintrag of liste.keys) {
-        if (!istPushGeraet(eintrag.name)) continue; /* Verwaltung und Dauerzugänge */
-        const roh = await env.PLANER.get(eintrag.name);
-        if (!roh) continue;
-        let satz;
-        try {
-          satz = JSON.parse(roh);
-        } catch (e) { continue; }
-
-        /* Fällig ist alles, was gerade dran ist oder knapp verpasst wurde —
-           ein Cron-Lauf kann sich um eine Minute verspäten. */
-        const faellig = (satz.zeiten || []).filter((z) => z <= jetzt + 30000 && z > jetzt - 180000);
-        if (!faellig.length) continue;
-
-        const antwort = await pushSenden(satz.endpoint, env);
-        /* 404/410: Der Browser kennt diese Anmeldung nicht mehr */
-        if (antwort.status === 404 || antwort.status === 410) {
-          await env.PLANER.delete(eintrag.name);
-          continue;
-        }
-        const rest = (satz.zeiten || []).filter((z) => z > jetzt + 30000);
-        await env.PLANER.put(eintrag.name, JSON.stringify({ ...satz, zeiten: rest }),
-          { expirationTtl: 60 * 86400 });
-      }
-    })());
+    const minute = Math.round((ereignis.scheduledTime || Date.now()) / 60000);
+    ctx.waitUntil(nachsehen(env, minute));
   },
 };

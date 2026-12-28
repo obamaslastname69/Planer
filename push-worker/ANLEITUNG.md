@@ -11,7 +11,10 @@ muss jemand von außen anklopfen. Dieser kleine Dienst ist dieser Jemand.
 Keine Titel, keine Orte, keinen Inhalt. Was ansteht, liest der Planer beim
 Aufwachen aus deinem Gerät.
 
-**Kosten:** keine. Die kostenlose Stufe reicht bei weitem.
+**Kosten:** keine. Die kostenlose Stufe reicht.
+
+**In der eigenen Android-App braucht es das alles nicht:** Dort stellt das
+Handy die Wecker selbst. Der Dienst ist für den Planer im Browser da.
 
 Rechne mit zehn Minuten.
 
@@ -98,7 +101,28 @@ sie hoch. Danach ist es fertig.
 
 ---
 
+## Neue Fassung einspielen
+
+Ändert sich `worker.js`, muss die Datei einmal von Hand hinüber. Das
+dauert zwei Minuten; Speicher, Schlüssel und Wecker bleiben, wie sie sind.
+
+1. [worker.js](https://raw.githubusercontent.com/obamaslastname69/planer/main/push-worker/worker.js)
+   öffnen, alles markieren und kopieren.
+2. In Cloudflare **Workers & Pages → planer-push → Edit code**. Dort alles
+   markieren und löschen, das Kopierte einfügen, **Deploy**.
+3. Die eigene Adresse mit `/status` am Ende aufrufen. Dort muss jetzt
+   `"fassung": 2` stehen.
+
+---
+
 ## Wenn nichts kommt
+
+**Zuerst im Planer:** Unter *Erinnerungen* auf **Ausprobieren** tippen. Das
+geht die ganze Kette durch und sagt, wo es hakt.
+
+**Kommt es nur bis zum späten Nachmittag?** Dann läuft hier noch die alte
+Fassung, siehe oben. Sie hat bei jedem Blick auf die Uhr etwas
+aufgeschrieben und damit jeden Tag das Kontingent aufgebraucht.
 
 **Kommt „Push-Dienst des Wochenplaners"?** Wenn nicht, ist Schritt 4 oder
 das Deploy schiefgegangen.
@@ -107,11 +131,17 @@ das Deploy schiefgegangen.
 Dort steht live, was ankommt.
 
 **Auf dem Handy:** Android-Einstellungen → Apps → Chrome →
-Benachrichtigungen erlauben. Bei Xiaomi zusätzlich unter Akku die
-Optimierung für Chrome ausnehmen — sonst schläft der Browser weg.
+Benachrichtigungen erlauben, und unter Akku „Keine Beschränkung" wählen —
+sonst schläft der Browser weg.
 
-**Kosten im Blick:** Der Cron läuft rund 43.000-mal im Monat, die
-kostenlose Stufe erlaubt 100.000 Aufrufe **pro Tag**.
+**In der eigenen App:** Was sie bremst, steht unter *Erinnerungen*, mit
+einem Knopf zur richtigen Einstellung. Auf Xiaomi braucht sie den
+**Autostart**, sonst sind alle Wecker weg, sobald du sie wegwischst.
+
+**Das Kontingent im Blick:** Die kostenlose Stufe erlaubt am Tag 100.000-mal
+lesen, aber nur je 1.000-mal schreiben und auflisten. Der Dienst braucht
+davon rund 4.500, 170 und 50. Neu gezählt wird ab Mitternacht Weltzeit,
+also ab 1 Uhr früh, im Sommer ab 2.
 
 ---
 
@@ -270,5 +300,6 @@ Mails. Nur der Erneuerungsschlüssel, und der ist auf die beiden
 Berechtigungen beschränkt, die der Planer braucht.
 
 **Zum Prüfen:** `push-worker/selbsttest.html` über einen lokalen Server
-öffnen. Die Seite spielt den ganzen Ablauf mit nachgebautem Speicher und
-nachgebautem Google durch — ohne Netz, ohne Konto, ohne Schlüssel.
+öffnen. Die Seite spielt den ganzen Ablauf und einen vollen Tag
+Erinnerungen durch, mit nachgebautem Speicher und nachgebautem Google —
+ohne Netz, ohne Konto, ohne Schlüssel.

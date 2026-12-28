@@ -54,6 +54,7 @@ window.PLANER_CLIENT_ID = "";
 <script src="chess.min.js"></script>
 <script src="aufgaben.js"></script>
 <script src="eigene-aufgaben.js"></script>
+<script src="hinweise.js"></script>
 <script src="app.js"></script>
 
 <script>
@@ -666,8 +667,9 @@ window.PLANER_CLIENT_ID = "";
   pruefe("nur die Gewohnheit mit Uhrzeit weckt",
     weck.every(function (w) { return w.id.indexOf("gewohnheit-h1-") === 0; }),
     "bekommen: " + JSON.stringify(weck.map(function (w) { return w.id; })));
-  pruefe("Weckzeiten liegen in der Zukunft",
-    weck.every(function (w) { return w.weckzeit > Date.now(); }));
+  gleich("und zwar an jedem der drei Tage", weck.length, 3);
+  gleich("die Uhrzeit stimmt an jedem davon",
+    weck.map(function (w) { return Hinweise.uhr(w.weckzeit); }), ["07:00", "07:00", "07:00"]);
   pruefe("der Titel der Gewohnheit steht drin",
     weck.length === 0 || weck[0].titel === "Stille Zeit");
   var checksHeute = {};
@@ -768,8 +770,6 @@ window.PLANER_CLIENT_ID = "";
       { weckzeit: Date.now() + 3600000, titel: "Thermo", text: "14:00" },
       { weckzeit: Date.now() + 7200000, titel: "Stille Zeit", text: "07:00" }
     ])), 2);
-  gleich("und bekommt genau die drei noetigen Felder",
-    Object.keys(JSON.parse(gestellt)[0]).sort().join(","), "text,titel,weckzeit");
   weckerNativ().testen();
   pruefe("der Probewecker laesst sich ausloesen", getestet === true);
 
@@ -779,6 +779,127 @@ window.PLANER_CLIENT_ID = "";
     weckerErlaubt() === false);
   window.PlanerWecker = undefined;
   pruefe("danach ist wieder keiner da", weckerNativ() === null);
+
+  /* ── Erinnerungen: woran erinnert wird ──
+     Die Liste muss stimmen, egal welche Woche gerade offen ist und ob
+     die Anmeldung bei Google noch gilt. Beides war lange nicht so. */
+  gruppe("Erinnerungen — was ansteht");
+  var eJetzt = new Date(2027, 0, 13, 12, 20).getTime(); /* Mittwoch */
+  var eStand = function (mehr) {
+    return Object.assign({ blocks: [], template: [], materialized: {}, routines: [], checks: {}, kurse: {},
+      notify: { vorlauf: 10 }, vorrat: { stand: 0, tage: {} }, fokus: null }, mehr);
+  };
+  var eListe = function (mehr) { return hinweisListe(eStand(mehr), eJetzt); };
+  var eWann = function (ms) { var d = new Date(ms); return dayKey(d) + " " + Hinweise.uhr(ms); };
+  var eBlock = function (mehr) {
+    return Object.assign({ id: "b1", day: "2027-01-14", start: 600, dur: 90, title: "Lernblock", cat: "fokus" }, mehr);
+  };
+  gleich("zehn Minuten vor dem Termin", eListe({ blocks: [eBlock()] }).map(function (e) { return eWann(e.weckzeit); }), ["2027-01-14 09:50"]);
+  gleich("ohne Vorlauf auf die Minute", eListe({ blocks: [eBlock()], notify: { vorlauf: 0 } }).map(function (e) { return eWann(e.weckzeit); }), ["2027-01-14 10:00"]);
+  gleich("Erledigtes, Ganztägiges, Namenloses und Fernes bleibt still", eListe({ blocks: [
+    eBlock({ status: "done" }), eBlock({ id: "b2", allDay: true }), eBlock({ id: "b3", title: "" }), eBlock({ id: "b4", day: "2027-02-20" }),
+  ] }).length, 0);
+  gleich("was gerade läuft, bleibt auf der Liste, bis es vorbei ist", eListe({ blocks: [
+    eBlock({ day: "2027-01-13", start: 720, dur: 30 }), eBlock({ id: "b2", day: "2027-01-13", start: 600, dur: 60 }),
+  ] }).map(function (e) { return e.id; }), ["b1"]);
+  var eVorlage = [{ id: "v1", weekday: 0, start: 600, dur: 60, title: "Lerngruppe", cat: "fokus", auto: true }];
+  gleich("wöchentliche Blöcke zählen auch in Wochen, die noch niemand aufgeschlagen hat",
+    eListe({ template: eVorlage }).map(function (e) { return eWann(e.weckzeit); }), ["2027-01-18 09:50", "2027-01-25 09:50"]);
+  gleich("ist die Woche schon angelegt, gilt nur, was wirklich im Plan steht",
+    eListe({ template: eVorlage, materialized: { "2027-01-18": true } }).map(function (e) { return eWann(e.weckzeit); }), ["2027-01-25 09:50"]);
+  gleich("Vorlagen ohne Automatik erinnern nicht",
+    eListe({ template: [Object.assign({}, eVorlage[0], { auto: false })] }).length, 0);
+
+  var eGoogle = [];
+  sammleTermine({ items: [
+    { id: "zug", summary: "Zug nach Wien", start: { dateTime: "2027-01-14T05:10:00+01:00" }, end: { dateTime: "2027-01-14T05:50:00+01:00" } },
+    { id: "lager", summary: "Hüttenwochenende", start: { dateTime: "2027-01-15T16:00:00+01:00" }, end: { dateTime: "2027-01-17T12:00:00+01:00" } },
+    { id: "feier", summary: "Feiertag", start: { date: "2027-01-16" }, end: { date: "2027-01-17" } },
+    { id: "vo", summary: "Statistik VO", location: "HS 3", start: { dateTime: "2027-01-14T14:00:00+01:00" }, end: { dateTime: "2027-01-14T15:30:00+01:00" } },
+  ] }, { label: "Uni" }, "c0", [], eGoogle);
+  var eVorrat = vorratDazu({ stand: 0, tage: {} }, new Date(eJetzt), 14, { wecken: eGoogle, fehlend: [] }, eJetzt);
+  gleich("aus dem Kalender: auch der Zug um 5:10, Mehrtägiges nur einmal, Ganztägiges gar nicht",
+    eListe({ vorrat: eVorrat }).map(function (e) { return e.titel; }), ["Zug nach Wien", "Statistik VO", "Hüttenwochenende"]);
+  gleich("der Raum steht dabei", eListe({ vorrat: eVorrat })[1].ort, "HS 3");
+  gleich("was als eigener Eintrag schon da ist, klingelt nicht zweimal",
+    eListe({ vorrat: eVorrat, blocks: [eBlock({ start: 840, title: "Statistik VO", gcalId: "vo" })] })
+      .filter(function (e) { return e.titel === "Statistik VO"; }).length, 1);
+  gleich("abgewählt bleibt der Kalender still",
+    eListe({ vorrat: eVorrat, notify: { vorlauf: 10, kalender: false } }).length, 0);
+
+  var eGewohnheit = [{ id: "r1", title: "Stille Zeit", taeglich: true, zeit: "20:00" }];
+  gleich("Gewohnheiten an jedem offenen Tag",
+    eListe({ routines: eGewohnheit, checks: { "2027-01-13": ["r1"] } }).length, 13);
+  var eFokus = { title: "Statistik", phase: "focus", round: 1, rounds: 4, endsAt: eJetzt + 1500000, paused: false };
+  gleich("der Fokus-Timer meldet sich auch bei gesperrtem Handy",
+    eListe({ fokus: eFokus }).map(function (e) { return [e.titel, eWann(e.weckzeit)]; }), [["Zeit für eine Pause", "2027-01-13 12:45"]]);
+  gleich("angehalten oder mit abgeschaltetem Weckton nicht",
+    [eListe({ fokus: Object.assign({}, eFokus, { paused: true }) }).length,
+      eListe({ fokus: eFokus, notify: { vorlauf: 10, ton: false } }).length], [0, 0]);
+  /* In der Nacht auf den 28. März 2027 fehlt eine Stunde. "Mitternacht
+     plus zehn Stunden" läge an dem Tag bei elf Uhr. */
+  gleich("am Tag der Zeitumstellung stimmt die Uhrzeit",
+    [Hinweise.uhr(Hinweise.zeitpunkt("2027-03-28", 600)), Hinweise.uhr(Hinweise.zeitpunkt("2027-10-31", 600))], ["10:00", "10:00"]);
+
+  /* ── Kalendervorrat ── */
+  gruppe("Erinnerungen — Kalender auf Vorrat");
+  var vTermin = function (id, tag) { return { id: id, tag: tag, title: id, von: 1, bis: 2, ort: "", gcalRawId: id }; };
+  var vAlt = { stand: 5, tage: {
+    "2027-01-12": [vTermin("gc-c0-gestern", "2027-01-12")],
+    "2027-01-14": [vTermin("gc-c0-alt", "2027-01-14"), vTermin("gc-c1-uni", "2027-01-14")],
+    "2027-01-20": [vTermin("gc-c0-fern", "2027-01-20")],
+  } };
+  var vNeu = vorratDazu(vAlt, new Date(2027, 0, 13), 3,
+    { wecken: [vTermin("gc-c0-neu", "2027-01-14")], fehlend: [{ praefix: "c1" }] }, eJetzt);
+  gleich("Gelesenes ersetzt nur die gelesenen Tage, ein klemmender Kalender behält seine",
+    Object.keys(vNeu.tage).sort().map(function (t) { return t + " " + vNeu.tage[t].map(function (x) { return x.id; }).join(","); }),
+    ["2027-01-13 ", "2027-01-14 gc-c1-uni,gc-c0-neu", "2027-01-15 ", "2027-01-20 gc-c0-fern"]);
+  gleich("Vergangenes fällt hinaus", vNeu.tage["2027-01-12"], undefined);
+  gleich("als gelesen gilt es nur, wenn heute dabei war",
+    [vNeu.stand, vorratDazu(vAlt, new Date(2027, 1, 1), 7, { wecken: [], fehlend: [] }, eJetzt).stand], [eJetzt, 5]);
+
+  /* ── Der Speicher, den App und Hintergrunddienst teilen ── */
+  gruppe("Erinnerungen — genau einmal");
+  var MINUTE = 60000;
+  var hEin = function (mehr) {
+    return Object.assign({ id: "t1", art: "termin", weckzeit: eJetzt - MINUTE, beginn: eJetzt + 9 * MINUTE,
+      ende: eJetzt + 99 * MINUTE, titel: "Statistik", ort: "HS 3" }, mehr);
+  };
+  pruefe("schon Gezeigtes bleibt gezeigt",
+    Hinweise.mischen([hEin({ gezeigt: 7 })], [hEin()], eJetzt)[0].gezeigt === 7);
+  pruefe("verlegt heißt: klingelt neu",
+    !Hinweise.mischen([hEin({ gezeigt: 7 })], [hEin({ weckzeit: eJetzt + 60 * MINUTE })], eJetzt)[0].gezeigt);
+  pruefe("eben eingetragen und die Weckzeit ist schon vorbei: still",
+    !!Hinweise.mischen([], [hEin()], eJetzt)[0].gezeigt);
+  pruefe("lag sie schon da, ist sie noch dran",
+    !Hinweise.mischen([hEin()], [hEin()], eJetzt)[0].gezeigt);
+  var hSpaeter = hEin({ id: "t1" + Hinweise.SPAETER, weckzeit: eJetzt + 9 * MINUTE });
+  gleich("auf später Verschobenes überlebt neues Stellen",
+    Hinweise.mischen([hEin({ gezeigt: 7 }), hSpaeter], [hEin()], eJetzt).map(function (e) { return e.id; }), ["t1", "t1~spaeter"]);
+  gleich("und verschwindet, wenn der Termin gelöscht oder verlegt wird",
+    [Hinweise.mischen([hEin({ gezeigt: 7 }), hSpaeter], [], eJetzt).length,
+      Hinweise.mischen([hEin({ gezeigt: 7 }), hSpaeter], [hEin({ beginn: eJetzt + 40 * MINUTE })], eJetzt).length], [0, 1]);
+  var hDran = function (mehr, frist, vorgriff) { return Hinweise.faellige([hEin(mehr)], eJetzt, frist, vorgriff).length; };
+  gleich("fällig ist, was dran und noch nicht gezeigt ist", [hDran({}), hDran({ gezeigt: 1 }), hDran({ weckzeit: eJetzt + 30000 })], [1, 0, 0]);
+  gleich("der Weckruf von außen darf eine halbe Minute zu früh sein", hDran({ weckzeit: eJetzt + 30000 }, undefined, 45000), 1);
+  gleich("nachgereicht wird eine Stunde lang, aber nicht nach dem Ende",
+    [hDran({ weckzeit: eJetzt - 59 * MINUTE }), hDran({ weckzeit: eJetzt - 61 * MINUTE }), hDran({ beginn: eJetzt - 30 * MINUTE, ende: eJetzt - MINUTE })], [1, 0, 0]);
+  gleich("der Dienst bekommt jeden Zeitpunkt nur einmal",
+    Hinweise.weckzeiten([hEin({ weckzeit: eJetzt + 5 }), hEin({ id: "t2", weckzeit: eJetzt + 5 }), hEin({ id: "t3", weckzeit: eJetzt + 9 }), hEin()], eJetzt), [eJetzt + 5, eJetzt + 9]);
+  gleich("Merkzettel sind keine Erinnerungen", Hinweise.kommende([{ id: "_dienst", weckzeit: eJetzt + 5 }], eJetzt).length, 0);
+
+  gruppe("Erinnerungen — was darauf steht");
+  gleich("vorher", Hinweise.text(hEin(), eJetzt - MINUTE), "in 10 Min. · 12:29–13:59 · HS 3");
+  gleich("lange vorher", Hinweise.text(hEin({ beginn: eJetzt + 90 * MINUTE, ende: 0, ort: "" }), eJetzt), "in 1 Std. 30 Min. · 13:50");
+  gleich("zu Beginn", Hinweise.text(hEin({ beginn: eJetzt }), eJetzt), "jetzt · 12:20–13:59 · HS 3");
+  gleich("kam sie zu spät an, steht auch das da",
+    Hinweise.text(hEin({ beginn: eJetzt - 12 * MINUTE }), eJetzt), "läuft seit 12 Min. · 12:08–13:59 · HS 3");
+  gleich("Gewohnheiten ohne Countdown", Hinweise.text({ art: "gewohnheit", beginn: eJetzt }, eJetzt), "Gewohnheit · 12:20");
+  gleich("nochmal: erst zu Beginn, kurz davor in zehn Minuten, bei Gewohnheiten in dreißig",
+    [Hinweise.spaeterWahl(hEin(), eJetzt), Hinweise.spaeterWahl(hEin(), eJetzt + 8 * MINUTE), Hinweise.spaeterWahl({ art: "gewohnheit" }, eJetzt)]
+      .map(Hinweise.spaeterWort), ["Zu Beginn nochmal", "In 10 Min. nochmal", "In 30 Min. nochmal"]);
+  gleich("Knöpfe: abhaken nur bei Gewohnheiten, beim Fokus-Timer keine",
+    ["termin", "gewohnheit", "fokus"].map(function (art) { return Hinweise.anzeige(hEin({ art: art }), eJetzt).optionen.actions.length; }), [1, 2, 0]);
 
   /* ── Pruefungen: vorbei von kommend trennen ──
      Vorher standen vergangene Pruefungen obenan - sie sind ja die
@@ -2251,6 +2372,41 @@ window.PLANER_CLIENT_ID = "";
     } catch (e) {
       pruefe("der Abdruck lässt sich berechnen", false, String(e && e.message || e));
     }
+
+    /* ── Übergabe an die eigene App ── */
+    gruppe("Erinnerungen — Übergabe an die eigene App");
+    try {
+      var rufe = [], lager = "[]";
+      var uListe = [
+        { id: "laeuft", art: "termin", weckzeit: Date.now() - 60000, beginn: Date.now() + 540000, ende: Date.now() + 9e6, titel: "Läuft schon", ort: "" },
+        { id: "morgen", art: "termin", weckzeit: Date.now() + 8e7, beginn: Date.now() + 8e7 + 600000, ende: Date.now() + 9e7, titel: "Morgen", ort: "HS 1" },
+        { id: "fokus-1", art: "fokus", weckzeit: Date.now() + 9e5, beginn: Date.now() + 9e5, ende: Date.now() + 2e6, titel: "Zeit für eine Pause", text: "5 Minuten durchatmen" },
+      ];
+      var alteApp = { erlaubt: function () { return true; }, stellen: function (j) { rufe.push(JSON.parse(j)); return 1; }, testen: function () {} };
+      weckerZuletzt = "";
+      window.PlanerWecker = alteApp;
+      var uAlt = await hinweiseStellen(uListe);
+      gleich("die alte App bekommt nur Kommendes, ohne Fokus-Timer", rufe[0].map(function (e) { return e.titel; }), ["Morgen"]);
+      pruefe("mit fertigem Text, denn sie rechnet ihn nicht selbst aus", /^in 10 Min\. · .* · HS 1$/.test(rufe[0][0].text), rufe[0][0].text);
+      await hinweiseStellen(uListe);
+      gleich("Unverändertes wird nicht neu gestellt", rufe.length, 1);
+      weckerZuletzt = "";
+      window.PlanerWecker = Object.assign({}, alteApp, {
+        zustand: function () { return "{}"; },
+        stellen: function (j) { rufe.push(JSON.parse(j)); lager = JSON.stringify(JSON.parse(j).concat({ id: "morgen~spaeter", weckzeit: Date.now() + 8.5e7, titel: "Morgen" })); return 3; },
+        liste: function () { return lager; },
+      });
+      var uNeu = await hinweiseStellen(uListe);
+      gleich("die neue App bekommt die ganze Liste", rufe[1].length, 3);
+      gleich("angezeigt wird, was sie daraus gemacht hat, samt Verschobenem",
+        uNeu.kommend.map(function (e) { return e.id; }), ["fokus-1", "morgen", "morgen~spaeter"]);
+      await hinweiseAbstellen();
+      gleich("Ausschalten sagt alles ab", rufe[2], []);
+      void uAlt;
+    } catch (e) {
+      pruefe("die Übergabe läuft durch", false, String(e && e.message || e));
+    }
+    window.PlanerWecker = undefined;
 
     /* ── Der Prüfungstrainer ──
        Er ist eine eigene Seite und hat Farben, Kamm und Symbole deshalb
