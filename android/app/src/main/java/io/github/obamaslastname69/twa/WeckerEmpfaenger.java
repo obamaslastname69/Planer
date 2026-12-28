@@ -5,31 +5,19 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Nimmt entgegen, was der Wecker ausloest.
+ * Nimmt entgegen, was der Wecker ausloest und was am Hinweis getippt wird.
  *
- * Zwei Faelle: Eine faellige Erinnerung wird angezeigt. Und nach einem
- * Neustart des Telefons sind alle Alarme des Systems verschwunden -
- * dann werden sie aus der aufbewahrten Liste neu gestellt, sonst
- * herrschte ab dem naechsten Neustart Stille.
+ * Alles Uebrige sind Meldungen des Systems: Nach einem Neustart sind die
+ * Alarme weg und muessen aus der aufbewahrten Liste neu gestellt werden,
+ * sonst herrschte ab dann Stille. Dasselbe nach einer neuen Fassung der App.
  */
 public class WeckerEmpfaenger extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context c, Intent absicht) {
-        if (absicht == null) return;
-        String aktion = absicht.getAction();
-
-        if (Intent.ACTION_BOOT_COMPLETED.equals(aktion)
-                || "android.intent.action.QUICKBOOT_POWERON".equals(aktion)) {
-            Wecker.nachNeustartWiederherstellen(c);
-            return;
-        }
-
-        if (Wecker.AKTION.equals(aktion)) {
-            Wecker.zeigen(c,
-                    absicht.getStringExtra(Wecker.FELD_TITEL),
-                    absicht.getStringExtra(Wecker.FELD_TEXT),
-                    absicht.getIntExtra(Wecker.FELD_NR, 0));
-        }
+        String aktion = absicht == null ? null : absicht.getAction();
+        if (Wecker.AKTION_GRIFF.equals(aktion)) Wecker.griff(c, absicht);
+        else if (Wecker.AKTION_PROBE.equals(aktion)) Wecker.probeAngekommen(c);
+        else if (aktion != null) Wecker.geweckt(c);
     }
 }

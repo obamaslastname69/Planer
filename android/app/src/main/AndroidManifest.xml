@@ -15,6 +15,10 @@
     <!-- Nach einem Neustart sind alle Alarme des Systems weg und muessen
          neu gestellt werden, sonst herrscht ab dann Stille. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Damit die App fragen darf, ob das Akku-Sparen sie auslassen soll.
+         Manche Hersteller schicken sie sonst samt Weckern schlafen. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="true"
@@ -68,15 +72,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Nicht von aussen ansprechbar: Meldungen des Systems kommen
+             trotzdem an, aber keine andere App kann hier klingeln lassen. -->
         <receiver
             android:name=".WeckerEmpfaenger"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="io.github.obamaslastname69.twa.WECKEN" />
-            </intent-filter>
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

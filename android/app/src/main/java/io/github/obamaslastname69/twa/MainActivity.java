@@ -1,12 +1,12 @@
 package io.github.obamaslastname69.twa;
 
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.View;
+import android.provider.Settings;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
@@ -14,6 +14,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import java.lang.ref.WeakReference;
 
 /**
  * Der Wochenplaner als eigenstaendige App.
@@ -42,6 +44,10 @@ public class MainActivity extends Activity {
     private static final String HOST = "obamaslastname69.github.io";
     private static final int WUNSCH_HINWEISE = 7001;
 
+    /* Ob der Planer gerade zu sehen ist */
+    static volatile boolean sichtbar = false;
+    private static WeakReference<MainActivity> offen = new WeakReference<>(null);
+
     private WebView web;
 
     /**
@@ -65,17 +71,19 @@ public class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface
         public boolean erlaubt() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
-            return checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return Wecker.erlaubt(MainActivity.this);
         }
 
         @android.webkit.JavascriptInterface
         public void erlaubnisAnfragen() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    /* Vor Android 13 gibt es keine Frage, nur den Schalter */
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        einstellungOeffnen("hinweise");
+                        return;
+                    }
                     requestPermissions(
                             new String[]{ android.Manifest.permission.POST_NOTIFICATIONS },
                             WUNSCH_HINWEISE);
@@ -83,23 +91,107 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** Liste als JSON: [{weckzeit, titel, text}, ...] */
+        /** Die ganze Liste als JSON, Aufbau siehe hinweise.js */
         @android.webkit.JavascriptInterface
         public int stellen(String json) {
             return Wecker.stellen(MainActivity.this, json);
         }
 
+        /** Was daraus geworden ist, samt auf spaeter Verschobenem */
+        @android.webkit.JavascriptInterface
+        public String liste() {
+            return Wecker.liste(MainActivity.this);
+        }
+
+        /** Was am Hinweis erledigt wurde. Einmal geholt, ist es weg. */
+        @android.webkit.JavascriptInterface
+        public String handgriffe() {
+            return Wecker.handgriffe(MainActivity.this);
+        }
+
+        /** Ob dem Wecker etwas im Weg steht */
+        @android.webkit.JavascriptInterface
+        public String zustand() {
+            return Wecker.zustand(MainActivity.this);
+        }
+
+        /** Fuehrt an die Stelle, wo es sich wegraeumen laesst */
+        @android.webkit.JavascriptInterface
+        public void einstellung(final String was) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    einstellungOeffnen(was);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void probe(int sekunden) {
+            Wecker.probe(MainActivity.this, sekunden);
+        }
+
         @android.webkit.JavascriptInterface
         public void testen() {
-            Wecker.zeigen(MainActivity.this, "Wochenplaner",
-                    "So sieht eine Erinnerung aus.", 999);
+            Wecker.beispiel(MainActivity.this, "Wochenplaner", "So sieht eine Erinnerung aus.");
         }
+    }
+
+    private void einstellungOeffnen(String was) {
+        Uri paket = Uri.fromParts("package", getPackageName(), null);
+        Intent ziel = null;
+        if ("hinweise".equals(was) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ziel = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        } else if ("genau".equals(was) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ziel = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, paket);
+        } else if ("akku".equals(was)) {
+            ziel = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, paket);
+        } else if ("autostart".equals(was)) {
+            /* Gibt es nur auf Xiaomi, und dort nur unter diesem Namen */
+            ziel = new Intent().setComponent(new ComponentName("com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+        }
+        /* Fehlt die Seite auf diesem Handy, tut es die allgemeine zur App */
+        if (ziel == null || !starten(ziel)) {
+            starten(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, paket));
+        }
+    }
+
+    private boolean starten(Intent ziel) {
+        try {
+            startActivity(ziel);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Der offenen Seite Bescheid geben. Ist sie zu, holt sie es nach. */
+    static void sagDerSeite(String ereignis) {
+        MainActivity a = offen.get();
+        if (a != null && a.web != null) {
+            a.web.evaluateJavascript("window.dispatchEvent(new Event('" + ereignis + "'))", null);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        sichtbar = true;
+    }
+
+    @Override
+    protected void onPause() {
+        sichtbar = false;
+        super.onPause();
     }
 
     @Override
     protected void onCreate(Bundle zustand) {
         super.onCreate(zustand);
 
+        offen = new WeakReference<>(this);
         web = new WebView(this);
         web.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -183,14 +275,9 @@ public class MainActivity extends Activity {
     private boolean nachDraussen(Uri ziel) {
         if (ziel == null) return false;
         if (HOST.equals(ziel.getHost())) return false;
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, ziel));
-        } catch (Exception e) {
-            /* Kein Browser da, der das oeffnen koennte: dann lieber hier
-               anzeigen als gar nichts tun. */
-            return false;
-        }
-        return true;
+        /* Kein Browser da, der das oeffnen koennte: dann lieber hier
+           anzeigen als gar nichts tun. */
+        return starten(new Intent(Intent.ACTION_VIEW, ziel));
     }
 
     /**
@@ -218,17 +305,17 @@ public class MainActivity extends Activity {
     private void zeigeFehler(String grund, String adresse) {
         String html = "<!DOCTYPE html><html lang=de><meta charset=utf-8>"
                 + "<meta name=viewport content='width=device-width,initial-scale=1'>"
-                + "<body style=\"background:#E4E6E1;color:#191D1A;margin:0;padding:24px;"
+                + "<body style=\"background:#E9F0F7;color:#132A42;margin:0;padding:24px;"
                 + "font-family:ui-monospace,monospace;font-size:13px;line-height:1.6\">"
-                + "<div style=\"max-width:40ch;margin:0 auto;background:#FAFAF8;"
-                + "border:1px solid #191D1A;border-radius:6px;padding:18px\">"
+                + "<div style=\"max-width:40ch;margin:0 auto;background:#FFFFFF;"
+                + "border:1px solid #D0DDE9;border-radius:12px;padding:18px\">"
                 + "<div style=\"font-weight:600;font-size:15px;margin-bottom:8px\">"
                 + "Die Seite konnte nicht geladen werden</div>"
                 + "<p>Meist fehlt nur das Netz. Der Planer selbst ist nicht kaputt — "
                 + "deine Daten liegen auf dem Gerät.</p>"
-                + "<pre style=\"white-space:pre-wrap;background:#EDEEEA;padding:10px;"
+                + "<pre style=\"white-space:pre-wrap;background:#ECF2F8;padding:10px;"
                 + "border-radius:4px;font-size:12px\">" + escape(grund) + "\n" + escape(adresse) + "</pre>"
-                + "<p><a href=\"" + START + "\" style=\"color:#12657F\">Nochmal versuchen</a></p>"
+                + "<p><a href=\"" + START + "\" style=\"color:#1F5A93\">Nochmal versuchen</a></p>"
                 + "</div></body></html>";
         if (web != null) web.loadDataWithBaseURL(START, html, "text/html", "utf-8", null);
     }
