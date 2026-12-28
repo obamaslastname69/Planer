@@ -10,8 +10,13 @@ window.PLANER_CLIENT_ID = "746363255529-a67p9oi92lhi73q5e4u4abkucbcj8lcu.apps.go
    label = Name, der im Planer am Termin steht
    color = Farbe für Termine ohne eigene Google-Farbe (optional)
 
-   Diese Kalender werden nur gelesen. Eigene Lernblöcke landen weiterhin
-   im Hauptkalender. */
+   Eigene Lernblöcke landen weiterhin im Hauptkalender.
+
+   Ändern lässt sich ein Termin nur in einem Kalender, der dir gehört.
+   Einen abonnierten (Kennung "@import.calendar.google.com", wie der
+   Stundenplan unten) gibt Google nur zum Lesen heraus — auch in Google
+   Calendar selbst. Der Planer erkennt das an der Kennung; mit
+   "schreiben: true" bzw. "schreiben: false" lässt es sich übersteuern. */
 window.PLANER_EXTRA_CALENDARS = [
   {
     id: "dnci3uksk1rm3hloqamgov9jk0v5aikq@import.calendar.google.com",

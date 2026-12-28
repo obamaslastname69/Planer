@@ -1272,9 +1272,21 @@ const GC_API = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 /* Termin-Adresse eines beliebigen Kalenders — die ID enthält ein @ und muss kodiert werden */
 const gcEventsUrl = (calendarId) => "https://www.googleapis.com/calendar/v3/calendars/"
     + encodeURIComponent(calendarId || "primary") + "/events";
+/* Welche Kalender sich überhaupt ändern lassen.
+
+   Ein Kalender, den man aus einer Adresse abonniert hat, gehört einem
+   nicht: Google gibt ihn nur zum Lesen heraus - auch in Google Calendar
+   selbst steht dort kein Stift. Erkennbar ist das an der Kennung:
+   "@import.calendar.google.com" sind abonnierte, "@group.v.calendar"
+   sind Googles eigene (Feiertage, Mondphasen). Eigene Zweitkalender
+   heißen dagegen "@group.calendar.google.com" und sind beschreibbar.
+
+   In config.js lässt sich das mit "schreiben: true/false" übersteuern,
+   falls Google die Namen einmal ändert. */
+const GC_NUR_LESEN = /@(import\.calendar|group\.v\.calendar)\.google\.com$/i;
 /* Gelesen wird der eigene Kalender plus alles, was in config.js steht */
 function gcReadCalendars() {
-    const list = [{ id: "primary", label: "", color: null }];
+    const list = [{ id: "primary", label: "", color: null, schreiben: true }];
     const extra = (typeof window !== "undefined" && window.PLANER_EXTRA_CALENDARS) || [];
     for (const eintrag of extra) {
         if (!eintrag)
@@ -1282,7 +1294,8 @@ function gcReadCalendars() {
         const cal = typeof eintrag === "string" ? { id: eintrag } : eintrag;
         if (!cal.id || cal.id === "primary")
             continue;
-        list.push({ id: cal.id, label: cal.label || "", color: cal.color || null });
+        list.push({ id: cal.id, label: cal.label || "", color: cal.color || null,
+            schreiben: cal.schreiben === undefined ? !GC_NUR_LESEN.test(cal.id) : !!cal.schreiben });
     }
     return list;
 }
@@ -2197,7 +2210,11 @@ async function gcFetch(url, opts, retried) {
         throw new Error("Zugriff verweigert (403) — Drive-API aktiviert?");
     if (!res.ok)
         throw new Error("Google " + res.status);
-    return res.json();
+    /* Löschen beantwortet Google mit 204 und ohne Inhalt. res.json() würde
+       daran scheitern und ein geglücktes Löschen als Fehler aussehen lassen. */
+    if (res.status === 204)
+        return {};
+    return res.json().catch(() => ({}));
 }
 async function loadCalendar(weekStart) {
     const from = new Date(weekStart);
@@ -2243,16 +2260,30 @@ function sammleTermine(data, cal, praefix, out) {
         /* Ort und Beschreibung kommen bei Uni-Kalendern fast immer mit -
            dort stehen Raumnummer und die Angaben zur Lehrveranstaltung.
            Beides wurde bisher weggeworfen. */
+        const beschrRoh = String(ev.description || "");
         const base = { title: title, cat: "extern", color: color, external: true,
             ort: (ev.location || "").trim(), beschreibung: textAusHtml(ev.description),
-            gcalRawId: String(ev.id || ""), calLabel: cal.label || "" };
+            gcalRawId: String(ev.id || ""), calLabel: cal.label || "",
+            /* Woher er kommt und ob man ihn ändern darf - beides braucht
+               das Detailfenster, um Felder zum Tippen statt nur zum Lesen
+               zu zeigen. */
+            calId: cal.id, schreibbar: !!cal.schreiben && !!ev.id,
+            /* Der Planer zeigt die Beschreibung als reinen Text: HTML ist
+               herausgenommen, Langes gekürzt. Genau so zurückzuschreiben
+               hieße, Links und Formatierung zu vernichten. Eine solche
+               Beschreibung bleibt deshalb zum Lesen. */
+            beschrFest: /<[a-z!\/]/i.test(beschrRoh) || beschrRoh.length > 1500 };
         /* Ganztägig: end.date ist der Tag NACH dem letzten Tag */
         if (ev.start && ev.start.date) {
             let d = new Date(ev.start.date + "T00:00:00");
             const last = new Date(((ev.end && ev.end.date) || ev.start.date) + "T00:00:00");
+            /* Ein ganztägiger Termin über mehrere Tage steht hier als ein
+               Kästchen je Tag. Ihn von einem dieser Tage aus zu verschieben
+               hieße, aus der ganzen Woche Urlaub einen Tag zu machen. */
+            const mehrtaegig = addDays(d, 1) < last;
             let guard = 0;
             while (d < last && guard++ < 60) {
-                out.push({ ...base, id: "gc-" + eid + "-" + dayKey(d), day: dayKey(d), allDay: true, start: 0, dur: 0 });
+                out.push({ ...base, id: "gc-" + eid + "-" + dayKey(d), day: dayKey(d), allDay: true, start: 0, dur: 0, zeitFest: mehrtaegig });
                 d = addDays(d, 1);
             }
             if (guard === 0)
@@ -2281,6 +2312,11 @@ function sammleTermine(data, cal, praefix, out) {
                     allDay: false,
                     cont: cur > s0, // läuft von gestern herein
                     goesOn: segEnd < end, // läuft morgen weiter
+                    /* Ein Termin über Mitternacht steht hier als Tagesstück.
+                       Daran die Zeit zu verstellen hieße, das halbe Stück
+                       für den ganzen Termin zu nehmen - also lieber gar
+                       nicht. Titel und Ort bleiben änderbar. */
+                    zeitFest: cur > s0 || segEnd < end,
                 });
             }
             cur = midnight;
@@ -2335,6 +2371,62 @@ async function deleteFromCalendar(gcalId) {
         await gcFetch(GC_API + "/" + gcalId, { method: "DELETE" });
     }
     catch (e) { /* schon weg oder keine Rechte - kein Grund zum Abbruch */ }
+    return true;
+}
+/* ── Einen Termin aus dem Kalender hier ändern ──────────────
+   Bisher war ein Google-Termin im Planer nur zum Anschauen: Titel, Zeit
+   und Raum kamen von dort und mussten auch dort geändert werden. Dafür
+   musste man die App verlassen - bei einer verschobenen Übung der
+   häufigste Grund, überhaupt in den Kalender zu wechseln.
+
+   Geschickt werden nur die Felder, die sich wirklich geändert haben.
+   Alles andere am Termin - Gäste, Wiederholung, Erinnerungen, Anhänge -
+   bleibt dadurch unangetastet. Ein PATCH mit dem ganzen Termin würde
+   genau das plattmachen.
+
+   Bei einem Termin aus einer Serie trifft es nur diesen einen: Google
+   liefert mit singleEvents jede Wiederholung als eigenen Termin mit
+   eigener Kennung, und die ändert man einzeln. Genau das ist gewollt -
+   "diese Übung ist verschoben", nicht "alle". */
+function gcTerminUrl(block) {
+    return gcEventsUrl(block.calId) + "/" + encodeURIComponent(block.gcalRawId);
+}
+async function changeCalendarEvent(block, patch) {
+    const body = {};
+    if ("title" in patch)
+        body.summary = String(patch.title || "").trim() || "Termin";
+    if ("ort" in patch)
+        body.location = String(patch.ort || "").trim();
+    if ("beschreibung" in patch)
+        body.description = String(patch.beschreibung || "");
+    const neueZeit = ("start" in patch) || ("dur" in patch) || ("day" in patch);
+    if (neueZeit) {
+        const tag = patch.day || block.day;
+        if (block.allDay) {
+            /* Ganztägig kennt Google nur als Datum, und "end.date" ist der
+               Tag NACH dem letzten. */
+            body.start = { date: tag };
+            body.end = { date: dayKey(addDays(new Date(tag + "T00:00:00"), spanTage(block))) };
+        }
+        else {
+            const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Vienna";
+            const s0 = "start" in patch ? patch.start : block.start;
+            const d0 = Math.max(5, "dur" in patch ? patch.dur : block.dur);
+            const s = new Date(tag + "T00:00:00");
+            s.setMinutes(s0);
+            const e = new Date(tag + "T00:00:00");
+            e.setMinutes(s0 + d0);
+            body.start = { dateTime: s.toISOString(), timeZone: tz };
+            body.end = { dateTime: e.toISOString(), timeZone: tz };
+        }
+    }
+    if (Object.keys(body).length === 0)
+        return false;
+    await gcFetch(gcTerminUrl(block), { method: "PATCH", body: JSON.stringify(body) });
+    return true;
+}
+async function deleteCalendarEvent(block) {
+    await gcFetch(gcTerminUrl(block), { method: "DELETE" });
     return true;
 }
 /* ── Todoist ───────────────────────────────────────────────
@@ -4439,7 +4531,6 @@ function PlannerApp() {
         return i === -1 ? (t < STUDY_WEEKS[0].from ? 0 : STUDY_WEEKS.length - 1) : i;
     });
     const [panel, setPanel] = useState("todos");
-    const [editor, setEditor] = useState(null);
     /* Rezepte: geöffnet zum Lesen bzw. zum Bearbeiten (jeweils die id) */
     const [recipeOpen, setRecipeOpen] = useState(null);
     const [recipeEdit, setRecipeEdit] = useState(null);
@@ -4828,7 +4919,6 @@ function PlannerApp() {
                 template: state.template.filter((t) => t.id !== block.tplId),
                 blocks: state.blocks.map((b) => (b.id === block.id ? { ...b, tplId: null } : b)),
             });
-            setEditor((e) => (e ? { ...e, tplId: null } : e));
             return;
         }
         const tid = uid();
@@ -4842,7 +4932,6 @@ function PlannerApp() {
             template: [...state.template, entry],
             blocks: state.blocks.map((b) => (b.id === block.id ? { ...b, tplId: tid } : b)),
         });
-        setEditor((e) => (e ? { ...e, tplId: tid } : e));
     };
     /* Ganze Woche in den Kalender schreiben */
     const syncWeek = async () => {
@@ -5431,13 +5520,13 @@ function PlannerApp() {
     const neuRef = useRef(null);
     const [bestaetigt, setBestaetigt] = useState("");
     useEffect(() => {
-        if (detailId || editor || !neuRef.current)
+        if (detailId || !neuRef.current)
             return;
         const b = state.blocks.find((x) => x.id === neuRef.current);
         neuRef.current = null;
         if (b && b.title)
             setBestaetigt((b.title + " ist auf der Karte.").length <= SATZ_MAX ? b.title + " ist auf der Karte." : "Ist auf der Karte.");
-    }, [detailId, editor]);
+    }, [detailId]);
     useEffect(() => {
         if (!bestaetigt)
             return;
@@ -5748,11 +5837,84 @@ function PlannerApp() {
         ...prev,
         blocks: prev.blocks.map((b) => (b.id === id ? { ...b, day: day, start: start, synced: false } : b)),
     }));
+    /* Im Raster geschoben wird mit dem ganzen Block statt nur seiner
+       Kennung: Ein Google-Termin liegt nicht im eigenen Stand, sein
+       Verschieben muss zu Google. */
+    const verschiebeBlock = (b, day, start) => (b.external
+        ? aendereTermin(b, { day: day, start: start })
+        : moveBlock(b.id, day, start));
     const removeBlockAndCalendar = (id) => {
         const b = state.blocks.find((x) => x.id === id);
         if (b && b.gcalId)
             deleteFromCalendar(b.gcalId);
         removeBlock(id);
+    };
+    /* ── Einen Google-Termin vom Planer aus ändern ───────────
+       Der Termin liegt nicht im eigenen Stand, sondern in "external" -
+       einer Liste, die bei jedem Abgleich neu von Google kommt. Geändert
+       wird deshalb in zwei Schritten: erst auf dem Schirm, damit das
+       Antippen sofort etwas tut, dann bei Google.
+
+       Klemmt es dort, kommt der alte Stand zurück. Sonst stünde im
+       Planer etwas anderes als im Kalender, und beim nächsten Abgleich
+       wäre die Änderung wortlos wieder weg - das wäre das Schlimmste von
+       beidem.
+
+       Ein Termin über Mitternacht steht als mehrere Tagesstücke in der
+       Liste, ein mehrtägiger ganztägiger ebenso. Deshalb trifft die
+       Änderung alle Stücke mit derselben Google-Kennung. */
+    const externPatch = (b, patch) => {
+        const naechster = { ...b, ...patch };
+        /* Die Kennung eines Tagesstücks endet auf seinem Tag. Zieht der
+           Termin um, muss sie mitziehen - sonst stünde er in der Spalte
+           von gestern. */
+        if (patch.day && patch.day !== b.day)
+            naechster.id = String(b.id).replace(/\d{4}-\d{2}-\d{2}$/, patch.day);
+        return naechster;
+    };
+    const aendereTermin = async (block, patch) => {
+        if (!block || !block.external || !block.schreibbar)
+            return;
+        const vorher = external;
+        const gleich = (b) => b.gcalRawId === block.gcalRawId && b.calId === block.calId;
+        setExternal((liste) => liste.map((b) => (gleich(b) ? externPatch(b, patch) : b)));
+        /* Steht das Detailfenster offen und zieht der Termin um, bekommt
+           es eine neue Kennung - sonst ginge es beim Umziehen zu. */
+        if (patch.day && patch.day !== block.day)
+            setDetailId((id) => (id === block.id ? String(id).replace(/\d{4}-\d{2}-\d{2}$/, patch.day) : id));
+        try {
+            await changeCalendarEvent(block, patch);
+            setSync({ status: "ok", msg: "Im Google Kalender geändert" });
+            /* Zieht der Termin in eine andere Woche, geht die Woche mit.
+               Erst jetzt, nicht vorher: Der Wechsel holt den Kalender neu,
+               und das darf nicht geschehen, solange Google die Änderung
+               noch nicht hat. */
+            if (patch.day && !weekKeys.includes(patch.day))
+                setWeekStart(mondayOf(new Date(patch.day + "T00:00:00")));
+        }
+        catch (err) {
+            setExternal(vorher);
+            if (patch.day && patch.day !== block.day)
+                setDetailId(block.id);
+            setSync({ status: "error", msg: String((err && err.message) || "").includes("403")
+                    ? "Diesen Kalender lässt Google nur lesen."
+                    : "Google hat die Änderung nicht angenommen." });
+        }
+    };
+    const loescheTermin = async (block) => {
+        if (!block || !block.external || !block.schreibbar)
+            return;
+        const vorher = external;
+        setExternal((liste) => liste.filter((b) => !(b.gcalRawId === block.gcalRawId && b.calId === block.calId)));
+        setDetailId(null);
+        try {
+            await deleteCalendarEvent(block);
+            setSync({ status: "ok", msg: "Aus dem Google Kalender gelöscht" });
+        }
+        catch (err) {
+            setExternal(vorher);
+            setSync({ status: "error", msg: "Löschen hat nicht geklappt." });
+        }
     };
     const removeBlock = (id) => persist((prev) => ({ ...prev, blocks: prev.blocks.filter((b) => b.id !== id) }));
     const handleSlotClick = (day, minutes) => {
@@ -6235,7 +6397,6 @@ function PlannerApp() {
             const gid = await pushToCalendar(block);
             updateBlock(block.id, { synced: true, gcalId: gid || block.gcalId || null });
             setSync({ status: "ok", msg: "In Google Calendar gespeichert" });
-            setEditor((e) => (e && e.id === block.id ? { ...e, synced: true } : e));
         }
         catch {
             setSync({ status: "error", msg: "Speichern fehlgeschlagen. Nochmal versuchen." });
@@ -6656,6 +6817,31 @@ function PlannerApp() {
         .pl-input{background:var(--card);border:1px solid var(--line);color:var(--ink);width:100%;
           transition:border-color .2s var(--weich),box-shadow .2s var(--weich);}
         .pl-input:focus{outline:2px solid var(--fokus);outline-offset:-1px;}
+        /* Der Kopf eines Eintrags steht mittig wie der Titel auf einer
+           Karte: oben die Kategorie, darunter der Name, darunter ein Grat
+           und erst dann die Angaben. */
+        .pl-kopfmitte{position:relative;text-align:center;}
+        .pl-kopfzu{position:absolute;top:10px;right:10px;padding:6px;line-height:0;}
+        /* Ein Strich mit einem kleinen Gipfel darin - derselbe, der
+           überall in der App für "hier" steht. */
+        .pl-grat{display:flex;align-items:flex-end;justify-content:center;gap:7px;margin:12px 0 10px;}
+        .pl-grat i{display:block;height:1px;width:100%;max-width:104px;margin-bottom:1px;
+          background:currentColor;opacity:.32;}
+        /* Der Titel im Kopf des Eintrags ist ein Eingabefeld, sieht aber
+           aus wie die Überschrift, die er ist: kein Rahmen, kein Kasten.
+           Erst beim Tippen zeigt ein Strich darunter, dass man hier ist. */
+        .pl-kopftitel{display:block;width:100%;background:none;border:0;padding:0 0 2px;
+          font-size:24px;line-height:1.15;font-weight:600;color:var(--ink);text-align:center;
+          border-bottom:1px solid transparent;transition:border-color .2s var(--weich);}
+        .pl-kopftitel::placeholder{color:var(--ink);opacity:.42;font-weight:500;}
+        .pl-kopftitel:focus{outline:none;border-bottom-color:var(--ink);}
+        /* Den Tag verschiebt man, indem man das Datum antippt. Die native
+           Datumsauswahl liegt dafür unsichtbar genau darüber - ein
+           zweites Feld daneben wäre nur ein weiteres Kästchen. */
+        .pl-tagwahl{position:relative;display:inline-block;
+          border-bottom:1px dashed var(--line);cursor:pointer;}
+        .pl-tagwahl input{position:absolute;inset:0;width:100%;height:100%;
+          opacity:0;border:0;padding:0;margin:0;background:none;cursor:pointer;}
         /* Der Dialog stand vorher in einer harten fast schwarzen Linie -
            jetzt hebt ihn ein weicher Schatten von der Seite ab */
         .pl-sheet{background:var(--card);border:1px solid var(--line-soft);
@@ -6883,7 +7069,7 @@ function PlannerApp() {
                             React.createElement(Kette, { pfad: KETTE_FERN, hoch: 36 }))),
                     React.createElement("div", { className: "flex-1 min-w-0" },
                         React.createElement("div", { className: `pl-raster ${manualPick ? "pl-arm" : ""}` },
-                            React.createElement(Grid, { visibleDays: visibleDays, todayKey: todayKey, now: now, blocksFor: blocksFor, onSlot: handleSlotClick, onBlock: (b) => setDetailId(b.id), onMove: moveBlock, gridRef: gridRef, ppm: ppm, maxH: gridMaxH,
+                            React.createElement(Grid, { visibleDays: visibleDays, todayKey: todayKey, now: now, blocksFor: blocksFor, onSlot: handleSlotClick, onBlock: (b) => setDetailId(b.id), onMove: verschiebeBlock, gridRef: gridRef, ppm: ppm, maxH: gridMaxH,
                                 woche: days, laeufe: laeufe, offenId: detailId,
                                 selectedDay: selectedDay, onSelectDay: setSelectedDay,
                                 /* Unter dem Raster kommt am großen Schirm nichts
@@ -6987,8 +7173,21 @@ function PlannerApp() {
             },
             onToggleEx: toggleExercise, onWeight: setWeight,
             onEditSession: editSession, onRemoveSession: removeSession,
-            onClose: () => setDetailId(null), onEdit: () => { setEditor(detailBlock); setDetailId(null); }, onStatus: (st) => setBlockStatus(detailBlock.id, st), onSave: (patch) => updateBlock(detailBlock.id, patch), onKurs: kursSetzen, onFocus: (b) => { startFocus(b); setDetailId(null); }, onMakeTodo: blockZuTodo, todo: detailBlock && detailBlock.todoId ? state.todos.find((t) => t.id === detailBlock.todoId) : null, onDelete: () => { removeBlockAndCalendar(detailBlock.id); setDetailId(null); }, onSync: () => syncBlock(detailBlock), syncing: sync.status === "loading" })),
-        editor && (React.createElement(BlockEditor, { block: editor, onClose: () => setEditor(null), onSave: (patch) => { updateBlock(editor.id, patch); setEditor((e) => ({ ...e, ...(typeof patch === "function" ? patch(e) : patch) })); }, onDelete: () => { removeBlock(editor.id); setEditor(null); }, onSync: () => syncBlock(editor), onRepeat: toggleRepeat, projects: state.projects || [], syncing: sync.status === "loading" })),
+            onClose: () => setDetailId(null),
+            onStatus: (st) => setBlockStatus(detailBlock.id, st),
+            /* Zieht ein Eintrag auf einen Tag in einer anderen Woche, geht
+               die Woche mit - sonst wäre er von einem Tippen auf das Datum
+               einfach verschwunden. */
+            onSave: (patch) => {
+                updateBlock(detailBlock.id, patch);
+                if (patch && typeof patch !== "function" && patch.day)
+                    setWeekStart(mondayOf(new Date(patch.day + "T00:00:00")));
+            },
+            onKurs: kursSetzen,
+            onTermin: (patch) => aendereTermin(detailBlock, patch),
+            onTerminWeg: () => loescheTermin(detailBlock),
+            onRepeat: toggleRepeat,
+            onFocus: (b) => { startFocus(b); setDetailId(null); }, onMakeTodo: blockZuTodo, todo: detailBlock && detailBlock.todoId ? state.todos.find((t) => t.id === detailBlock.todoId) : null, onDelete: () => { removeBlockAndCalendar(detailBlock.id); setDetailId(null); }, onSync: () => syncBlock(detailBlock), syncing: sync.status === "loading" })),
         offenesRezept && (React.createElement(RecipeView, {
             recipe: offenesRezept, onClose: () => setRecipeOpen(null),
             onEdit: () => { setRecipeEdit(offenesRezept.id); setRecipeOpen(null); },
@@ -10010,11 +10209,16 @@ function Grid({ visibleDays, woche, laeufe, todayKey, now, blocksFor, onSlot, on
         ro.observe(el);
         return () => ro.disconnect();
     }, [schiene, n]);
+    /* Einen Termin aus einem eigenen Google-Kalender darf man genauso
+       schieben wie einen eigenen Eintrag - das Verschieben landet dann
+       bei Google. Ein abonnierter Stundenplan und ein Stück eines
+       Termins über Mitternacht bleiben liegen. */
+    const schiebbar = (b) => !!onMove && !b.allDay && (!b.external || (b.schreibbar && !b.zeitFest));
     const beginDrag = (e, b) => {
-        if (b.external || b.allDay || !onMove)
+        if (!schiebbar(b))
             return;
         dragRef.current = {
-            id: b.id, day: b.day, start: b.start, dur: b.dur,
+            id: b.id, block: b, day: b.day, start: b.start, dur: b.dur,
             x0: e.clientX, y0: e.clientY, moved: false,
         };
     };
@@ -10045,7 +10249,7 @@ function Grid({ visibleDays, woche, laeufe, todayKey, now, blocksFor, onSlot, on
         if (!d || !d.moved || !preview)
             return;
         if (preview.day !== d.day || preview.start !== d.start) {
-            onMove(d.id, preview.day, preview.start);
+            onMove(d.block, preview.day, preview.start);
             buzz(10);
         }
     };
@@ -10225,7 +10429,7 @@ function Grid({ visibleDays, woche, laeufe, todayKey, now, blocksFor, onSlot, on
                                        Termine zeitlich überschneiden */
                                     left: `calc(${e.spalte * anteil}% + ${eng ? 1 : 2}px)`,
                                     width: `calc(${anteil}% - ${eng ? 3 : 5}px)`,
-                                    cursor: b.external || b.allDay ? "default" : "grab",
+                                    cursor: schiebbar(b) ? "grab" : "default",
                                     zIndex: dragged ? 20 : b.id === offenId ? 9 : undefined,
                                     background: leer ? "transparent" : blass ? ton.fertig : ton.flaeche,
                                     border: leer ? `1.5px dashed ${hexA(lift(c), .55)}` : "none",
@@ -11486,72 +11690,77 @@ function relTime(block, now) {
     const her = Math.round(m / 60 / 24);
     return { label: her === 1 ? "vor einem Tag" : `vor ${her} Tagen`, past: true };
 }
-/* Ort, Notiz und eine eigene Farbe für einen Eintrag.
-
-   Ein Eintrag hatte bisher nur Titel, Beginn, Dauer und Kategorie. Für
-   eine Lehrveranstaltung fehlte damit das Wichtigste: in welchem Raum
-   sie stattfindet.
-
-   Geschrieben wird erst beim Verlassen des Feldes, nicht bei jedem
-   Tastendruck - sonst landete jeder einzelne Buchstabe im Verlauf für
-   "Rückgängig" und ginge in den Abgleich. */
-function BlockZusatz({ block, farbe, onSave, onKurs }) {
-    const [offen, setOffen] = useState(false);
-    const [ort, setOrt] = useState(block.ort || "");
-    const [notiz, setNotiz] = useState(block.notiz || "");
-    useEffect(() => { setOrt(block.ort || ""); setNotiz(block.notiz || ""); }, [block.id]);
-
-    /* Ein Termin aus Google wird bei jedem Abgleich neu geholt. Was hier
-       geändert wird, kann deshalb nicht am Termin hängen, sondern liegt
-       unter dem Namen der Lehrveranstaltung - und gilt damit für alle
-       Termine desselben Namens. Für eine Vorlesung ist genau das
-       gewollt. */
-    const fremd = !!block.external;
-    const schreiben = (patch) => fremd
-        ? onKurs(block.title, patch)
-        : onSave({ ...patch, synced: false });
-    const sichern = (feld, wert) => {
-        if ((block[feld] || "") === wert)
-            return;
-        schreiben({ [feld]: wert });
+/* Ein Textfeld, das erst beim Verlassen speichert. Bei jedem Tastendruck
+   zu speichern hieße: jeder einzelne Buchstabe landet im Verlauf für
+   "Rückgängig" und geht in den Abgleich. */
+function FeldSpaet({ wert, onFertig, mehrzeilig, ...rest }) {
+    const [text, setText] = useState(wert || "");
+    useEffect(() => { setText(wert || ""); }, [wert]);
+    const gemeinsam = {
+        value: text,
+        onChange: (e) => setText(e.target.value),
+        onBlur: () => { if ((wert || "") !== text.trim()) onFertig(text.trim()); },
+        ...rest,
     };
-    /* Ein Raum, den Google mitliefert, bleibt stehen - er wäre nach dem
-       nächsten Abgleich ohnehin wieder da. Fehlt er, darf man ihn selbst
-       eintragen. */
-    const ortFest = fremd && !!block.ort && !block.ortEigen;
-    return (React.createElement("div", { className: "flex flex-col gap-2" },
-        /* Die Beschreibung aus dem Kalender steht nur da - geändert wird
-           sie dort, nicht hier. Sonst wäre sie beim nächsten Abgleich
-           wieder überschrieben. */
-        block.beschreibung && React.createElement("div", { className: "rounded px-3 py-2", style: {
-                background: "var(--card)", border: "1px solid var(--line)",
-            } },
-            React.createElement("div", { className: "text-xs pl-muted", style: { marginBottom: 4 } },
-                "Aus dem Kalender"),
-            React.createElement("p", { className: "text-sm leading-relaxed", style: {
-                    whiteSpace: "pre-wrap", wordBreak: "break-word",
-                } }, block.beschreibung)),
-        React.createElement("div", { className: "flex items-center gap-2" },
-            React.createElement(OrtIcon, { size: 14, style: { color: "var(--muted)", flexShrink: 0 } }),
-            ortFest
-                ? React.createElement("span", { className: "text-sm break-words" }, block.ort)
-                : React.createElement("input", {
-                    value: ort,
-                    onChange: (e) => setOrt(e.target.value),
-                    onBlur: () => sichern("ort", ort.trim()),
-                    onKeyDown: (e) => { if (e.key === "Enter") e.target.blur(); },
-                    placeholder: "Raum oder Ort — z. B. HS 3",
-                    className: "pl-input px-2 py-1.5 rounded text-sm flex-1",
-                })),
-        React.createElement("textarea", {
-            value: notiz,
-            onChange: (e) => setNotiz(e.target.value),
-            onBlur: () => sichern("notiz", notiz.trim()),
-            placeholder: "Notiz — Vortragende, Unterlagen, was mitzubringen ist …",
+    return mehrzeilig
+        ? React.createElement("textarea", gemeinsam)
+        : React.createElement("input", { ...gemeinsam, onKeyDown: (e) => { if (e.key === "Enter") e.target.blur(); } });
+}
+/* Der Raum. Eine Zeile, immer sichtbar: Bei einer Lehrveranstaltung ist
+   das nach Titel und Zeit das Wichtigste.
+
+   Bei einem Termin aus einem Kalender, den Google nur zum Lesen
+   herausgibt, kann der Raum nicht am Termin hängen - der wird bei jedem
+   Abgleich neu geholt und wäre wieder weg. Er liegt dann unter dem NAMEN
+   der Lehrveranstaltung und gilt für alle Termine desselben Namens. Für
+   eine Vorlesung ist genau das gewollt. */
+function BlockOrt({ block, onSchreiben }) {
+    /* Einen Raum, den Google mitliefert, überschreibt man nicht: Er wäre
+       nach dem nächsten Abgleich ohnehin wieder da. */
+    const fest = !!block.external && !block.schreibbar && !!block.ort && !block.ortEigen;
+    return (React.createElement("div", { className: "flex items-center gap-2" },
+        React.createElement(OrtIcon, { size: 14, style: { color: "var(--muted)", flexShrink: 0 } }),
+        fest
+            ? React.createElement("span", { className: "text-sm break-words" }, block.ort)
+            : React.createElement(FeldSpaet, {
+                wert: block.ort || "",
+                onFertig: (v) => onSchreiben({ ort: v }),
+                placeholder: "Raum oder Ort — z. B. HS 3",
+                className: "pl-input px-2 py-1.5 rounded text-sm flex-1",
+            })));
+}
+/* Was im Kalender unter dem Termin steht. Bei einer Lehrveranstaltung
+   sind das die Angaben zur Lehrveranstaltung, bei einem eigenen Termin,
+   was man sich selbst dazugeschrieben hat. Nur änderbar, wenn der
+   Kalender einem gehört - sonst wäre es beim nächsten Abgleich wieder
+   überschrieben. */
+function BlockBeschreibung({ block, onSchreiben }) {
+    if (block.schreibbar && !block.beschrFest)
+        return React.createElement(FeldSpaet, {
+            wert: block.beschreibung || "",
+            onFertig: (v) => onSchreiben({ beschreibung: v }),
+            mehrzeilig: true,
             rows: 2,
+            placeholder: "Beschreibung im Kalender",
             className: "pl-input px-2 py-1.5 rounded text-sm",
             style: { resize: "vertical" },
-        }),
+        });
+    if (!block.beschreibung)
+        return null;
+    return (React.createElement("div", { className: "rounded px-3 py-2", style: {
+            background: "var(--card)", border: "1px solid var(--line)",
+        } },
+        React.createElement("div", { className: "text-xs pl-muted", style: { marginBottom: 4 } }, "Aus dem Kalender"),
+        React.createElement("p", { className: "text-sm leading-relaxed", style: {
+                whiteSpace: "pre-wrap", wordBreak: "break-word",
+            } }, block.beschreibung)));
+}
+/* Die eigene Farbe eines Eintrags. Bei einem Kalendertermin gilt sie für
+   alle Termine desselben Namens - "Thermodynamik ist orange" soll für
+   das ganze Semester gelten, nicht nur für nächsten Dienstag. */
+function BlockFarbe({ block, farbe, onSchreiben }) {
+    const [offen, setOffen] = useState(false);
+    return (React.createElement(React.Fragment, null,
         React.createElement("div", { className: "flex items-center gap-2" },
             React.createElement("span", { className: "mono text-xs pl-muted" }, "Farbe"),
             React.createElement("button", {
@@ -11561,21 +11770,17 @@ function BlockZusatz({ block, farbe, onSave, onKurs }) {
                 "aria-label": "Farbe ändern",
             }),
             block.color && React.createElement("button", {
-                onClick: () => { schreiben({ color: null }); setOffen(false); },
+                onClick: () => { onSchreiben({ color: null }); setOffen(false); },
                 className: "pl-btn px-2 py-1 rounded mono text-xs",
-            }, fremd ? "wieder wie im Kalender" : "wieder wie die Kategorie")),
+            }, block.external ? "wieder wie im Kalender" : "wieder wie die Kategorie")),
         offen && React.createElement("div", { className: "pl-rise grid gap-1", style: { gridTemplateColumns: "repeat(8,1fr)" } },
             PALETTE.map((c) => React.createElement("button", {
                 key: c,
-                onClick: () => { schreiben({ color: c }); setOffen(false); },
+                onClick: () => { onSchreiben({ color: c }); setOffen(false); },
                 className: "rounded-sm",
                 style: { background: blockTon(c).flaeche, height: 30, border: c === grundton(farbe) ? "2px solid var(--ink)" : "none" },
                 "aria-label": "Farbe " + c,
-            }))),
-        /* Ohne diesen Satz wäre es verwirrend: Man ändert einen Termin
-           und plötzlich sehen alle gleichnamigen anders aus. */
-        fremd && React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
-            "Gilt für alle Termine mit dem Namen „", block.title, "\" — Kalendertermine werden bei jedem Abgleich neu geholt, deshalb merkt sich der Planer das am Namen.")));
+            })))));
 }
 
 /* ── Die Einheit direkt am Termin eintragen ─────────────────
@@ -11628,17 +11833,61 @@ function BlockTraining({ block, training, onLog, onToggleEx, onWeight, onEditSes
             React.createElement(Plus, { size: 12 }),
             kurz(x.name)))))));
 }
-function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onEdit, onStatus, onDelete, onSync, onSave, onKurs, onFocus, onMakeTodo, syncing }) {
-    var _a, _b, _c;
+/* ════════════════ Ein Fenster für einen Eintrag ════════════════
+   Bis hierher waren es zwei: eines zum Anschauen und eines zum Ändern,
+   das man über "Titel & Kategorie" aufrief. Beide zeigten Beginn, Dauer,
+   ganztägig, Status, Löschen und Kalender - dieselben Schalter an zwei
+   Orten. Und wer etwas Neues eintrug, musste erst einen Knopf drücken,
+   um den Titel tippen zu dürfen.
+
+   Jetzt ist es ein Fenster, in der Reihenfolge, in der man es braucht:
+   Titel, Kategorie, wann, wo. Alles Übrige - Notiz, Farbe, Projekt,
+   ganztägig, jede Woche - liegt hinter "Mehr" und steht niemandem mehr
+   im Weg, der nur schnell etwas eintragen will.
+
+   Ein Termin aus einem eigenen Google-Kalender lässt sich hier genauso
+   ändern wie ein eigener Eintrag; die Änderung geht nur woandershin. */
+function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onStatus, onDelete, onSync, onSave, onKurs, onTermin, onTerminWeg, onRepeat, onFocus, onMakeTodo, syncing }) {
+    var _a;
     const [confirmDel, setConfirmDel] = useState(false);
+    const [mehr, setMehr] = useState(false);
     const roh = blockColor(block);
     const c = satt(roh);
     const d = new Date(block.day + "T00:00:00");
     const rel = relTime(block, now);
     const project = projects.find((p) => p.id === block.projectId);
+    const fremd = !!block.external;
+    /* Ob Google diesen Kalender überhaupt ändern lässt. Einen abonnierten
+       Stundenplan gibt es nur zum Lesen heraus - auch in Google Calendar
+       selbst steht dort kein Stift. */
+    const schreibbar = fremd && !!block.schreibbar;
+    /* Titel, Tag und Zeit: beim eigenen Eintrag in den Stand, beim
+       Kalendertermin zu Google. */
+    const aendern = fremd
+        ? (patch) => { if (schreibbar) onTermin(patch); }
+        : (patch) => onSave({ ...patch, synced: false });
+    /* Notiz und Farbe gehören immer dem Planer, auch an einem fremden
+       Termin: Google kennt keine Notiz und nur elf feste Farben. Bei
+       einem Kalendertermin hängen sie am NAMEN der Lehrveranstaltung,
+       sonst wären sie beim nächsten Abgleich weg. */
+    const eigenes = (patch) => (fremd ? onKurs(block.title, patch) : onSave({ ...patch, synced: false }));
+    /* Raum und Beschreibung wandern in den Kalender, wenn er einem
+       gehört, sonst in den Planer. */
+    const dazu = (patch) => (schreibbar ? onTermin(patch) : eigenes(patch));
+    /* Ein Termin über Mitternacht steht hier als Tagesstück - daran die
+       Zeit zu verstellen hieße, das Stück für den ganzen Termin zu
+       nehmen. */
+    const zeitFest = fremd && (!schreibbar || !!block.zeitFest);
+    const tagFest = zeitFest;
     /* Ob er sich ausgeht, interessiert nur, solange er noch kommt */
-    const lage = block.external || block.allDay || block.status || rel.past ? null
+    const lage = fremd || block.allDay || block.status || rel.past ? null
         : gehtSichAus(nachbarn || [], block.start, block.dur, block.id);
+    /* "Wie ist es gelaufen?" hat erst Sinn, wenn der Termin da war. Bei
+       einem, der nächsten Dienstag ansteht, stand die Frage bisher
+       mitten im Fenster und wartete auf eine Antwort, die es noch nicht
+       gibt. */
+    const rueckschau = !fremd && !block.allDay && (rel.past || rel.live || !!block.status);
+    const datumText = TAGE_LANG[wochentagIdx(d)] + ", " + d.getDate() + ". " + MONATE[d.getMonth()];
     useEffect(() => {
         const prev = document.body.style.overflow;
         document.body.style.overflow = "hidden";
@@ -11646,216 +11895,179 @@ function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, o
     }, []);
     return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: onClose },
         React.createElement("div", { className: "pl-sheet pl-zoom pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
-            React.createElement("div", { style: { background: blockTon(roh).fertig }, className: "pl-tonkopf px-5 pt-4 pb-4" },
-                React.createElement("div", { className: "flex items-start justify-between gap-3" },
-                    React.createElement("div", { className: "min-w-0" },
-                        React.createElement("div", { className: "flex items-center gap-1.5 text-sm font-medium", style: { color: lift(roh) } },
-                            React.createElement(Gipfelchen, { farbe: roh, breit: 24 }),
-                            block.external ? (block.calLabel ? "aus " + block.calLabel : "aus Google Kalender") : (_a = CATS[block.cat]) === null || _a === void 0 ? void 0 : _a.label),
-                        React.createElement("h2", { className: "text-2xl font-semibold leading-tight mt-1 break-words" }, block.title || "Ohne Titel")),
-                    React.createElement("button", { onClick: onClose, className: "pl-muted shrink-0 p-1", "aria-label": "Schlie\u00DFen" },
-                        React.createElement(X, { size: 20 }))),
-                block.external || block.allDay ? (React.createElement("div", { className: "mono text-3xl font-semibold mt-3" }, block.allDay ? (spanTage(block) > 1 ? spanTage(block) + " Tage" : "ganztägig")
-                    : zeitKurz(block.start) + " – " + zeitKurz(block.start + block.dur))) : (React.createElement("div", { className: "mt-3 flex gap-3" },
-                    React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Beginn"),
-                        React.createElement(TimeField, { value: block.start, onChange: (v) => onSave({ start: v }) })),
-                    React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Dauer"),
-                        React.createElement(Stepper, { value: durLabel(block.dur), weniger: "k\u00FCrzer", mehr: "l\u00E4nger",
-                            onMinus: () => onSave({ dur: Math.max(15, block.dur - SLOT) }),
-                            onPlus: () => onSave({ dur: Math.min(8 * 60, block.dur + SLOT) }) })))),
-                React.createElement("div", { className: "mt-3 flex flex-wrap items-center justify-between gap-2" },
-                    React.createElement("div", { className: "mono text-sm" },
-                        TAGE_LANG[wochentagIdx(d)] + ", " + d.getDate() + ". " + MONATE[d.getMonth()],
-                        React.createElement("span", { className: "pl-muted" }, block.external || block.allDay ? "" : " · bis " + zeitKurz(block.start + block.dur))),
+            React.createElement("div", { style: { background: blockTon(roh).fertig }, className: "pl-tonkopf pl-kopfmitte px-5 pt-5 pb-4" },
+                React.createElement("button", { onClick: onClose, className: "pl-muted pl-kopfzu", "aria-label": "Schlie\u00DFen" },
+                    React.createElement(X, { size: 20 })),
+                React.createElement("div", { className: "mono text-xs uppercase tracking-widest", style: { color: lift(roh) } }, fremd
+                    ? (block.calLabel ? "aus " + block.calLabel : "aus Google Kalender")
+                    : (_a = CATS[block.cat]) === null || _a === void 0 ? void 0 : _a.label),
+                /* Der Titel steht direkt hier und ist das Feld selbst -
+                   kein zweites Fenster mehr, nur um ihn zu tippen. */
+                fremd && !schreibbar
+                    ? React.createElement("h2", { className: "text-2xl font-semibold leading-tight mt-1.5 break-words" }, block.title || "Ohne Titel")
+                    : React.createElement(FeldSpaet, {
+                        wert: block.title || "",
+                        onFertig: (v) => aendern({ title: v }),
+                        placeholder: "Worum geht's?",
+                        autoFocus: !!frisch && !block.title,
+                        className: "pl-kopftitel mt-1.5",
+                        "aria-label": "Titel",
+                    }),
+                /* Der Grat: ein Strich mit einem kleinen Gipfel darin. Er
+                   trennt den Namen von den Angaben und gibt dem Fenster
+                   das, was der ganzen App ihr Gesicht gibt. */
+                React.createElement("div", { className: "pl-grat", style: { color: lift(roh) } },
+                    React.createElement("i", null),
+                    React.createElement(Gipfelchen, { farbe: roh, breit: 17 }),
+                    React.createElement("i", null)),
+                React.createElement("div", { className: "flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1" },
+                    tagFest
+                        ? React.createElement("span", { className: "mono text-sm" }, datumText)
+                        : React.createElement("span", { className: "mono text-sm pl-tagwahl" },
+                            datumText,
+                            React.createElement("input", {
+                                type: "date", value: block.day,
+                                onChange: (e) => { if (e.target.value) aendern({ day: e.target.value }); },
+                                "aria-label": "Tag \u00E4ndern",
+                            })),
                     React.createElement("div", { className: "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full mono text-xs", style: {
                             background: rel.live ? c : "var(--card)",
                             color: rel.live ? "#FFF" : "var(--muted)",
                         } },
                         rel.live && React.createElement("span", { className: "pl-pulse w-1.5 h-1.5 rounded-full", style: { background: "#FFF" } }),
                         rel.label)),
-                lage && !lage.frei && React.createElement("div", { className: "mt-2 flex items-center gap-3 text-sm" },
-                    React.createElement("span", { className: "flex-1 min-w-0" },
-                        "Bis " + zeitKurz(lage.bis) + " ist " + (lage.wer.title || "etwas anderes") + "."),
-                    lage.danach !== null && React.createElement("button", { onClick: () => onSave({ start: lage.danach, synced: false }), className: "pl-btn px-3 py-2 rounded text-sm font-medium shrink-0" }, "Auf " + zeitKurz(lage.danach))),
-                lage && lage.frei && frisch && React.createElement("div", { className: "mt-2 text-sm" },
+                block.allDay || zeitFest
+                    ? React.createElement("div", { className: "mono text-2xl font-semibold mt-2" }, block.allDay
+                        ? (spanTage(block) > 1 ? spanTage(block) + " Tage" : "ganzt\u00E4gig")
+                        : zeitKurz(block.start) + " \u2013 " + zeitKurz(block.start + block.dur))
+                    : React.createElement("div", { className: "mt-3 flex gap-3 justify-center" },
+                        React.createElement("div", { className: "flex-1 min-w-0", style: { maxWidth: 176 } },
+                            React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Beginn"),
+                            React.createElement(TimeField, { value: block.start, onChange: (v) => aendern({ start: v }) })),
+                        React.createElement("div", { className: "flex-1 min-w-0", style: { maxWidth: 176 } },
+                            React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Dauer"),
+                            React.createElement(Stepper, { value: durLabel(block.dur), weniger: "k\u00FCrzer", mehr: "l\u00E4nger",
+                                onMinus: () => aendern({ dur: Math.max(15, block.dur - SLOT) }),
+                                onPlus: () => aendern({ dur: Math.min(8 * 60, block.dur + SLOT) }) }))),
+                lage && !lage.frei && React.createElement("div", { className: "mt-3 flex items-center gap-3 text-sm text-left" },
+                    React.createElement("span", { className: "flex-1 min-w-0" }, "Bis " + zeitKurz(lage.bis) + " ist " + (lage.wer.title || "etwas anderes") + "."),
+                    lage.danach !== null && React.createElement("button", { onClick: () => aendern({ start: lage.danach }), className: "pl-btn px-3 py-2 rounded text-sm font-medium shrink-0" }, "Auf " + zeitKurz(lage.danach))),
+                lage && lage.frei && frisch && React.createElement("div", { className: "mt-3 text-sm" },
                     React.createElement("b", null, "Geht sich aus. "),
-                    TAGE_LANG[wochentagIdx(d)] + " wächst auf " + stundenText(tagesLauf(nachbarn || [], -1).minuten)),
-                /* Über mehrere Tage — direkt hier, nicht erst im Bearbeiten-Sheet.
-                   Gefragt wird nach dem Enddatum, nicht nach einer Anzahl Tage:
-                   bei einem Urlaub weiß man, wann er endet, nicht wie viele
-                   Tage das sind. */
-                !block.external && (React.createElement("div", { className: "mt-3" }, block.allDay
-                    ? (React.createElement("div", { className: "flex flex-wrap items-end gap-3" },
-                        React.createElement("div", null,
-                            React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Läuft bis"),
-                            React.createElement("input", { type: "date", value: spanEnde(block), min: block.day, max: spanMaxEnde(block), onChange: (e) => onSave((b) => ({ days: tageBis(b.day, e.target.value), synced: false })), className: "pl-input px-2 py-2 rounded mono text-sm", style: { width: 168 } }),
-                            React.createElement("div", { className: "mono text-xs pl-muted mt-1" }, spanTage(block) === 1
-                                ? "nur an diesem Tag"
-                                : spanTage(block) + " Tage")),
-                        React.createElement("button", { onClick: () => onSave({ allDay: false, days: 1, start: 9 * 60, dur: 60, synced: false }), className: "pl-btn px-3 py-2 rounded mono text-xs" }, "mit Uhrzeit")))
-                    : (React.createElement("button", { onClick: () => onSave({ allDay: true, days: 1, start: 0, dur: 0, synced: false }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs" },
-                        React.createElement(Calendar, { size: 13 }),
-                        "Ganztägig / über mehrere Tage"))))),
+                    TAGE_LANG[wochentagIdx(d)] + " w\u00E4chst auf " + stundenText(tagesLauf(nachbarn || [], -1).minuten))),
             React.createElement("div", { className: "p-5 flex flex-col gap-4" },
-                React.createElement(BlockZusatz, { block: block, farbe: roh, onSave: onSave, onKurs: onKurs }),
-                /* Bei einem Trainingstermin steht das Protokoll ganz oben:
+                !fremd && React.createElement(CatPicker, { value: block.cat || "fokus", onChange: (v) => onSave({ cat: v }) }),
+                React.createElement(BlockOrt, { block: block, onSchreiben: dazu }),
+                React.createElement(BlockBeschreibung, { block: block, onSchreiben: dazu }),
+                /* Bei einem Trainingstermin steht das Protokoll weit oben:
                    wer ihn antippt, kommt zu neunzig Prozent deswegen. */
-                !block.external && onLogTraining && istTrainingsBlock(block, training) && (React.createElement(BlockTraining, {
+                !fremd && onLogTraining && istTrainingsBlock(block, training) && React.createElement(BlockTraining, {
                     block: block, training: training, onLog: onLogTraining,
                     onToggleEx: onToggleEx, onWeight: onWeight,
                     onEditSession: onEditSession, onRemoveSession: onRemoveSession,
-                })),
-                (project || block.tplId || block.synced || block.external || todo) && (React.createElement("div", { className: "flex flex-wrap gap-1.5" },
-                    project && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${hexA(lift(katFarbe(project.cat)), .5)}`, color: lift(katFarbe(project.cat)) } }, project.title)),
-                    todo && (React.createElement("span", {
-                        className: "px-2 py-1 rounded mono text-xs flex items-center gap-1",
-                        style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") }
-                    }, React.createElement(List, { size: 11 }), todo.done ? "To-do erledigt" : "als To-do")),
-                                        block.tplId && (React.createElement("span", { className: "pl-btn px-2 py-1 rounded mono text-xs flex items-center gap-1" },
+                }),
+                rueckschau && React.createElement("div", null,
+                    React.createElement("div", { className: "mono text-xs pl-muted mb-1.5" }, "Wie ist es gelaufen?"),
+                    React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => onStatus(s) })),
+                /* ── Alles Seltene hinter einem Tipp ── */
+                React.createElement("div", { className: "flex flex-col gap-3" },
+                    React.createElement("button", { onClick: () => setMehr(!mehr), className: "flex items-center gap-1.5 mono text-xs pl-muted self-start", "aria-expanded": mehr ? "true" : "false" },
+                        React.createElement(ChevronRight, { size: 13, style: { transform: mehr ? "rotate(90deg)" : "none", transition: "transform .18s var(--weich)" } }),
+                        mehr ? "weniger" : "Mehr"),
+                    mehr && React.createElement("div", { className: "pl-rise flex flex-col gap-3" },
+                        React.createElement(FeldSpaet, {
+                            wert: block.notiz || "",
+                            onFertig: (v) => eigenes({ notiz: v }),
+                            mehrzeilig: true, rows: 2,
+                            placeholder: "Notiz — Vortragende, Unterlagen, was mitzubringen ist …",
+                            className: "pl-input px-2 py-1.5 rounded text-sm",
+                            style: { resize: "vertical" },
+                        }),
+                        React.createElement(BlockFarbe, { block: block, farbe: roh, onSchreiben: eigenes }),
+                        !fremd && projects.length > 0 && React.createElement("div", null,
+                            React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Geh\u00F6rt zu Projekt"),
+                            React.createElement("div", { className: "flex flex-wrap gap-1" }, projects.map((p) => {
+                                const an = block.projectId === p.id;
+                                return React.createElement("button", { key: p.id, onClick: () => onSave({ projectId: an ? null : p.id }), className: "px-2 py-1 rounded mono text-xs", style: {
+                                        background: an ? satt(katFarbe(p.cat)) : "transparent",
+                                        color: an ? "#FFF" : "var(--muted)",
+                                        border: `1px solid ${an ? satt(katFarbe(p.cat)) : "var(--line)"}`,
+                                    } }, p.title);
+                            }))),
+                        /* Über mehrere Tage: gefragt wird nach dem Enddatum,
+                           nicht nach einer Anzahl Tage - bei einem Urlaub
+                           weiß man, wann er endet, nicht wie viele Tage das
+                           sind. */
+                        !fremd && (block.allDay
+                            ? React.createElement("div", { className: "flex flex-wrap items-end gap-3" },
+                                React.createElement("div", null,
+                                    React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "L\u00E4uft bis"),
+                                    React.createElement("input", { type: "date", value: spanEnde(block), min: block.day, max: spanMaxEnde(block), onChange: (e) => onSave((b) => ({ days: tageBis(b.day, e.target.value), synced: false })), className: "pl-input px-2 py-2 rounded mono text-sm", style: { width: 168 } }),
+                                    React.createElement("div", { className: "mono text-xs pl-muted mt-1" }, spanTage(block) === 1 ? "nur an diesem Tag" : spanTage(block) + " Tage")),
+                                React.createElement("button", { onClick: () => onSave({ allDay: false, days: 1, start: 9 * 60, dur: 60, synced: false }), className: "pl-btn px-3 py-2 rounded mono text-xs" }, "mit Uhrzeit"))
+                            : React.createElement("button", { onClick: () => onSave({ allDay: true, days: 1, start: 0, dur: 0, synced: false }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start" },
+                                React.createElement(Calendar, { size: 13 }),
+                                "Ganzt\u00E4gig / \u00FCber mehrere Tage")),
+                        !fremd && !block.allDay && onRepeat && React.createElement("button", { onClick: () => onRepeat(block), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: block.tplId ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
+                            React.createElement(Repeat, { size: 13 }),
+                            block.tplId ? "Jede Woche \u2014 in der Vorlage" : "Jede Woche wiederholen"),
+                        /* Ohne diesen Satz wäre es verwirrend: Man ändert
+                           eine Farbe und plötzlich sehen alle gleichnamigen
+                           Termine anders aus. */
+                        fremd && React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
+                            "Notiz und Farbe gelten f\u00FCr alle Termine mit dem Namen \u201E", block.title, "\u201C \u2014 Kalendertermine werden bei jedem Abgleich neu geholt, deshalb merkt sich der Planer das am Namen."))),
+                (project || block.tplId || block.synced || block.external || todo) && React.createElement("div", { className: "flex flex-wrap gap-1.5" },
+                    project && React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${hexA(lift(katFarbe(project.cat)), .5)}`, color: lift(katFarbe(project.cat)) } }, project.title),
+                    todo && React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") } },
+                        React.createElement(List, { size: 11 }),
+                        todo.done ? "To-do erledigt" : "als To-do"),
+                    block.tplId && React.createElement("span", { className: "pl-btn px-2 py-1 rounded mono text-xs flex items-center gap-1" },
                         React.createElement(Repeat, { size: 11 }),
-                        " jede Woche")),
-                    block.synced && (React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") } },
+                        " jede Woche"),
+                    (block.synced || block.external) && React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") } },
                         React.createElement(Check, { size: 11 }),
-                        " im Kalender")))),
-                !block.external && (React.createElement(React.Fragment, null,
-                    React.createElement("div", null,
-                        React.createElement("div", { className: "mono text-xs pl-muted mb-1.5" }, "Wie ist es gelaufen?"),
-                        React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => onStatus(s) })),
-                    /* Zwei Zeilen: Am Handy passten fünf Knöpfe nie in eine
-                       Reihe. Oben das Wichtigste und der Papierkorb,
-                       darunter gleich breit, was seltener gebraucht wird. */
-                    React.createElement("div", { className: "flex flex-col gap-2 pt-1" },
-                        React.createElement("div", { className: "flex gap-2" },
-                            React.createElement("button", { onClick: onEdit, className: "flex-1 px-3 py-3 rounded text-sm font-semibold", style: block.title
-                                    ? { background: "var(--ink)", color: "var(--card)" }
-                                    : { background: c, color: "#FFF" } }, block.title ? "Titel & Kategorie" : "Titel eintragen"),
-                            React.createElement("button", { onClick: () => { if (confirmDel) {
+                        " im Kalender")),
+                /* ── Fertig, l\u00F6schen, und was man sonst mit dem Eintrag tut ── */
+                React.createElement("div", { className: "flex flex-col gap-2 pt-1" },
+                    React.createElement("div", { className: "flex gap-2" },
+                        React.createElement("button", { onClick: onClose, className: "flex-1 px-3 py-3 rounded text-sm font-semibold", style: { background: "var(--ink)", color: "var(--card)" } }, "Fertig"),
+                        (!fremd || schreibbar) && React.createElement("button", {
+                            onClick: () => { if (confirmDel) {
+                                if (fremd)
+                                    onTerminWeg();
+                                else
                                     onDelete();
-                                }
-                                else {
-                                    setConfirmDel(true);
-                                } }, "aria-label": confirmDel ? "Wirklich löschen" : "Löschen", className: "pl-btn px-4 rounded flex items-center gap-1.5 text-sm", style: confirmDel
-                                    ? { background: satt("#A03A5E"), color: "#FFF", borderColor: satt("#A03A5E") }
-                                    : { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } },
-                                React.createElement(Trash2, { size: 15 }),
-                                confirmDel && "sicher?")),
-                        React.createElement("div", { className: "flex gap-2" },
-                            !todo && onMakeTodo && (React.createElement("button", {
-                                onClick: () => onMakeTodo(block),
-                                className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm",
-                                title: "Diesen Termin zusätzlich als Aufgabe führen"
-                            },
-                                React.createElement(List, { size: 15 }),
-                                "To-do")),
-                            onFocus && !block.allDay && (React.createElement("button", { onClick: () => onFocus(block), className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm" },
-                                React.createElement(Timer, { size: 15 }),
-                                "Fokus")),
-                            React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm", style: block.synced ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
-                                React.createElement(UploadCloud, { size: 15 }),
-                                block.synced ? "gesichert" : "Kalender"))))),
-                /* Fr\u00FCher stand hier "l\u00E4sst sich hier nicht \u00E4ndern". Seit
-                   Farbe und Notiz unter dem Namen der Lehrveranstaltung
-                   liegen, stimmt das nicht mehr - Zeit und Titel kommen
-                   aber weiterhin aus Google. */
-                block.external && (React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Titel, Zeit, Raum und Beschreibung kommen aus deinem Google Kalender und werden dort ge\u00E4ndert. Farbe und Notiz geh\u00F6ren dir."))))));
-}
-/* ════════════════ Block-Editor ════════════════ */
-function BlockEditor({ block, onClose, onSave, onDelete, onSync, onRepeat, projects = [], syncing }) {
-    var _a;
-    const [title, setTitle] = useState(block.title || "");
-    const [cat, setCat] = useState(block.cat || "fokus");
-    const [start, setStart] = useState(block.start);
-    const [dur, setDur] = useState(block.dur);
-    /* Tage direkt aus dem Block lesen - ein eigener Zustand daneben würde
-       bei schnellen Klicks auseinanderlaufen */
-    const tage = spanTage(block);
-    const ganztags = !!block.allDay;
-    /* Alles wird sofort gesichert - Schliessen darf nichts verlieren */
-    const von = new Date(block.day + "T00:00:00");
-    const vonLabel = `${DAY_NAMES[wochentagIdx(von)]} ${von.getDate()}. ${MONATE[von.getMonth()]}`;
-    const saveTitle = () => onSave({ title: title.trim() || "Ohne Titel" });
-    const setCatLive = (v) => { setCat(v); onSave({ cat: v }); };
-    const setStartLive = (v) => { setStart(v); onSave({ start: v }); };
-    const setDurLive = (v) => { setDur(v); onSave({ dur: v }); };
-    /* Ganztägig heißt: keine Uhrzeit, keine Minuten. Damit zählt der
-       Eintrag nicht in die geplante Zeit des Tages hinein. */
-    const setGanztags = (an) => {
-        if (an) {
-            setStart(0);
-            setDur(0);
-            onSave({ allDay: true, days: Math.max(1, tage), start: 0, dur: 0, synced: false });
-        }
-        else {
-            const s = block.start || 9 * 60;
-            const d = block.dur || 60;
-            setStart(s);
-            setDur(d);
-            onSave({ allDay: false, days: 1, start: s, dur: d, synced: false });
-        }
-    };
-    const commit = () => { saveTitle(); onClose(); };
-    /* Letzter Tag ausgeschrieben, damit "9 Tage" nicht nachgerechnet werden muss */
-    const bisLabel = () => {
-        const d = addDays(new Date(block.day + "T00:00:00"), tage - 1);
-        return `${DAY_NAMES[(d.getDay() + 6) % 7]} ${d.getDate()}.${pad(d.getMonth() + 1)}.`;
-    };
-    useEffect(() => {
-        const prev = document.body.style.overflow;
-        document.body.style.overflow = "hidden";
-        return () => { document.body.style.overflow = prev; };
-    }, []);
-    return (React.createElement("div", { className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6", style: { background: "var(--schleier)" }, onClick: commit },
-        React.createElement("div", { className: "pl-sheet pl-scroll overscroll-contain w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 flex flex-col gap-3 overflow-y-auto", style: { maxHeight: "88vh" }, onClick: (e) => e.stopPropagation() },
-            React.createElement("div", { className: "flex items-start justify-between gap-2" },
-                React.createElement("div", { className: "mono text-xs pl-muted" }, ganztags
-                    ? (tage > 1 ? `${vonLabel} bis ${bisLabel()} \u00B7 ${tage} Tage` : `${vonLabel} \u00B7 ganzt\u00E4gig`)
-                    : `${vonLabel} \u00B7 ${zeitKurz(start)}\u2013${zeitKurz(start + dur)}`),
-                React.createElement("button", { onClick: commit, className: "pl-muted p-1", "aria-label": "Schlie\u00DFen" },
-                    React.createElement(X, { size: 18 }))),
-            React.createElement("input", { value: title, onChange: (e) => setTitle(e.target.value), onBlur: saveTitle, onKeyDown: (e) => e.key === "Enter" && commit(), placeholder: "Titel eingeben", className: "pl-input px-2 py-2 rounded text-base" }),
-            React.createElement(CatPicker, { value: cat, onChange: setCatLive }),
-            projects.length > 0 && (React.createElement("div", null,
-                React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Geh\u00F6rt zu Projekt"),
-                React.createElement("div", { className: "flex flex-wrap gap-1" }, projects.map((p) => {
-                    var _a, _b;
-                    const on = block.projectId === p.id;
-                    return (React.createElement("button", { key: p.id, onClick: () => onSave({ projectId: on ? null : p.id }), className: "px-2 py-1 rounded mono text-xs", style: {
-                            background: on ? satt(katFarbe(p.cat)) : "transparent",
-                            color: on ? "#FFF" : "var(--muted)",
-                            border: `1px solid ${on ? satt(katFarbe(p.cat)) : "var(--line)"}`,
-                        } }, p.title));
-                })))),
-            React.createElement("button", { onClick: () => setGanztags(!ganztags), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: ganztags ? { color: lift("#2B4B8F"), borderColor: hexA(lift("#2B4B8F"), .5) } : {} },
-                React.createElement(Calendar, { size: 13 }),
-                ganztags ? "Ganztägig — über mehrere Tage" : "Ganztägig (Urlaub, Praktikum …)"),
-            ganztags
-                ? (React.createElement("div", null,
-                    React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Läuft bis"),
-                    React.createElement("input", { type: "date", value: spanEnde(block), min: block.day, max: spanMaxEnde(block), onChange: (e) => onSave((b) => ({ days: tageBis(b.day, e.target.value), synced: false })), className: "pl-input px-2 py-2 rounded mono text-sm", style: { width: 168 } }),
-                    React.createElement("div", { className: "mono text-xs pl-muted mt-1" }, tage === 1 ? "nur an diesem Tag" : `${tage} Tage · bis ${bisLabel()}`)))
-                : (React.createElement("div", { className: "flex gap-3" },
-                    React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: "text-xs pl-muted mb-1" }, "Beginn"),
-                        React.createElement(TimeField, { value: start, onChange: setStartLive })),
-                    React.createElement("div", { className: "flex-1 min-w-0" },
-                        React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Dauer"),
-                        React.createElement(Stepper, { value: durLabel(dur), onMinus: () => setDurLive(Math.max(15, dur - SLOT)), onPlus: () => setDurLive(Math.min(8 * 60, dur + SLOT)) })))),
-            !ganztags && (React.createElement("div", null,
-                React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Wie ist es gelaufen?"),
-                React.createElement(StatusButtons, { current: block.status, size: "lg", onPick: (s) => { onSave({ status: s }); } }))),
-            !ganztags && (React.createElement("button", { onClick: () => onRepeat({ ...block, title: title.trim() || "Ohne Titel", cat, start, dur }), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs", style: block.tplId ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
-                React.createElement(Repeat, { size: 13 }),
-                block.tplId ? "Jede Woche — in der Vorlage" : "Jede Woche wiederholen")),
-            React.createElement("div", { className: "flex items-center gap-2 pt-1" },
-                React.createElement("button", { onClick: onDelete, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs", style: { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) } },
-                    React.createElement(Trash2, { size: 13 }),
-                    " L\u00F6schen"),
-                React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn px-3 py-2 rounded flex items-center gap-1.5 mono text-xs ml-auto", style: block.synced ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
-                    block.synced ? React.createElement(Check, { size: 13 }) : React.createElement(UploadCloud, { size: 13 }),
-                    block.synced ? "Im Kalender" : "In Kalender"),
-                React.createElement("button", { onClick: commit, className: "px-4 py-2 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Fertig")))));
+                            }
+                            else {
+                                setConfirmDel(true);
+                            } },
+                            "aria-label": confirmDel ? "Wirklich l\u00F6schen" : "L\u00F6schen",
+                            className: "pl-btn px-4 rounded flex items-center gap-1.5 text-sm",
+                            style: confirmDel
+                                ? { background: satt("#A03A5E"), color: "#FFF", borderColor: satt("#A03A5E") }
+                                : { color: lift("#A03A5E"), borderColor: hexA(lift("#A03A5E"), .5) },
+                        },
+                            React.createElement(Trash2, { size: 15 }),
+                            confirmDel && "sicher?")),
+                    !fremd && React.createElement("div", { className: "flex gap-2" },
+                        !todo && onMakeTodo && React.createElement("button", {
+                            onClick: () => onMakeTodo(block),
+                            className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm",
+                            title: "Diesen Termin zus\u00E4tzlich als Aufgabe f\u00FChren",
+                        },
+                            React.createElement(List, { size: 15 }),
+                            "To-do"),
+                        onFocus && !block.allDay && React.createElement("button", { onClick: () => onFocus(block), className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm" },
+                            React.createElement(Timer, { size: 15 }),
+                            "Fokus"),
+                        React.createElement("button", { onClick: onSync, disabled: syncing || block.synced, className: "pl-btn flex-1 px-2 py-2.5 rounded flex items-center justify-center gap-1.5 text-sm", style: block.synced ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
+                            React.createElement(UploadCloud, { size: 15 }),
+                            block.synced ? "gesichert" : "Kalender"))),
+                /* Beim abonnierten Stundenplan geht es nicht anders: Google
+                   gibt ihn nur zum Lesen heraus. */
+                fremd && !schreibbar && React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, block.zeitFest
+                    ? "Dieser Termin l\u00E4uft \u00FCber Mitternacht \u2014 Zeit und Titel \u00E4nderst du in Google Kalender."
+                    : "Diesen Kalender hast du abonniert, Google gibt ihn nur zum Lesen heraus \u2014 auch in Google Calendar selbst. Titel, Zeit und Raum kommen von dort; Notiz und Farbe geh\u00F6ren dir.")))));
 }
 function Stepper({ label, value, onMinus, onPlus, weniger = "weniger", mehr = "mehr" }) {
     return (React.createElement("div", null,
