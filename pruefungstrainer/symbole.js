@@ -21,6 +21,7 @@ window.SYM = {
   fahne: '<path d="M7 20.6V4"/><path class="p" d="M7 3.2L19 7.8L7 12.4Z"/>',
   // Blatt mit Wurzelzeichen: der Formelzettel. Funke: was Claude selbst rechnet.
   formeln: '<path d="M4.6 3.4H19.4V20.6H4.6Z"/><path class="p" d="M7.8 12.6H9.7L11.3 16.9L14.2 8.1H17.3"/>',
+  reden: '<path d="M4.4 5.2h15.2v10.4H12l-4.4 3.6v-3.6H4.4Z"/><path class="p" d="M8.2 9.1h7.6v1.9H8.2Z"/>',
   funke: '<path d="M10.6 3.6L12.3 8L16.7 9.7L12.3 11.4L10.6 15.8L8.9 11.4L4.5 9.7L8.9 8Z"/><path class="p" d="M18.1 14.7L18.8 16.6L20.7 17.3L18.8 18L18.1 19.9L17.4 18L15.5 17.3L17.4 16.6Z"/>',
 };
 for (const k in SYM) SYM[k] = `<svg class="sym" viewBox="0 0 24 24" aria-hidden="true">${SYM[k]}</svg>`;

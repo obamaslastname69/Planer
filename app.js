@@ -3998,6 +3998,23 @@ function listeMischen(la, lb, weg) {
    (pruefungstrainer/bruecke.js). Hier kommt er in den Stand des Planers
    und damit in den Abgleich zwischen Handy und PC. */
 const TRAINER_ABLAGE = "pruefungstrainer-ablage";
+/* Freispiele: Jeder Tag, an dem im Prüfungstrainer ein Thema laut erklärt
+   wurde, gibt eines. Gesperrt wird nichts - der Zähler sagt nur, wie viele er
+   sich verdient hat. Der Trainer läuft im selben Fenster, sein Lernstand
+   liegt deshalb im selben Speicher und kann hier einfach gelesen werden. */
+const TRAINER_STAND = "pruefungstrainer-apa5";
+function freispieleVerdient() {
+    try {
+        const stand = JSON.parse(localStorage.getItem(TRAINER_STAND) || "{}");
+        const tage = Object.values(stand.md || {})
+            .filter(e => e && !e.weg && e.t)
+            .map(e => new Date(e.t).toDateString());
+        return new Set(tage).size;
+    }
+    catch (e) {
+        return 0;
+    }
+}
 function trainerLesen() {
     try {
         return JSON.parse(localStorage.getItem(TRAINER_ABLAGE)) || {};
@@ -8363,7 +8380,8 @@ function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
                     (stand.geloest || 0) + " von " + (stand.versucht || 0) + " gelöst")),
             React.createElement("div", { className: "flex gap-5 shrink-0" },
                 React.createElement(SchachKachel, { titel: "Serie", wert: stand.serie || 0 }),
-                React.createElement(SchachKachel, { titel: "Beste", wert: stand.besteSerie || 0 }))),
+                React.createElement(SchachKachel, { titel: "Beste", wert: stand.besteSerie || 0 }),
+                React.createElement(SchachKachel, { titel: "Freispiele", wert: freispieleVerdient() }))),
 
         lage === "leer" || !aufgabe
             ? React.createElement("div", { className: "pl-card rounded p-5 flex flex-col gap-3 pl-k-voll" },
@@ -10428,7 +10446,7 @@ function LernBereich({ sichtbar, teil, onTeil, plan }) {
         React.createElement("div", {
             ref: huelle, className: "pl-trainer",
             style: { "--oben": oben + "px", display: teil === "trainer" ? "block" : "none" },
-        }, laeuft && React.createElement("iframe", { ref: rahmen, src: TRAINER_SEITE, title: "Prüfungstrainer" })),
+        }, laeuft && React.createElement("iframe", { ref: rahmen, src: TRAINER_SEITE, title: "Prüfungstrainer", allow: "microphone" })),
         sichtbar && teil === "plan" && (React.createElement(React.Fragment, null,
             React.createElement(Horizont, null),
             React.createElement("div", { className: "pl-unterrand" },

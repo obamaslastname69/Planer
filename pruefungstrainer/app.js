@@ -33,7 +33,7 @@ const tagKurz = s => { const d = alsDatum(s); return `${WT[d.getDay()]} ${d.getD
 // ---------- Lernstand ----------
 // Jeder Eintrag trägt einen Zeitstempel t. Beim Abgleich zwischen Handy und PC gewinnt je Eintrag der neuere.
 // f = Fragen {b: Fach 0–4, d: fällig am, h: zuletzt beantwortet am}, th = Themen, re = Rechnen, of = Erklären, pr = Probeprüfungen, no = Notizen
-const GRUPPEN = ['f', 'th', 're', 'of', 'pr', 'no'], SCHLUESSEL = 'pruefungstrainer-' + F.id;
+const GRUPPEN = ['f', 'th', 're', 'of', 'pr', 'no', 'md'], SCHLUESSEL = 'pruefungstrainer-' + F.id;
 const lies = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const leg = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* ohne Speicher geht es auch */ } };
 const vereint = (a, b) => Object.fromEntries(GRUPPEN.map(g => { const z = { ...(a?.[g] || {}) }; for (const [k, e] of Object.entries(b?.[g] || {})) if (!z[k] || (e.t || 0) > (z[k].t || 0)) z[k] = e; return [g, z]; }));
@@ -158,6 +158,7 @@ const SEITE = {
         ${!dran.length && !wdh ? `<p style="margin-top:14px">${fertig.length ? 'Für heute bist du fertig.' : 'Heute steht nichts Neues an.'}</p>` : ''}
         <div class="knoepfe">${erstes ? `<a class="knopf" href="${PLAN[erstes[0]].href(erstes[1])}">Los geht’s</a>` : wdh ? '<a class="knopf" href="#fragen-heute">Wiederholen</a>'
           : naechstes ? `<a class="knopf leer" href="${PLAN[naechstes[0]].href(naechstes[1])}"><span>Weiter mit ${txt(PLAN[naechstes[0]].name(naechstes[1]))}</span></a>` : '<a class="knopf leer" href="#fragen-mix">Gemischte Fragen</a>'}</div>
+        ${tagesziel()}
         <h2>Bis zur Prüfung<small class="legende k1"><i></i>geplant<i class="ok"></i>erledigt</small></h2>${kalender(tage)}
         ${rest.length ? `<p class="hinweis">Das geht sich nicht ganz aus: ${dauer(rest)} min bleiben übrig.</p>` : ''}` : ''}
       ${n === 0 ? '<div class="knoepfe"><a class="knopf" href="#notizen">Die 3 Prüfungsfragen nochmal lesen</a></div>' : ''}</div>
@@ -250,6 +251,7 @@ const SEITE = {
       ${feld('#fragen-mix', 'mix', 'Gemischte Fragen', 'Quer durch deine Themen', '15 Fragen')}
       ${feld('#rechnen', 'rechnen', 'Rechnen', 'Beispiele mit Lösungsweg', `${r} von ${F.rechnen.length}`)}
       ${feld('#erklaeren', 'erklaeren', 'Erklären', 'Offene Fragen in eigenen Worten', `${o} von ${F.offen.length}`)}
+      ${feld('#muendlich', 'reden', 'Laut erklären', 'Erzähl es, er hakt nach', `${F.offen.filter(x => da('md', x.k)).length} von ${F.offen.length}`)}
       ${feld('#mitclaude', 'funke', 'Mit Claude rechnen', 'Er rechnet vor, du rechnest nach', 'jedes Thema')}
       ${feld('#formeln', 'formeln', 'Formelzettel', 'Alle Formeln auf einen Blick', `${formelzahl()} Formeln`)}
       ${feld('#probe', 'probe', 'Probeprüfung', '60 Minuten auf Papier', `${p} von ${F.proben.length}`, ' breit')}</div></div>`;
@@ -290,6 +292,34 @@ const SEITE = {
       <div class="fragzeile"><div id="foto" hidden><input type="file" id="datei" accept="image/*" hidden><button class="text" data-tu="foto">Foto dazu</button></div>${fragLink('o-' + k, E[k]?.html)}</div>
       <div class="knoepfe" id="pruefknoepfe"><button class="knopf" data-tu="pruefen" id="pruefen" hidden>Von Claude prüfen lassen</button><button class="knopf leer" data-tu="vergleichen">Selbst vergleichen</button></div>
       <div id="urteil" aria-live="polite"></div></div>`;
+  },
+
+  /* Das Thema laut erklären. Es gilt erst als abgeschlossen, wenn er es
+     gesagt hat und der Bock zufrieden war - nicht, wenn er es gelesen hat. */
+  muendlich(k) {
+    const o = k && F.offen.find(x => x.k === k);
+    if (!o) {
+      const gruppe = (name, c, a, auf) => `<details class="karte ${c}"${auf ? ' open' : ''}><summary>${name}<span class="st">${a.filter(x => da('md', x.k)).length} von ${a.length}</span></summary><ul class="liste">${a.map(x => eintrag('#muendlich-' + x.k, berg(x.t, da('md', x.k) ? 1 : 0), kap(x.t), txt(x.q), '', da('md', x.k) ? 'erklärt' : '', da('md', x.k))).join('')}</ul></details>`;
+      return `${kopf('Laut erklären', { w: 1, zu: ['#ueben', 'Üben'], u: HOERT_MIT ? 'Such dir ein Thema und erzähl es dem Bergsteiger. Er hört zu, hakt nach und sagt dir, ob es sitzt.' : 'Dein Browser kann noch nicht zuhören. In Chrome am Handy oder am Rechner geht es.' })}<div class="innen gruppen">
+        ${gruppe('Aus deinen Notizen', 'k4', F.offen.filter(x => x.stern), 1)}${F.kapitel.filter(c => c.t.length).map((c, i) => gruppe(c.name, 'k' + (i + 1), F.offen.filter(x => !x.stern && c.t.includes(x.t)))).join('')}</div>`;
+    }
+    const hoert = MD.stand === 'hoert', fertig = da('md', k);
+    const blase = (z, i) => `<div class="blase ${z.wer}"${i ? ` id="${i}"` : ''}>${esc(z.text) || '<i class="punkte"><b></b><b></b><b></b></i>'}</div>`;
+    const gesagt = MD.roh + (MD.lose ? (MD.roh ? ' ' : '') + MD.lose : '');
+    return `${kopf(txt(o.q), { zu: ['#muendlich', 'Laut erklären'], r: txt(o.s) })}<div class="innen schmal">
+      <div class="szene ${kap(o.t)}">
+        <div class="figur ${MD.stand}" id="mdfigur">${KLETTERER}<span class="lauscher"></span></div>
+        <div class="blasen" id="mdblasen">${MD.zug.map(z => blase(z)).join('')}${hoert ? blase({ wer: 'ich', text: gesagt }, 'mdlive') : ''}</div>
+      </div>
+      ${MD.fehler ? `<p class="hinweis falsch">${esc(MD.fehler)}</p>` : ''}
+      ${KANN_VORLESEN ? `<p class="lautzeile"><button class="text" data-tu="mdlaut">${laut() ? 'Vorlesen ausschalten' : 'Vorlesen einschalten'}</button>${laut() ? '' : '<span>Am Handy klingt die Stimme besser als am Rechner.</span>'}</p>` : ''}
+      <div class="knoepfe${MD.zug.length && MD.stand === 'ruhig' ? ' zwei' : ''}" id="mdknoepfe">${fertig && MD.stand === 'ruhig' && !MD.zug.length
+        ? `<button class="knopf" data-tu="mdstart">Nochmal erklären</button>`
+        : MD.stand === 'ruhig' && !MD.zug.length ? `<button class="knopf" data-tu="mdstart">Los, ich erklär's</button>`
+        : hoert ? `<button class="knopf" data-tu="mdfertig">Fertig</button>`
+        : MD.stand === 'denkt' || MD.stand === 'redet' ? `<button class="knopf leer" data-tu="mdstopp">Abbrechen</button>`
+        : `<button class="knopf" data-tu="mdreden">Antworten</button><button class="knopf leer" data-tu="mdschluss">Beenden</button>`}</div>
+      ${fertig ? '<p class="hinweis"><b>Abgehakt.</b>Du hast dieses Thema schon laut erklärt.</p>' : ''}</div>`;
   },
 
   probe(n) {
@@ -409,6 +439,220 @@ function kipruefe(d) {
 }
 const deute = s => { s = String(s).replace(/[\s\u00a0]/g, '').replace('−', '-'); const a = parseFloat(s.replace(/\./g, '').replace(',', '.')), b = parseFloat(s.replace(',', '.')); return [a, b].filter(Number.isFinite); };
 const stimmt = (e, soll, tol) => !!e && deute(e).some(x => Math.abs(x - soll) <= (tol ?? Math.max(Math.abs(soll) * .015, .006)));
+
+// ---------- Stimme ----------
+/* Hören und Vorlesen stecken beide im Browser und kosten nichts extra. Fehlt
+   eines davon, bleibt alles beim Tippen - der Knopf taucht dann gar nicht auf,
+   statt dass man ihn drückt und nichts passiert. */
+const HOERT_MIT = window.SpeechRecognition || window.webkitSpeechRecognition;
+const KANN_VORLESEN = 'speechSynthesis' in window;
+let ohr = null;
+
+function hoerenAn(beiWort, beiSchluss) {
+  if (!HOERT_MIT) return false;
+  hoerenAus();
+  const r = new HOERT_MIT();
+  ohr = r;
+  r.lang = 'de-DE'; r.continuous = true; r.interimResults = true;
+  let fest = '';
+  r.onresult = e => {
+    let lose = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) fest += (fest && !/\s$/.test(fest) ? ' ' : '') + t.trim(); else lose += t;
+    }
+    beiWort(fest, lose.trim());
+  };
+  /* "no-speech" heißt nur, dass gerade nichts gesagt wurde, "aborted", dass er
+     selbst gestoppt hat. Beides ist kein Fehler. */
+  r.onerror = e => { if (!['no-speech', 'aborted'].includes(e.error)) { ohr = null; beiSchluss(fest, e.error); } };
+  r.onend = () => { if (ohr === r) { ohr = null; beiSchluss(fest, ''); } };
+  try { r.start(); } catch { ohr = null; return false; }
+  return true;
+}
+function hoerenAus() { const r = ohr; ohr = null; try { r?.stop(); } catch { /* war schon aus */ } }
+
+/* Vorlesen ist aus, bis er es selbst einschaltet. Die eingebauten Stimmen
+   klingen blechern, unter Windows besonders. Am Handy sind sie meist deutlich
+   besser, deshalb bleibt der Schalter - aber er entscheidet, nicht ich. */
+const laut = () => lies(SCHLUESSEL + '-laut') === 1;
+
+/* Die deutsche Stimme wird bei jedem Satz neu gesucht: Manche Geräte liefern
+   die Liste erst, nachdem schon einmal gesprochen wurde. */
+function vorlesen(text, beiEnde) {
+  if (!KANN_VORLESEN || !text) { beiEnde?.(); return; }
+  speechSynthesis.cancel();
+  const s = new SpeechSynthesisUtterance(text);
+  s.lang = 'de-DE'; s.rate = 1.02;
+  const stimme = speechSynthesis.getVoices().find(v => v.lang?.replace('_', '-').startsWith('de'));
+  if (stimme) s.voice = stimme;
+  /* Manche Geräte haben keine deutsche Stimme und melden auch kein Ende. Dann
+     bliebe der Bock für immer mitten im Satz stehen, und es ginge nicht
+     weiter. Deshalb eine Notbremse nach der geschätzten Redezeit. */
+  let fertig = false;
+  const schluss = () => { if (!fertig) { fertig = true; clearTimeout(uhrzeit); beiEnde?.(); } };
+  const uhrzeit = setTimeout(schluss, 2500 + text.length * 75);
+  s.onend = s.onerror = schluss;
+  speechSynthesis.speak(s);
+}
+function stillSein() { if (KANN_VORLESEN) speechSynthesis.cancel(); }
+
+// ---------- Mündlich erklären ----------
+/* Der Bergsteiger: Er gehört in den Bergkamm, und es sitzt einem jemand
+   gegenüber, der mit hochsteigt, statt eines Maskottchens. Das Gesicht bleibt
+   mit Absicht knapp - zwei Punkte und ein Strich wirken nie unheimlich, ein
+   ausgearbeitetes gezeichnetes Gesicht schnell schon.
+   Die Zustände hängen an der Klasse, bewegt wird mit CSS. */
+const KLETTERER = `<svg viewBox="0 0 120 124" aria-hidden="true">
+  <g class="leib">
+    <circle class="kopf" cx="60" cy="66" r="25"/>
+    <path class="band" d="M39 76C41 86 48 93 60 95C72 93 79 86 81 76"/>
+    <path class="helm" d="M35 64A25 25 0 0 1 85 64Z"/>
+    <path class="schirm" d="M31 64H89V69.5H31Z"/>
+    <g class="augen"><circle cx="51" cy="76" r="3.6"/><circle cx="69" cy="76" r="3.6"/></g>
+    <ellipse class="mund" cx="60" cy="87" rx="5" ry="1.4"/>
+  </g></svg>`;
+
+/* Ein Tag zählt, wenn an ihm ein Thema laut erklärt wurde. Das ist der
+   schwerste Haken des Tages, deshalb ist er der einzige: Lesen kann man im
+   Halbschlaf, erklären nicht. Jeder volle Tag gibt ein Freispiel; gesperrt
+   wird nichts, der Planer zeigt nur, wie viele er sich verdient hat. */
+const tagVon = t => new Date(t).toDateString();
+const mdTage = () => [...new Set(Object.values(S.md).filter(e => e && !e.weg && e.t).map(e => tagVon(e.t)))];
+const mdHeute = () => mdTage().includes(new Date().toDateString());
+function mdSerie() {
+  const tage = new Set(mdTage());
+  const d = new Date();
+  if (!tage.has(d.toDateString())) d.setDate(d.getDate() - 1);   // heute ist noch nicht um, gestern zählt die Serie noch
+  let n = 0;
+  while (tage.has(d.toDateString())) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function mdWoche() {
+  const tage = new Set(mdTage()), a = [], d = new Date();
+  d.setDate(d.getDate() - 6);
+  for (let i = 0; i < 7; i++) { a.push({ n: ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d.getDay()], da: tage.has(d.toDateString()), heute: i === 6 }); d.setDate(d.getDate() + 1); }
+  return a;
+}
+function tagesziel() {
+  const voll = mdHeute(), serie = mdSerie(), spiele = mdTage().length;
+  return `<h2>Tagesziel${serie > 1 ? `<small>${serie} Tage am Stück</small>` : ''}</h2>
+    <div class="karte tagziel${voll ? ' voll' : ''}">
+      <p class="zielsatz">${voll ? 'Geschafft. Du hast heute ein Thema laut erklärt.' : 'Erklär dem Bergsteiger heute ein Thema laut. Dann zählt der Tag.'}</p>
+      <div class="zieltage">${mdWoche().map(t => `<span class="zieltag${t.da ? ' da' : ''}${t.heute ? ' heute' : ''}"><i></i>${t.n}</span>`).join('')}</div>
+      <div class="knoepfe"><a class="knopf${voll ? ' leer' : ''}" href="#muendlich">${voll ? 'Noch eins erklären' : 'Thema laut erklären'}</a></div>
+      ${spiele ? `<p class="freispiele">${spiele === 1 ? '1 Freispiel' : spiele + ' Freispiele'} verdient<span>im Planer unter Schach</span></p>` : ''}
+    </div>`;
+}
+
+/* Ein Gespräch zu einer Frage. zug: was gesagt wurde, abwechselnd.
+   stand: ruhig | hoert | denkt | redet - danach richtet sich die Figur. */
+const MD = { k: null, zug: [], stand: 'ruhig', roh: '', lose: '', runde: 0, fehler: '', lauf: null };
+
+function mdAuftakt(o) {
+  return `Du bist der Lernpartner eines Studenten der Lebensmitteltechnologie an der FH Wels, Fach Anlagenplanung. Er erklärt dir ein Thema MÜNDLICH, um zu merken, ob er es wirklich verstanden hat.
+
+Thema: ${o.q}
+Das steht dazu in seinen Vorlesungsfolien:
+${o.p.map((x, i) => `${i + 1}. ${x}`).join('\n')}
+
+Seine Worte kommen aus einer Spracherkennung. Fehlende Satzzeichen, falsche Wortgrenzen und verhörte Fachbegriffe sind Fehler der Erkennung, nie seine - rechne sie ihm nie an und korrigiere sie nicht.
+
+So führst du das Gespräch:
+- Du redest, wie man redet. Kurze Sätze, per Du, höchstens vier Sätze am Stück.
+- Keine Aufzählung, keine Überschriften, keine Sternchen: Was du schreibst, wird vorgelesen.
+- Formeln sprichst du aus: nicht "Q = U · A · ΔT", sondern "Q ist gleich U mal A mal Delta T".
+- Sag zuerst in einem Satz, was gesessen hat. Dann höchstens eine Sache, die fehlt oder nicht stimmt.
+- Dann stellst du genau eine Rückfrage nach dem Warum. Keine Fangfragen.
+- Nach spätestens drei Antworten von ihm entscheidest du.
+- Hat er das Thema verstanden, schreibst du als allerletzte Zeile genau: [fertig]
+- Sonst als allerletzte Zeile genau: [weiter]
+- Die letzte Zeile ist nur für das Programm, sprich sie nie aus und erwähne sie nicht.
+
+Sag jetzt einen Satz, mit dem du ihn bittest, dir das Thema zu erklären. Danach die Zeile [weiter].`;
+}
+
+/* Nur die Figur und die Blasen neu zeichnen. Die ganze Seite neu zu bauen
+   würde das Mikrofon abwürgen und bei jedem Wort den Bildlauf verreißen. */
+function mdMalen() {
+  const f = $('#mdfigur'); if (!f) return;
+  f.className = 'figur ' + MD.stand;
+  const live = $('#mdlive');
+  if (live) live.textContent = MD.roh + (MD.lose ? (MD.roh ? ' ' : '') + MD.lose : '');
+  const letzte = $('#mdblasen')?.lastElementChild;
+  letzte?.scrollIntoView({ block: 'nearest' });
+}
+const mdHier = () => seite()[0] === 'muendlich' && seite()[1] === MD.k;
+
+function mdHoeren() {
+  MD.roh = ''; MD.lose = ''; MD.fehler = '';
+  const ging = hoerenAn(
+    (fest, lose) => { MD.roh = fest; MD.lose = lose; mdMalen(); },
+    (fest, fehler) => {
+      MD.lose = '';
+      if (fehler) { MD.stand = 'ruhig'; MD.fehler = fehler === 'not-allowed' ? 'Das Mikrofon ist nicht freigegeben. Erlaub es für diese Seite, dann geht es.' : 'Das Zuhören hat nicht geklappt. Versuch es nochmal.'; zeig(true); return; }
+      if (!fest.trim()) { MD.stand = 'ruhig'; MD.fehler = 'Ich habe nichts gehört.'; zeig(true); return; }
+      MD.zug.push({ wer: 'ich', text: fest.trim() });
+      MD.runde++; MD.roh = '';
+      mdClaude();
+    });
+  if (!ging) { MD.fehler = 'Dieser Browser kann nicht zuhören. In Chrome geht es.'; zeig(true); return; }
+  MD.stand = 'hoert'; zeig(true);
+}
+
+/* Eine Runde: fragen, mitschreiben, vorlesen. Der Text läuft in die Blase,
+   während er kommt - sonst steht man zu lange vor einem stummen Tier. */
+async function mdClaude() {
+  const o = F.offen.find(x => x.k === MD.k);
+  if (!o) return;
+  if (claudeFrage === undefined) { MD.stand = 'denkt'; zeig(true); await claudeBereit; }
+  if (claudeFrage === null) { MD.stand = 'ruhig'; MD.fehler = 'Claude ist hier nicht freigegeben. Trag den Schlüssel in den Einstellungen ein.'; zeig(true); return; }
+  MD.stand = 'denkt';
+  MD.zug.push({ wer: 'er', text: '' });
+  zeig(true);
+  /* Sobald das erste Wort da ist, bewegt sich der Mund. Das Vorlesen ist eine
+     eigene Sache und standardmäßig aus: Die eingebauten Stimmen klingen
+     schauerlich, besonders unter Windows. */
+  let redet = false;
+  const blase = $('#mdblasen')?.lastElementChild;
+  /* Der Auftrag ist die erste Nachricht, danach das Gespräch im Wechsel. Die
+     leere Blase am Ende ist nur der Platz für die Antwort und bleibt draußen. */
+  const verlauf = [{ role: 'user', content: mdAuftakt(o) }];
+  for (const z of MD.zug.slice(0, -1)) verlauf.push({ role: z.wer === 'er' ? 'assistant' : 'user', content: z.wer === 'er' ? z.text : `Er sagt: ${z.text}` });
+  MD.lauf = new AbortController();
+  let roh = '';
+  try {
+    const d = await claudeFrage(verlauf, {
+      signal: MD.lauf.signal,
+      onText: ({ text }) => {
+        roh = text;
+        if (blase) blase.textContent = mdSauber(roh);
+        if (!redet) { redet = true; MD.stand = 'redet'; mdMalen(); }
+      },
+    });
+    roh = d?.text ?? roh;
+  } catch (f) {
+    MD.lauf = null;
+    MD.zug.pop();
+    if (f?.code === 'cancelled') { MD.stand = 'ruhig'; if (mdHier()) zeig(true); return; }
+    if (GESPERRT.includes(f?.code)) claudeFrage = null;
+    MD.stand = 'ruhig'; MD.fehler = FEHLER[f?.code] || FEHLER.upstream_error;
+    if (mdHier()) zeig(true);
+    return;
+  }
+  MD.lauf = null;
+  const text = mdSauber(roh);
+  MD.zug[MD.zug.length - 1].text = text;
+  /* [fertig] ist die Abmachung mit Claude und nur für das Programm. Erst wenn
+     sie kommt, zählt das Thema als laut erklärt. */
+  if (/\[fertig\]\s*$/i.test(roh.trim())) { merke('md', MD.k, { r: MD.runde }); werte('o-' + MD.k, 1); }
+  if (!laut()) { MD.stand = 'ruhig'; if (mdHier()) zeig(true); return; }
+  MD.stand = 'redet';
+  if (mdHier()) zeig(true);
+  vorlesen(text, () => { if (MD.stand === 'redet') { MD.stand = 'ruhig'; if (mdHier()) zeig(true); } });
+}
+/* Die Marke am Ende gehört nicht ins Gesagte, und Sternchen spricht niemand. */
+const mdSauber = s => s.replace(/\[(fertig|weiter)\]/gi, '').replace(/[*_#`]/g, '').trim();
 
 // ---------- Erklären ----------
 const E = {};                                // Entwürfe, Fotos und Rückmeldungen je Frage
@@ -685,6 +929,14 @@ const TU = {
   verstanden() { merke('re', seite()[1], { weg: 0 }); zeig(true); },
   andere() { const k = seite()[1], r = rechnung(k), alt = JSON.stringify(R[k].v); let v; for (let i = 0; i < 9; i++) { v = r.neu(a => a[Math.floor(Math.random() * a.length)]); if (JSON.stringify(v) !== alt) break; } R[k] = { v, e: {}, n: 0, p: 0 }; zeig(); },
   pruefen() { pruefe(seite()[1]); },
+  mdstart() { MD.k = seite()[1]; MD.zug = []; MD.runde = 0; MD.fehler = ''; mdClaude(); },
+  mdreden() { mdHoeren(); },
+  /* Beim Stoppen kommt die Antwort über onend herein, nicht hier: Sonst ginge
+     das letzte Stück verloren, das noch nicht fest war. */
+  mdfertig() { hoerenAus(); },
+  mdstopp() { stillSein(); MD.lauf?.abort(); MD.lauf = null; MD.stand = 'ruhig'; zeig(true); },
+  mdlaut() { leg(SCHLUESSEL + '-laut', laut() ? null : 1); if (!laut()) stillSein(); zeig(true); },
+  mdschluss() { stillSein(); location.hash = '#muendlich'; },
   stopp() { laeuft?.abort(); },
   foto() { $('#datei').click(); },
   vergleichen() { const k = seite()[1]; (E[k] ??= {}).text = $('#antwort').value; E[k].html = ''; $('#urteil').innerHTML = vergleich(F.offen.find(o => o.k === k)); geloest(); $('#urteil').scrollIntoView({ block: 'start', behavior: sanft }); },
@@ -780,7 +1032,8 @@ function start(d) {                          // nach einem Update der Seite geht
   d ||= {};
   for (const [k, text] of Object.entries(lies(SCHLUESSEL + '-entwurf') || {})) E[k] = { text };
   Object.assign(R, d.R || {}); if (d.Lauf) Lauf = d.Lauf; if (d.P) Object.assign(P, d.P);
-  if (d.KI) { Object.assign(KI, d.KI); KI.lauf = null; }   // eine laufende Anfrage überlebt das Update nicht
+  if (d.KI) { Object.assign(KI, d.KI); KI.lauf = null; }
+  if (d.MD) { Object.assign(MD, d.MD); MD.lauf = null; MD.stand = 'ruhig'; }   // eine laufende Anfrage überlebt das Update nicht
   zeig(); if (d.y) requestAnimationFrame(() => scrollTo(0, d.y));
   Object.assign(Q, d.Q || {}); malLinks(); if (d.fenster) oeffne(d.fenster.k, d.fenster.nach);
   verbinde().catch(() => {}); claudeBereit = verbindeClaude().catch(() => { claudeFrage = null; });
@@ -788,7 +1041,7 @@ function start(d) {                          // nach einem Update der Seite geht
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => {
   const [n, k] = seite(); if (n === 'rechnen' && R[k]) halte(R[k]); if (n === 'mitclaude' && KI.d) halte(KI);
-  return { Lauf, R, P, KI: { ...KI, lauf: null }, y: scrollY, fenster, Q: Object.fromEntries(Object.entries(Q).map(([k, { entwurf, auftakt, ab }]) => [k, { entwurf, auftakt, ab }])) };
+  return { Lauf, R, P, KI: { ...KI, lauf: null }, MD: { ...MD, lauf: null, stand: 'ruhig', lose: '' }, y: scrollY, fenster, Q: Object.fromEntries(Object.entries(Q).map(([k, { entwurf, auftakt, ab }]) => [k, { entwurf, auftakt, ab }])) };
 });
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 }
