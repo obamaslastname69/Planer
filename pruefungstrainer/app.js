@@ -516,7 +516,7 @@ const KLETTERER = `<svg viewBox="0 0 120 124" aria-hidden="true">
 /* Ein Tag zählt, wenn an ihm ein Thema laut erklärt wurde. Das ist der
    schwerste Haken des Tages, deshalb ist er der einzige: Lesen kann man im
    Halbschlaf, erklären nicht. Jeder volle Tag gibt ein Freispiel; gesperrt
-   wird nichts, der Planer zeigt nur, wie viele er sich verdient hat. */
+   wird nichts, der Zähler sagt nur, wie viele er sich verdient hat. */
 const tagVon = t => new Date(t).toDateString();
 const mdTage = () => [...new Set(Object.values(S.md).filter(e => e && !e.weg && e.t).map(e => tagVon(e.t)))];
 const mdHeute = () => mdTage().includes(new Date().toDateString());
@@ -541,7 +541,7 @@ function tagesziel() {
       <p class="zielsatz">${voll ? 'Geschafft. Du hast heute ein Thema laut erklärt.' : 'Erklär dem Bergsteiger heute ein Thema laut. Dann zählt der Tag.'}</p>
       <div class="zieltage">${mdWoche().map(t => `<span class="zieltag${t.da ? ' da' : ''}${t.heute ? ' heute' : ''}"><i></i>${t.n}</span>`).join('')}</div>
       <div class="knoepfe"><a class="knopf${voll ? ' leer' : ''}" href="#muendlich">${voll ? 'Noch eins erklären' : 'Thema laut erklären'}</a></div>
-      ${spiele ? `<p class="freispiele">${spiele === 1 ? '1 Freispiel' : spiele + ' Freispiele'} verdient<span>im Planer unter Schach</span></p>` : ''}
+      ${spiele ? `<p class="freispiele">${spiele === 1 ? '1 Freispiel' : spiele + ' Freispiele'} verdient<span>ein freies Spiel je vollem Tag</span></p>` : ''}
     </div>`;
 }
 

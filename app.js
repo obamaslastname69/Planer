@@ -222,7 +222,6 @@ ICONS.Woche7 = "<rect x=\"3\" y=\"4.4\" width=\"18\" height=\"16.2\" rx=\"2.4\"/
 /* Training hat eine Hantel statt der Flamme: Flammen heißen in fast jeder App
    „Serie", nicht „trainieren". Die Flamme bleibt, sie trägt noch die Serien. */
 ICONS.Hantel = "<path d=\"M3.2 9.8v4.4M6.4 7.4v9.2M17.6 7.4v9.2M20.8 9.8v4.4\"/><path class=\"p\" d=\"M6.4 10.9h11.2v2.2H6.4Z\"/>";
-ICONS.Bauer = "<circle class=\"p\" cx=\"12\" cy=\"6\" r=\"2.8\"/><path d=\"M9.6 9.2c-1 .8-1.6 1.8-1.6 3s.6 2.2 1.5 2.9L8.8 18h6.4l-.7-2.9c.9-.7 1.5-1.7 1.5-2.9s-.6-2.2-1.6-3\"/><path d=\"M6.6 21h10.8l-.8-3H7.4Z\"/>";
 /* Lernen ist ein Gipfel mit Fahne, kein Doktorhut: Dahinter liegt der
    Bergkamm, und ein Buch hätte sich mit der Bibel daneben verwechselt. */
 ICONS.Gipfel = "<path d=\"M1.8 19.6L8.4 8.2L12 14.2L14 11.4L22.2 19.6Z\"/><path d=\"M8.4 8.2V2.8\"/><path class=\"p\" d=\"M8.4 2.2L15 4.9L8.4 7.6Z\"/>";
@@ -241,7 +240,6 @@ const LernThemen = mkIcon("LernThemen");
 const LernUeben = mkIcon("LernUeben");
 const Wegweiser = mkIcon("Wegweiser");
 const Woche7 = mkIcon("Woche7");
-const Bauer = mkIcon("Bauer");
 const Gipfel = mkIcon("Gipfel");
 const Hantel = mkIcon("Hantel");
 const Saeulen = mkIcon("Saeulen");
@@ -807,97 +805,6 @@ function klingel(mal) {
     }
     catch (e) { }
 }
-/* ── Klänge fürs Schach ─────────────────────────────────────
-   Nachgebaut, nicht übernommen: Die Klangdateien von chess.com gehören
-   chess.com. Der Charakter ist derselbe - kurze, hölzerne Klicks statt
-   Töne. Ein Holzklick ist ein sehr kurzer Rauschstoß durch einen engen
-   Filter, dazu ein tiefer Anschlag; das ergibt "tock" statt "piep".
-
-   Alles wird im Augenblick erzeugt, es wird also nichts geladen - der
-   Schach-Teil bleibt offline vollständig. */
-let rauschPuffer = null;
-function rauschen() {
-    if (rauschPuffer || !tonKanal)
-        return rauschPuffer;
-    const n = Math.floor(tonKanal.sampleRate * 0.2);
-    rauschPuffer = tonKanal.createBuffer(1, n, tonKanal.sampleRate);
-    const d = rauschPuffer.getChannelData(0);
-    for (let i = 0; i < n; i++)
-        d[i] = Math.random() * 2 - 1;
-    return rauschPuffer;
-}
-
-/* Ein Holzklick: Rauschstoß durch ein Bandfilter, schnell abfallend. */
-function klick(t0, mitte, dauer, laut) {
-    const q = tonKanal.createBufferSource();
-    q.buffer = rauschen();
-    const f = tonKanal.createBiquadFilter();
-    f.type = "bandpass";
-    f.frequency.value = mitte;
-    f.Q.value = 1.4;
-    const g = tonKanal.createGain();
-    g.gain.setValueAtTime(laut, t0);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dauer);
-    q.connect(f); f.connect(g); g.connect(tonKanal.destination);
-    q.start(t0); q.stop(t0 + dauer + 0.02);
-}
-
-/* Der tiefe Anschlag darunter - gibt dem Klick Körper. */
-function anschlag(t0, hz, dauer, laut, art) {
-    const o = tonKanal.createOscillator();
-    const g = tonKanal.createGain();
-    o.type = art || "sine";
-    o.frequency.setValueAtTime(hz, t0);
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(laut, t0 + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dauer);
-    o.connect(g); g.connect(tonKanal.destination);
-    o.start(t0); o.stop(t0 + dauer + 0.02);
-}
-
-/* Eine kurze Tonfolge, für Schach, Umwandlung und Partieende. */
-function folge(t0, hertze, schritt, dauer, laut) {
-    hertze.forEach((hz, i) => anschlag(t0 + i * schritt, hz, dauer, laut, "triangle"));
-}
-
-function schachKlang(art) {
-    try {
-        tonFreischalten();
-        if (!tonKanal || tonKanal.state !== "running")
-            return;
-        const t = tonKanal.currentTime + 0.004;
-        switch (art) {
-            case "zug":
-                klick(t, 1250, 0.045, 0.22); anschlag(t, 190, 0.05, 0.10); break;
-            case "schlag":
-                /* Tiefer und voller als ein normaler Zug - man soll hören,
-                   dass etwas vom Brett geht. */
-                klick(t, 820, 0.075, 0.34); anschlag(t, 120, 0.085, 0.18); break;
-            case "rochade":
-                klick(t, 1250, 0.045, 0.20); anschlag(t, 190, 0.05, 0.09);
-                klick(t + 0.085, 1100, 0.05, 0.20); anschlag(t + 0.085, 165, 0.055, 0.09); break;
-            case "schach":
-                klick(t, 1400, 0.04, 0.16); folge(t, [990, 1480], 0.075, 0.1, 0.13); break;
-            case "umwandlung":
-                folge(t, [660, 880, 1320], 0.07, 0.13, 0.13); break;
-            case "falsch":
-                /* Dumpf und tief - klingt nach "geht nicht", nicht nach Fehler */
-                anschlag(t, 150, 0.12, 0.16, "sawtooth");
-                anschlag(t + 0.01, 98, 0.14, 0.12); break;
-            case "geloest":
-                folge(t, [660, 990, 1320], 0.075, 0.16, 0.12); break;
-            case "gewonnen":
-                folge(t, [523, 659, 784, 1047], 0.09, 0.2, 0.13); break;
-            case "verloren":
-                folge(t, [440, 349, 262], 0.11, 0.24, 0.12); break;
-            case "remis":
-                folge(t, [523, 440], 0.12, 0.22, 0.11); break;
-            default: break;
-        }
-    }
-    catch (e) { }
-}
-
 /* localStorage hinter derselben Schnittstelle wie im Artifact */
 window.storage = {
     async get(key) {
@@ -2961,759 +2868,6 @@ async function postfachHolen() {
     const d = await a.json();
     return Array.isArray(d.mails) ? d.mails : [];
 }
-/* ── Schach: Taktikaufgaben ─────────────────────────────────
-   Die Aufgaben liegen in aufgaben.js, ausgewählt aus der offenen
-   Lichess-Aufgabendatenbank (CC0). Nicht über das Netz geholt, und das
-   aus einem handfesten Grund: Die offene Schnittstelle von Lichess gibt
-   ohne Anmeldung nur Aufgaben mit Wertung 1600 bis 2500 her. Das ist
-   für einen Anfänger unlösbar, also nutzlos. Hier liegen 4000 Aufgaben
-   von Wertung 400 bis 1599 bereit, und die App sucht die passende zu
-   deiner eigenen Wertung aus. Nebenbei läuft so alles offline.
-
-   Zum Format, weil es leicht misszuverstehen ist: Die gespeicherte
-   Stellung enthält den letzten Zug des Gegners bereits. Wer in ihr am
-   Zug ist, ist der Löser. Jede Aufgabe wurde beim Erzeugen mit chess.js
-   nachgerechnet - Stellung gültig, alle Lösungszüge regelkonform.
-
-   Die Regeln rechnet chess.js. Rochade, en passant und Fesselungen
-   selbst zu schreiben wäre viel Code und viel Risiko. */
-
-/* Die Figuren. Echte Zeichnungen statt Schriftzeichen - Unicode-Figuren
-   sind je nach Gerät unterschiedlich breit, dünn und oft kaum vom
-   Untergrund zu unterscheiden.
-
-   Herkunft: Colin M. L. Burnett, über Wikimedia Commons, CC BY-SA 3.0.
-   Geändert wurden nur die beiden Farbwerte: statt reinweiß und
-   reinschwarz die wärmeren Töne der App. Diese Bearbeitung steht unter
-   derselben Lizenz. */
-const FIGUREN_SVG = {
-    K: '<g fill="none" fill-rule="evenodd" stroke="#1F211D" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"> <path stroke-linejoin="miter" d="M22.5 11.63V6M20 8h5"/> <path fill="#F4F1E8" stroke-linecap="butt" stroke-linejoin="miter" d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/> <path fill="#F4F1E8" d="M12.5 37c5.5 3.5 14.5 3.5 20 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-2.5-7.5-12-10.5-16-4-3 6 6 10.5 6 10.5v7"/> <path d="M12.5 30c5.5-3 14.5-3 20 0m-20 3.5c5.5-3 14.5-3 20 0m-20 3.5c5.5-3 14.5-3 20 0"/> </g>',
-    Q: '<g style="fill:#F4F1E8;stroke:#1F211D;stroke-width:1.5;stroke-linejoin:round"> <path d="M 9,26 C 17.5,24.5 30,24.5 36,26 L 38.5,13.5 L 31,25 L 30.7,10.9 L 25.5,24.5 L 22.5,10 L 19.5,24.5 L 14.3,10.9 L 14,25 L 6.5,13.5 L 9,26 z"/> <path d="M 9,26 C 9,28 10.5,28 11.5,30 C 12.5,31.5 12.5,31 12,33.5 C 10.5,34.5 11,36 11,36 C 9.5,37.5 11,38.5 11,38.5 C 17.5,39.5 27.5,39.5 34,38.5 C 34,38.5 35.5,37.5 34,36 C 34,36 34.5,34.5 33,33.5 C 32.5,31 32.5,31.5 33.5,30 C 34.5,28 36,28 36,26 C 27.5,24.5 17.5,24.5 9,26 z"/> <path d="M 11.5,30 C 15,29 30,29 33.5,30" style="fill:none"/> <path d="M 12,33.5 C 18,32.5 27,32.5 33,33.5" style="fill:none"/> <circle cx="6" cy="12" r="2" /> <circle cx="14" cy="9" r="2" /> <circle cx="22.5" cy="8" r="2" /> <circle cx="31" cy="9" r="2" /> <circle cx="39" cy="12" r="2" /> </g>',
-    R: '<g style="opacity:1; fill:#F4F1E8; fill-opacity:1; fill-rule:evenodd; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.3)"> <path d="M 9,39 L 36,39 L 36,36 L 9,36 L 9,39 z " style="stroke-linecap:butt;" /> <path d="M 12,36 L 12,32 L 33,32 L 33,36 L 12,36 z " style="stroke-linecap:butt;" /> <path d="M 11,14 L 11,9 L 15,9 L 15,11 L 20,11 L 20,9 L 25,9 L 25,11 L 30,11 L 30,9 L 34,9 L 34,14" style="stroke-linecap:butt;" /> <path d="M 34,14 L 31,17 L 14,17 L 11,14" /> <path d="M 31,17 L 31,29.5 L 14,29.5 L 14,17" style="stroke-linecap:butt; stroke-linejoin:miter;" /> <path d="M 31,29.5 L 32.5,32 L 12.5,32 L 14,29.5" /> <path d="M 11,14 L 34,14" style="fill:none; stroke:#1F211D; stroke-linejoin:miter;" /> </g>',
-    B: '<g style="opacity:1; fill:none; fill-rule:evenodd; fill-opacity:1; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.6)"> <g style="fill:#F4F1E8; stroke:#1F211D; stroke-linecap:butt;"> <path d="M 9,36 C 12.39,35.03 19.11,36.43 22.5,34 C 25.89,36.43 32.61,35.03 36,36 C 36,36 37.65,36.54 39,38 C 38.32,38.97 37.35,38.99 36,38.5 C 32.61,37.53 25.89,38.96 22.5,37.5 C 19.11,38.96 12.39,37.53 9,38.5 C 7.65,38.99 6.68,38.97 6,38 C 7.35,36.54 9,36 9,36 z"/> <path d="M 15,32 C 17.5,34.5 27.5,34.5 30,32 C 30.5,30.5 30,30 30,30 C 30,27.5 27.5,26 27.5,26 C 33,24.5 33.5,14.5 22.5,10.5 C 11.5,14.5 12,24.5 17.5,26 C 17.5,26 15,27.5 15,30 C 15,30 14.5,30.5 15,32 z"/> <path d="M 25 8 A 2.5 2.5 0 1 1 20,8 A 2.5 2.5 0 1 1 25 8 z"/> </g> <path d="M 17.5,26 L 27.5,26 M 15,30 L 30,30 M 22.5,15.5 L 22.5,20.5 M 20,18 L 25,18" style="fill:none; stroke:#1F211D; stroke-linejoin:miter;"/> </g>',
-    N: '<g style="opacity:1; fill:none; fill-opacity:1; fill-rule:evenodd; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.3)"> <path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" style="fill:#F4F1E8; stroke:#1F211D;" /> <path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" style="fill:#F4F1E8; stroke:#1F211D;" /> <path d="M 9.5 25.5 A 0.5 0.5 0 1 1 8.5,25.5 A 0.5 0.5 0 1 1 9.5 25.5 z" style="fill:#1F211D; stroke:#1F211D;" /> <path d="M 15 15.5 A 0.5 1.5 0 1 1 14,15.5 A 0.5 1.5 0 1 1 15 15.5 z" transform="matrix(0.866,0.5,-0.5,0.866,9.693,-5.173)" style="fill:#1F211D; stroke:#1F211D;" /> </g>',
-    P: '<path d="m 22.5,9 c -2.21,0 -4,1.79 -4,4 0,0.89 0.29,1.71 0.78,2.38 C 17.33,16.5 16,18.59 16,21 c 0,2.03 0.94,3.84 2.41,5.03 C 15.41,27.09 11,31.58 11,39.5 H 34 C 34,31.58 29.59,27.09 26.59,26.03 28.06,24.84 29,23.03 29,21 29,18.59 27.67,16.5 25.72,15.38 26.21,14.71 26.5,13.89 26.5,13 c 0,-2.21 -1.79,-4 -4,-4 z" style="opacity:1; fill:#F4F1E8; fill-opacity:1; fill-rule:nonzero; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:miter; stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;"/>',
-    k: '<g style="fill:none; fill-opacity:1; fill-rule:evenodd; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;"> <path d="M 22.5,11.63 L 22.5,6" style="fill:none; stroke:#1F211D; stroke-linejoin:miter;" id="path6570"/> <path d="M 22.5,25 C 22.5,25 27,17.5 25.5,14.5 C 25.5,14.5 24.5,12 22.5,12 C 20.5,12 19.5,14.5 19.5,14.5 C 18,17.5 22.5,25 22.5,25" style="fill:#1F211D;fill-opacity:1; stroke-linecap:butt; stroke-linejoin:miter;"/> <path d="M 12.5,37 C 18,40.5 27,40.5 32.5,37 L 32.5,30 C 32.5,30 41.5,25.5 38.5,19.5 C 34.5,13 25,16 22.5,23.5 L 22.5,27 L 22.5,23.5 C 20,16 10.5,13 6.5,19.5 C 3.5,25.5 12.5,30 12.5,30 L 12.5,37" style="fill:#1F211D; stroke:#1F211D;"/> <path d="M 20,8 L 25,8" style="fill:none; stroke:#1F211D; stroke-linejoin:miter;"/> <path d="M 32,29.5 C 32,29.5 40.5,25.5 38.03,19.85 C 34.15,14 25,18 22.5,24.5 L 22.5,26.6 L 22.5,24.5 C 20,18 10.85,14 6.97,19.85 C 4.5,25.5 13,29.5 13,29.5" style="fill:none; stroke:#F4F1E8;"/> <path d="M 12.5,30 C 18,27 27,27 32.5,30 M 12.5,33.5 C 18,30.5 27,30.5 32.5,33.5 M 12.5,37 C 18,34 27,34 32.5,37" style="fill:none; stroke:#F4F1E8;"/> </g>',
-    q: '<g style="fill:#1F211D;stroke:#1F211D;stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round"> <path d="M 9,26 C 17.5,24.5 30,24.5 36,26 L 38.5,13.5 L 31,25 L 30.7,10.9 L 25.5,24.5 L 22.5,10 L 19.5,24.5 L 14.3,10.9 L 14,25 L 6.5,13.5 L 9,26 z" style="stroke-linecap:butt;fill:#1F211D" /> <path d="m 9,26 c 0,2 1.5,2 2.5,4 1,1.5 1,1 0.5,3.5 -1.5,1 -1,2.5 -1,2.5 -1.5,1.5 0,2.5 0,2.5 6.5,1 16.5,1 23,0 0,0 1.5,-1 0,-2.5 0,0 0.5,-1.5 -1,-2.5 -0.5,-2.5 -0.5,-2 0.5,-3.5 1,-2 2.5,-2 2.5,-4 -8.5,-1.5 -18.5,-1.5 -27,0 z" /> <path d="M 11.5,30 C 15,29 30,29 33.5,30" /> <path d="m 12,33.5 c 6,-1 15,-1 21,0" /> <circle cx="6" cy="12" r="2" /> <circle cx="14" cy="9" r="2" /> <circle cx="22.5" cy="8" r="2" /> <circle cx="31" cy="9" r="2" /> <circle cx="39" cy="12" r="2" /> <path d="M 11,38.5 A 35,35 1 0 0 34,38.5" style="fill:none; stroke:#1F211D;stroke-linecap:butt;" /> <g style="fill:none; stroke:#F4F1E8;"> <path d="M 11,29 A 35,35 1 0 1 34,29" /> <path d="M 12.5,31.5 L 32.5,31.5" /> <path d="M 11.5,34.5 A 35,35 1 0 0 33.5,34.5" /> <path d="M 10.5,37.5 A 35,35 1 0 0 34.5,37.5" /> </g> </g>',
-    r: '<g style="opacity:1; fill:#1F211D; fill-opacity:1; fill-rule:evenodd; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.3)"> <path d="M 9,39 L 36,39 L 36,36 L 9,36 L 9,39 z " style="stroke-linecap:butt;" /> <path d="M 12.5,32 L 14,29.5 L 31,29.5 L 32.5,32 L 12.5,32 z " style="stroke-linecap:butt;" /> <path d="M 12,36 L 12,32 L 33,32 L 33,36 L 12,36 z " style="stroke-linecap:butt;" /> <path d="M 14,29.5 L 14,16.5 L 31,16.5 L 31,29.5 L 14,29.5 z " style="stroke-linecap:butt;stroke-linejoin:miter;" /> <path d="M 14,16.5 L 11,14 L 34,14 L 31,16.5 L 14,16.5 z " style="stroke-linecap:butt;" /> <path d="M 11,14 L 11,9 L 15,9 L 15,11 L 20,11 L 20,9 L 25,9 L 25,11 L 30,11 L 30,9 L 34,9 L 34,14 L 11,14 z " style="stroke-linecap:butt;" /> <path d="M 12,35.5 L 33,35.5 L 33,35.5" style="fill:none; stroke:#F4F1E8; stroke-width:1; stroke-linejoin:miter;" /> <path d="M 13,31.5 L 32,31.5" style="fill:none; stroke:#F4F1E8; stroke-width:1; stroke-linejoin:miter;" /> <path d="M 14,29.5 L 31,29.5" style="fill:none; stroke:#F4F1E8; stroke-width:1; stroke-linejoin:miter;" /> <path d="M 14,16.5 L 31,16.5" style="fill:none; stroke:#F4F1E8; stroke-width:1; stroke-linejoin:miter;" /> <path d="M 11,14 L 34,14" style="fill:none; stroke:#F4F1E8; stroke-width:1; stroke-linejoin:miter;" /> </g>',
-    b: '<g style="opacity:1; fill:none; fill-rule:evenodd; fill-opacity:1; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.6)"> <g style="fill:#1F211D; stroke:#1F211D; stroke-linecap:butt;"> <path d="M 9,36 C 12.39,35.03 19.11,36.43 22.5,34 C 25.89,36.43 32.61,35.03 36,36 C 36,36 37.65,36.54 39,38 C 38.32,38.97 37.35,38.99 36,38.5 C 32.61,37.53 25.89,38.96 22.5,37.5 C 19.11,38.96 12.39,37.53 9,38.5 C 7.65,38.99 6.68,38.97 6,38 C 7.35,36.54 9,36 9,36 z"/> <path d="M 15,32 C 17.5,34.5 27.5,34.5 30,32 C 30.5,30.5 30,30 30,30 C 30,27.5 27.5,26 27.5,26 C 33,24.5 33.5,14.5 22.5,10.5 C 11.5,14.5 12,24.5 17.5,26 C 17.5,26 15,27.5 15,30 C 15,30 14.5,30.5 15,32 z"/> <path d="M 25 8 A 2.5 2.5 0 1 1 20,8 A 2.5 2.5 0 1 1 25 8 z"/> </g> <path d="M 17.5,26 L 27.5,26 M 15,30 L 30,30 M 22.5,15.5 L 22.5,20.5 M 20,18 L 25,18" style="fill:none; stroke:#F4F1E8; stroke-linejoin:miter;"/> </g>',
-    n: '<g style="opacity:1; fill:none; fill-opacity:1; fill-rule:evenodd; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;" transform="translate(0,0.3)"> <path d="M 22,10 C 32.5,11 38.5,18 38,39 L 15,39 C 15,30 25,32.5 23,18" style="fill:#1F211D; stroke:#1F211D;" /> <path d="M 24,18 C 24.38,20.91 18.45,25.37 16,27 C 13,29 13.18,31.34 11,31 C 9.958,30.06 12.41,27.96 11,28 C 10,28 11.19,29.23 10,30 C 9,30 5.997,31 6,26 C 6,24 12,14 12,14 C 12,14 13.89,12.1 14,10.5 C 13.27,9.506 13.5,8.5 13.5,7.5 C 14.5,6.5 16.5,10 16.5,10 L 18.5,10 C 18.5,10 19.28,8.008 21,7 C 22,7 22,10 22,10" style="fill:#1F211D; stroke:#1F211D;" /> <path d="M 9.5 25.5 A 0.5 0.5 0 1 1 8.5,25.5 A 0.5 0.5 0 1 1 9.5 25.5 z" style="fill:#F4F1E8; stroke:#F4F1E8;" /> <path d="M 15 15.5 A 0.5 1.5 0 1 1 14,15.5 A 0.5 1.5 0 1 1 15 15.5 z" transform="matrix(0.866,0.5,-0.5,0.866,9.693,-5.173)" style="fill:#F4F1E8; stroke:#F4F1E8;" /> <path d="M 24.55,10.4 L 24.1,11.85 L 24.6,12 C 27.75,13 30.25,14.49 32.5,18.75 C 34.75,23.01 35.75,29.06 35.25,39 L 35.2,39.5 L 37.45,39.5 L 37.5,39 C 38,28.94 36.62,22.15 34.25,17.66 C 31.88,13.17 28.46,11.02 25.06,10.5 L 24.55,10.4 z " style="fill:#F4F1E8; stroke:none;" /> </g>',
-    p: '<path d="m 22.5,9 c -2.21,0 -4,1.79 -4,4 0,0.89 0.29,1.71 0.78,2.38 C 17.33,16.5 16,18.59 16,21 c 0,2.03 0.94,3.84 2.41,5.03 C 15.41,27.09 11,31.58 11,39.5 H 34 C 34,31.58 29.59,27.09 26.59,26.03 28.06,24.84 29,23.03 29,21 29,18.59 27.67,16.5 25.72,15.38 26.21,14.71 26.5,13.89 26.5,13 c 0,-2.21 -1.79,-4 -4,-4 z" style="opacity:1; fill:#1F211D; fill-opacity:1; fill-rule:nonzero; stroke:#1F211D; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:miter; stroke-miterlimit:4; stroke-dasharray:none; stroke-opacity:1;"/>',
-};
-const LINIEN = ["a", "b", "c", "d", "e", "f", "g", "h"];
-
-/* Brettfarben. Bewusst in beiden Erscheinungsbildern gleich: Ein Brett
-   ist ein Gegenstand, kein Teil der Oberfläche. Im dunklen Modus war es
-   vorher grau auf grau und die schwarzen Figuren verschwanden fast. */
-const BRETT_HELL = "#E9E3D2";
-const BRETT_DUNKEL = "#79906F";
-const BRETT_RAND = "#2A2E2A";
-const MARKE = "232, 183, 74";    /* letzter Zug, gewähltes Feld */
-const HINWEIS = "28, 40, 30";    /* Punkte und Ringe für mögliche Züge */
-
-const SCHACH_START = 700;        /* Anfangswertung, grob Anfängerniveau */
-const SCHACH_MIN = 400, SCHACH_MAX = 1599;
-const SCHACH_LEER = {
-    wertung: SCHACH_START, geloest: 0, versucht: 0,
-    serie: 0, besteSerie: 0, erledigt: [], zuletzt: null, fassung: 0,
-    botStufe: "normal",
-    analyseStufe: "schnell",
-    ton: true,
-};
-
-/* Gelöste Aufgaben merkt sich die App als Platznummer in der Liste.
-   Wird der Aufgabensatz ausgetauscht, zeigen diese Nummern plötzlich
-   auf ganz andere Stellungen - dann müssen sie weg. Wertung, Serien
-   und Zähler bleiben: die sind verdient. */
-function schachStandAngleichen(alt) {
-    const s = { ...SCHACH_LEER, ...(alt || {}) };
-    const jetzt = (typeof window !== "undefined" && window.AUFGABEN_FASSUNG) || 1;
-    if (s.fassung === jetzt)
-        return s;
-    return { ...s, erledigt: [], fassung: jetzt };
-}
-
-/* Die Aufgabenliste wird einmal zerlegt und dann behalten - 4000 Zeilen
-   bei jedem Bild neu zu zerlegen wäre Verschwendung. */
-let AUFGABEN_LISTE = null;
-function aufgabenListe() {
-    if (AUFGABEN_LISTE)
-        return AUFGABEN_LISTE;
-    const roh = (typeof window !== "undefined" && window.AUFGABEN) || "";
-    const aus = [];
-    for (const zeile of roh.split("\n")) {
-        if (!zeile)
-            continue;
-        const t = zeile.split("|");
-        if (t.length < 4)
-            continue;
-        aus.push({
-            fen: t[0],
-            loesung: t[1].split(" "),
-            wertung: +t[2],
-            themen: t[3] ? t[3].split(",").map(Number) : [],
-        });
-    }
-    /* Die eigenen Aufgaben kommen HINTEN dran. Sie vorne einzufügen
-       würde alle Platznummern verschieben, und die App merkt sich
-       Gelöstes als Platznummer - Jonathans Fortschritt zeigte danach
-       auf völlig andere Stellungen. */
-    const eigen = (typeof window !== "undefined" && window.EIGENE_AUFGABEN) || "";
-    for (const zeile of eigen.split("\n")) {
-        if (!zeile)
-            continue;
-        const t = zeile.split("|");
-        if (t.length < 6)
-            continue;
-        aus.push({
-            fen: t[0],
-            loesung: t[1].split(" "),
-            wertung: +t[2],
-            themen: [],
-            eigen: true,
-            art: t[3],
-            datum: t[4],
-            adresse: t[5],
-        });
-    }
-    AUFGABEN_LISTE = aus;
-    return aus;
-}
-
-const schachMoeglich = () => typeof Chess === "function" && aufgabenListe().length > 0;
-
-/* Eine Aufgabe nahe der eigenen Wertung, die noch nicht gelöst wurde.
-   Die Spanne wächst, falls in der Nähe nichts Offenes mehr liegt. */
-function aufgabeFertig(alle, nr) {
-    const a = alle[nr];
-    return { nr: nr, fen: a.fen, loesung: a.loesung, wertung: a.wertung,
-        themen: a.themen, eigen: !!a.eigen, art: a.art, datum: a.datum, adresse: a.adresse };
-}
-
-/* Aus den fremden Aufgaben eine nahe der eigenen Wertung, aus den
-   eigenen irgendeine offene - bei denen zählt nicht die Schwierigkeit,
-   sondern dass es die eigene Partie war. */
-function aufgabeAusTopf(alle, weg, wertung, eigene) {
-    const spannen = eigene ? [99999] : [110, 200, 320, 500, 99999];
-    for (const spanne of spannen) {
-        const topf = [];
-        for (let i = 0; i < alle.length; i++) {
-            if (weg.has(i) || !!alle[i].eigen !== eigene)
-                continue;
-            if (Math.abs(alle[i].wertung - wertung) <= spanne)
-                topf.push(i);
-        }
-        if (topf.length)
-            return aufgabeFertig(alle, topf[Math.floor(Math.random() * topf.length)]);
-    }
-    return null;
-}
-
-/* Jede vierte Aufgabe kommt aus einer eigenen Partie, solange dort noch
-   offene liegen. Bewusst eingestreut und nicht dem Zufall überlassen -
-   an eigenen Fehlern lernt man am meisten, und wer sie dem Zufall
-   überlässt, sieht sie neben 4000 fremden so gut wie nie. */
-function aufgabeWaehlen(wertung, erledigt, versucht) {
-    const alle = aufgabenListe();
-    if (!alle.length)
-        return null;
-    const weg = new Set(erledigt || []);
-    const eigeneDran = ((versucht || 0) % 4) === 3;
-    for (const eigene of (eigeneDran ? [true, false] : [false, true])) {
-        const treffer = aufgabeAusTopf(alle, weg, wertung, eigene);
-        if (treffer)
-            return treffer;
-    }
-    return null;   /* alles gelöst - dann fängt die App von vorne an */
-}
-
-/* Wertung wie eine Elo-Zahl: Eine schwere Aufgabe bringt viel, eine
-   leichte wenig, und ein Fehlschlag kostet entsprechend. So pendelt
-   sich die Schwierigkeit von selbst auf dein Niveau ein. */
-function wertungNeu(spieler, aufgabe, gewonnen) {
-    const erwartet = 1 / (1 + Math.pow(10, (aufgabe - spieler) / 400));
-    const neu = Math.round(spieler + 24 * ((gewonnen ? 1 : 0) - erwartet));
-    return Math.max(SCHACH_MIN, Math.min(SCHACH_MAX, neu));
-}
-
-/* Ein Zug in der Schreibweise der Aufgaben: "e2e4", bei Umwandlung
-   "e7e8q". Genau so vergleichen wir, was gespielt wurde. */
-function zugAlsText(zug) {
-    return zug.from + zug.to + (zug.promotion ? zug.promotion : "");
-}
-
-/* Figuren mit eigener Nummer, damit dieselbe Figur beim Ziehen auch
-   dieselbe bleibt. Nur so kann sie über das Brett gleiten statt an der
-   einen Stelle zu verschwinden und an der anderen aufzutauchen. */
-function figurenAusFen(fen) {
-    const s = new Chess(fen);
-    const brett = s.board();
-    const aus = [];
-    let n = 0;
-    for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-            const f = brett[r][c];
-            if (!f)
-                continue;
-            aus.push({
-                id: "f" + (n++),
-                art: f.color === "w" ? f.type.toUpperCase() : f.type,
-                feld: LINIEN[c] + (8 - r),
-                weg: false,
-            });
-        }
-    }
-    return aus;
-}
-
-/* Die Figurenliste einem Zug nachführen. Geschlagene Figuren bleiben
-   kurz als "weg" stehen und blenden aus, statt zu springen. */
-function figurenNachZug(figuren, zug) {
-    const aus = figuren.map((f) => ({ ...f }));
-    const bei = (feld) => aus.find((f) => !f.weg && f.feld === feld);
-    if (zug.captured) {
-        /* En passant: der geschlagene Bauer steht nicht auf dem Zielfeld */
-        const opfer = zug.flags.indexOf("e") > -1
-            ? bei(zug.to[0] + (zug.color === "w" ? "5" : "4"))
-            : bei(zug.to);
-        if (opfer)
-            opfer.weg = true;
-    }
-    const zieher = bei(zug.from);
-    if (zieher) {
-        zieher.feld = zug.to;
-        if (zug.promotion)
-            zieher.art = zug.color === "w" ? zug.promotion.toUpperCase() : zug.promotion;
-    }
-    if (zug.flags.indexOf("k") > -1 || zug.flags.indexOf("q") > -1) {
-        const reihe = zug.color === "w" ? "1" : "8";
-        const kurz = zug.flags.indexOf("k") > -1;
-        const turm = bei((kurz ? "h" : "a") + reihe);
-        if (turm)
-            turm.feld = (kurz ? "f" : "d") + reihe;
-    }
-    return aus;
-}
-
-/* Feld des Königs, der im Schach steht - sonst leer */
-function schachFeldVon(spiel) {
-    if (!spiel || !spiel.in_check())
-        return null;
-    const wer = spiel.turn();
-    const brett = spiel.board();
-    for (let r = 0; r < 8; r++)
-        for (let c = 0; c < 8; c++) {
-            const f = brett[r][c];
-            if (f && f.type === "k" && f.color === wer)
-                return LINIEN[c] + (8 - r);
-        }
-    return null;
-}
-
-/* Themen lesbar machen - die englischen Schlagworte sagen wenig */
-const THEMA_NAMEN = {
-    mateIn1: "Matt in 1", mateIn2: "Matt in 2", mateIn3: "Matt in 3",
-    mateIn4: "Matt in 4", mateIn5: "Matt in 5",
-    collinearMove: "Zug auf einer Linie",
-    backRankMate: "Grundreihenmatt", smotheredMate: "Ersticktes Matt",
-    anastasiaMate: "Anastasia-Matt", arabianMate: "Arabisches Matt",
-    bodenMate: "Bodens Matt", operaMate: "Opernmatt",
-    pillsburysMate: "Pillsbury-Matt", morphysMate: "Morphys Matt",
-    vukovicMate: "Vuković-Matt", balestraMate: "Balestra-Matt",
-    dovetailMate: "Schwalbenschwanz-Matt", swallowstailMate: "Schwalbenschwanz-Matt",
-    doubleBishopMate: "Matt mit zwei Läufern", epauletteMate: "Epaulettenmatt",
-    hookMate: "Hakenmatt", cornerMate: "Eckmatt", killBoxMate: "Käfigmatt",
-    triangleMate: "Dreiecksmatt", blindSwineMate: "Matt der blinden Schweine",
-    fork: "Gabel", pin: "Fesselung", skewer: "Spieß",
-    discoveredAttack: "Abzugsangriff", discoveredCheck: "Abzugsschach",
-    doubleCheck: "Doppelschach", xRayAttack: "Röntgenangriff",
-    sacrifice: "Opfer", deflection: "Ablenkung", attraction: "Hinlenkung",
-    clearance: "Räumung", interference: "Unterbrechung",
-    intermezzo: "Zwischenzug", capturingDefender: "Verteidiger schlagen",
-    hangingPiece: "Figur steht ein", trappedPiece: "Figur gefangen",
-    promotion: "Umwandlung", underPromotion: "Unterverwandlung",
-    advancedPawn: "Weit vorgerückter Bauer", enPassant: "En passant",
-    castling: "Rochade", zugzwang: "Zugzwang", quietMove: "Stiller Zug",
-    defensiveMove: "Verteidigung", exposedKing: "Offener König",
-    kingsideAttack: "Königsangriff", queensideAttack: "Angriff am Damenflügel",
-    attackingF2F7: "Angriff auf f2/f7",
-    endgame: "Endspiel", rookEndgame: "Turmendspiel",
-    pawnEndgame: "Bauernendspiel", queenEndgame: "Damenendspiel",
-    bishopEndgame: "Läuferendspiel", knightEndgame: "Springerendspiel",
-    queenRookEndgame: "Damen- und Turmendspiel",
-};
-
-/* Welcher Klang gehört zu einem Zug? Reihenfolge wie bei chess.com:
-   Rochade und Umwandlung haben ihren eigenen Klang, ein Schachgebot
-   schlägt das Schlagen - man soll hören, dass der König bedroht ist,
-   auch wenn dabei etwas geschlagen wurde. */
-function klangFuerZug(zug, danach) {
-    if (!zug)
-        return "zug";
-    const flaggen = zug.flags || "";
-    if (flaggen.indexOf("k") > -1 || flaggen.indexOf("q") > -1)
-        return "rochade";
-    if (zug.promotion)
-        return "umwandlung";
-    if (danach && danach.in_check && danach.in_check())
-        return "schach";
-    if (zug.captured)
-        return "schlag";
-    return "zug";
-}
-
-/* Mitte eines Feldes, gemessen in Feldbreiten (0 bis 8). So kann die
-   Pfeilebene in einem viewBox="0 0 8 8" zeichnen und muss von der
-   tatsächlichen Brettgröße nichts wissen. Dreht sich das Brett, dreht
-   sich die Rechnung mit - dieselbe Stelle, an der es schon beim Ziehen
-   leicht falsch herum wäre. */
-function feldMitte(feld, unten) {
-    const datei = LINIEN.indexOf(String(feld || "")[0]);
-    const reihe = Number(String(feld || "")[1]);
-    if (datei < 0 || !(reihe >= 1 && reihe <= 8))
-        return null;
-    const spalte = unten === "w" ? datei : 7 - datei;
-    const zeile = unten === "w" ? 8 - reihe : reihe - 1;
-    return { x: spalte + 0.5, y: zeile + 0.5 };
-}
-
-/* Welches Feld liegt unter diesem Punkt? Beim Ziehen entscheidet das
-   darüber, wo die Figur landet. Bei gedrehtem Brett ist die Rechnung
-   leicht falsch herum - deshalb steht sie hier für sich und wird
-   geprüft, statt mitten im Brett versteckt zu sein. */
-function feldAusPunkt(rechteck, x, y, unten) {
-    if (!rechteck || !rechteck.width || !rechteck.height)
-        return null;
-    const c = Math.floor((x - rechteck.left) / (rechteck.width / 8));
-    const z = Math.floor((y - rechteck.top) / (rechteck.height / 8));
-    if (c < 0 || c > 7 || z < 0 || z > 7)
-        return null;
-    const linien = unten === "w" ? LINIEN : LINIEN.slice().reverse();
-    const reihen = unten === "w" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
-    return linien[c] + reihen[z];
-}
-
-/* ── Der Computergegner ─────────────────────────────────────
-   Selbst geschrieben, bewusst klein. Stockfish einzubauen hiesse
-   mehrere Megabyte auszuliefern, das Handy rechnen zu lassen, und es
-   steht unter GPL-3.0 - das Mitliefern zoege Lizenzpflichten fuer die
-   ganze App nach sich. Fuer einen Anfaenger reicht das hier weit.
-
-   Negamax mit Alpha-Beta, davor eine Ruhesuche nur ueber Schlagzuege:
-   Ohne sie bliebe der Sucher mitten im Abtausch stehen und hielte eine
-   gerade geschlagene Dame fuer einen Gewinn. */
-
-const BOT_WERT = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
-/* Feldwerte aus Sicht von Weiss, Platz 0 ist a8. Sie sagen nur grob,
-   wohin eine Figur gehoert: Bauern nach vorn, Springer in die Mitte,
-   der Koenig frueh in die Ecke. */
-const BOT_TAB = {
-    p: [0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10,
-        5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5,
-        5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
-    n: [-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40,
-        -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30,
-        -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30,
-        -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50],
-    b: [-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10,
-        -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10,
-        -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10,
-        -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20],
-    r: [0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5, -5,0,0,0,0,0,0,-5,
-        -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5,
-        -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0],
-    q: [-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10,
-        -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5, 0,0,5,5,5,5,0,-5,
-        -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
-    k: [-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30,
-        -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30,
-        -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10,
-        20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20],
-};
-const BOT_MATT = 99000;
-const BOT_MAX_STELLUNGEN = 60000;
-
-/* chess.js ist langsam - rund 3000 Stellungen je Sekunde. Eine feste
-   Suchtiefe hat deshalb nichts zu suchen: Tiefe 3 brauchte in einer
-   Mattstellung ueber sechs Sekunden, und solange stuende die App still.
-   Stattdessen ein Zeitbudget und schrittweise tiefer suchen (erst
-   Tiefe 1, dann 2, dann 3 ...). Ist die Zeit um, gilt das Ergebnis der
-   letzten VOLLSTAENDIG durchgerechneten Tiefe - ein halb geprueftes
-   waere schlechter als ein flaches, aber fertiges. */
-const BOT_STUFEN = {
-    leicht: { tiefe: 1, zeit: 350, rauschen: 70, name: "Leicht" },
-    normal: { tiefe: 3, zeit: 500, rauschen: 18, name: "Normal" },
-    stark: { tiefe: 5, zeit: 1000, rauschen: 0, name: "Stark" },
-};
-
-const botJetzt = () => (typeof performance !== "undefined" && performance.now)
-    ? performance.now() : Date.now();
-/* Die Uhr nicht bei jeder Stellung ablesen - das kostet selbst Zeit. */
-function botAus(z) {
-    if (z.aus)
-        return true;
-    if (z.n > z.max || ((z.n & 63) === 0 && botJetzt() > z.bis))
-        z.aus = true;
-    return z.aus;
-}
-
-/* Bewertung immer aus Sicht der Seite, die am Zug ist. */
-function botBewerten(s) {
-    const brett = s.board();
-    let punkte = 0;
-    for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-            const f = brett[r][c];
-            if (!f)
-                continue;
-            /* Fuer Schwarz die Tabelle senkrecht spiegeln */
-            const platz = f.color === "w" ? r * 8 + c : (7 - r) * 8 + c;
-            const wert = BOT_WERT[f.type] + (BOT_TAB[f.type] ? BOT_TAB[f.type][platz] : 0);
-            punkte += f.color === "w" ? wert : -wert;
-        }
-    }
-    return s.turn() === "w" ? punkte : -punkte;
-}
-
-const botZiehen = (s, m) => s.move({ from: m.from, to: m.to, promotion: m.promotion || "q" });
-/* Schlagzuege zuerst, und davon die auf die teuerste Figur: So schneidet
-   Alpha-Beta am meisten weg. */
-const botSortieren = (zuege) => zuege.sort((a, b) =>
-    (BOT_WERT[b.captured] || 0) - (BOT_WERT[a.captured] || 0));
-
-function botRuhe(s, alpha, beta, z) {
-    const stand = botBewerten(s);
-    if (stand >= beta)
-        return beta;
-    if (stand > alpha)
-        alpha = stand;
-    if (botAus(z))
-        return alpha;
-    const schlaege = botSortieren(s.moves({ verbose: true }).filter((m) => m.captured));
-    for (const m of schlaege) {
-        z.n++;
-        botZiehen(s, m);
-        const w = -botRuhe(s, -beta, -alpha, z);
-        s.undo();
-        if (w >= beta)
-            return beta;
-        if (w > alpha)
-            alpha = w;
-    }
-    return alpha;
-}
-
-function botSuche(s, tiefe, alpha, beta, z) {
-    if (s.in_checkmate())
-        return -BOT_MATT - tiefe;   /* frueheres Matt zaehlt mehr */
-    if (s.in_stalemate() || s.in_draw())
-        return 0;
-    if (tiefe <= 0)
-        return botRuhe(s, alpha, beta, z);
-    if (botAus(z))
-        return botBewerten(s);
-    let bester = -Infinity;
-    for (const m of botSortieren(s.moves({ verbose: true }))) {
-        z.n++;
-        botZiehen(s, m);
-        const w = -botSuche(s, tiefe - 1, -beta, -alpha, z);
-        s.undo();
-        if (w > bester)
-            bester = w;
-        if (bester > alpha)
-            alpha = bester;
-        if (alpha >= beta)
-            break;
-    }
-    return bester;
-}
-
-/* Den Zug des Computers suchen. Gibt den Zug als { from, to, promotion }
-   zurueck, oder null wenn die Partie zu Ende ist. */
-function botZug(fen, stufe) {
-    const s = new Chess(fen);
-    const zuege = s.moves({ verbose: true });
-    if (!zuege.length)
-        return null;
-    /* Gibt es nur einen legalen Zug, braucht es keine Suche. */
-    if (zuege.length === 1)
-        return zuege[0];
-    const einst = BOT_STUFEN[stufe] || BOT_STUFEN.normal;
-    const z = { n: 0, max: BOT_MAX_STELLUNGEN, bis: botJetzt() + einst.zeit, aus: false };
-    const sortiert = botSortieren(zuege.slice());
-    let bester = sortiert[0];
-    for (let tiefe = 1; tiefe <= einst.tiefe; tiefe++) {
-        let besterWert = -Infinity, dieseRunde = null, vollstaendig = true;
-        for (const m of sortiert) {
-            z.n++;
-            botZiehen(s, m);
-            let w = -botSuche(s, tiefe - 1, -Infinity, Infinity, z);
-            s.undo();
-            /* Etwas Zufall auf den unteren Stufen, damit nicht immer
-               derselbe Zug kommt und auch mal etwas zu holen ist. Ein
-               Matt ist so hoch bewertet, dass der Zufall es nie
-               verdeckt. */
-            if (einst.rauschen)
-                w += Math.floor(Math.random() * (einst.rauschen * 2 + 1)) - einst.rauschen;
-            if (w > besterWert) {
-                besterWert = w;
-                dieseRunde = m;
-            }
-            if (botAus(z)) {
-                vollstaendig = false;
-                break;
-            }
-        }
-        /* Nur eine ganz durchgerechnete Tiefe darf den Zug bestimmen -
-           ausser in der ersten Runde: Dort ist ein halb geprueftes
-           Ergebnis immer noch besser als der ungeprueft erstsortierte
-           Zug. Genau daran hat der Bot auf "Leicht" ein Matt in einem
-           Zug uebersehen. */
-        if (dieseRunde && (vollstaendig || tiefe === 1))
-            bester = dieseRunde;
-        if (z.aus || besterWert >= BOT_MATT)
-            break;   /* Matt gefunden - tiefer suchen bringt nichts mehr */
-    }
-    return bester;
-}
-
-/* Wie die Partie ausgegangen ist, in einem Satz. */
-function botPartieEnde(s, meineFarbe) {
-    if (!s || !s.game_over())
-        return null;
-    if (s.in_checkmate())
-        return s.turn() === meineFarbe
-            ? "Matt. Der Computer hat gewonnen."
-            : "Matt — du hast gewonnen!";
-    if (s.in_stalemate())
-        return "Patt. Remis.";
-    if (s.insufficient_material && s.insufficient_material())
-        return "Remis — zum Mattsetzen reicht das Material nicht.";
-    if (s.in_threefold_repetition && s.in_threefold_repetition())
-        return "Remis durch dreimalige Stellungswiederholung.";
-    return "Remis.";
-}
-
-/* ── Partieanalyse ──────────────────────────────────────────
-   Eine ganze Partie durchrechnen und jeden Zug benoten.
-
-   Je Stellung wird nur EINMAL gesucht: botWurzelZuege gibt alle Züge
-   mit ihrer Bewertung zurück. Daraus ergibt sich beides - was der beste
-   Zug gewesen wäre und was der tatsächlich gespielte wert war. Zweimal
-   zu suchen würde die Analyse schlicht verdoppeln. */
-
-const ANALYSE_STUFEN = {
-    /* Reichlicher bemessen als beim Spielen: Hier zählt, dass das
-       Urteil stimmt und bei jedem Durchlauf dasselbe herauskommt - und
-       nicht, dass es schnell geht. Die Zeit begrenzt nur die zweite und
-       dritte Runde; die erste läuft immer ganz durch. */
-    schnell: { tiefe: 2, zeit: 400, name: "Schnell" },
-    genau: { tiefe: 3, zeit: 1000, name: "Genau" },
-};
-
-function botWurzelZuege(fen, einst) {
-    const s = new Chess(fen);
-    const zuege = s.moves({ verbose: true });
-    if (!zuege.length)
-        return [];
-    const z = { n: 0, max: BOT_MAX_STELLUNGEN, bis: botJetzt() + einst.zeit, aus: false };
-    let ergebnis = null;
-    let reihe = botSortieren(zuege.slice());
-    for (let tiefe = 1; tiefe <= einst.tiefe; tiefe++) {
-        const runde = [];
-        let vollstaendig = true;
-        for (const m of reihe) {
-            z.n++;
-            botZiehen(s, m);
-            const w = -botSuche(s, tiefe - 1, -Infinity, Infinity, z);
-            s.undo();
-            runde.push({ zug: m, wert: w });
-            /* Die ERSTE Runde läuft immer zu Ende, auch wenn die Zeit
-               abläuft. Sonst wäre der "beste Zug" nur der beste unter
-               den paar zuerst geprüften - in einer dichten Stellung
-               blieben 37 von 47 Zügen ungesehen, und darauf eine Note
-               zu geben wäre geraten. Ab der zweiten Runde darf die Zeit
-               abbrechen: Dann steht schon ein vollständiges Urteil. */
-            if (tiefe > 1 && botAus(z)) {
-                vollstaendig = false;
-                break;
-            }
-        }
-        /* Eine abgebrochene Runde verwerfen - außer in der ersten, sonst
-           stünde am Ende gar keine Bewertung da. Nicht mehr geprüfte
-           Züge bekommen ausdrücklich KEINE Bewertung und landen hinten.
-
-           Hier steckte ein Fehler: Zuerst habe ich sie mit der Bewertung
-           der Stellung aufgefüllt, und zwar mit falschem Vorzeichen -
-           dann schlug jeder ungeprüfte Zug jeden geprüften, und das
-           Nehmen einer freien Dame galt als grober Fehler. */
-        if (vollstaendig || !ergebnis) {
-            if (!vollstaendig)
-                for (const m of reihe.slice(runde.length))
-                    runde.push({ zug: m, wert: -Infinity });
-            runde.sort((a, b) => b.wert - a.wert);
-            ergebnis = runde;
-            reihe = runde.map((e) => e.zug);
-        }
-        if (z.aus)
-            break;
-    }
-    return ergebnis || [];
-}
-
-/* Hundertstelbauern in Gewinnaussicht umrechnen.
-
-   Warum nicht einfach die Differenz nehmen: 300 Hundertstel in
-   ausgeglichener Stellung sind viel, bei einem Vorsprung von 2000 fast
-   egal. Bewertet wird deshalb, um wie viel die Gewinnaussicht gefallen
-   ist - so macht es chess.com auch. */
-function gewinnAussicht(cp) {
-    const x = Math.max(-1500, Math.min(1500, cp));
-    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * x)) - 1);
-}
-
-/* Die Noten. Die Grenzen sind an chess.com angelehnt, gemessen am
-   Verlust an Gewinnaussicht in Prozentpunkten.
-
-   Kein "Glanzzug": Den erkennt chess.com daran, dass ein Opfer
-   dahintersteckt, und das sauber zu bestimmen braucht mehr als eine
-   Bewertung. Lieber keine Auszeichnung als eine falsche. */
-const ZUG_NOTEN = [
-    { bis: 2, schluessel: "sehrgut", name: "Sehr gut", farbe: "#3F8A1E" },
-    { bis: 5, schluessel: "gut", name: "Gut", farbe: "#5E7A1E" },
-    { bis: 10, schluessel: "ungenau", name: "Ungenau", farbe: "#A8761A" },
-    { bis: 20, schluessel: "fehler", name: "Fehler", farbe: "#C2410C" },
-    { bis: Infinity, schluessel: "patzer", name: "Grober Fehler", farbe: "#B3261E" },
-];
-const NOTE_BESTER = { schluessel: "bester", name: "Bester Zug", farbe: "#1E6E5A" };
-
-function zugNote(verlust, warBester) {
-    if (warBester)
-        return NOTE_BESTER;
-    for (const n of ZUG_NOTEN)
-        if (verlust < n.bis)
-            return n;
-    return ZUG_NOTEN[ZUG_NOTEN.length - 1];
-}
-
-/* Genauigkeit eines Zuges in Prozent, aus dem Verlust an
-   Gewinnaussicht. Dieselbe Kurve wie bei chess.com. */
-function zugGenauigkeit(verlust) {
-    const g = 103.1668 * Math.exp(-0.04354 * Math.max(0, verlust)) - 3.1669;
-    return Math.max(0, Math.min(100, g));
-}
-
-/* Eine Partie aus einem PGN in Stellungen und Züge zerlegen. */
-function partieZerlegen(pgn) {
-    const lesen = new Chess();
-    if (!lesen.load_pgn(String(pgn || ""), { sloppy: true }))
-        return null;
-    const zuege = lesen.history({ verbose: true });
-    if (!zuege.length)
-        return null;
-    const s = new Chess();
-    const schritte = [];
-    for (const z of zuege) {
-        const davor = s.fen();
-        const gespielt = s.move({ from: z.from, to: z.to, promotion: z.promotion || "q" });
-        if (!gespielt)
-            break;
-        schritte.push({ davor: davor, zug: gespielt, san: gespielt.san, farbe: gespielt.color });
-    }
-    const kopf = {};
-    for (const t of String(pgn).matchAll(/\[(\w+)\s+"([^"]*)"\]/g))
-        kopf[t[1]] = t[2];
-    return { schritte: schritte, kopf: kopf };
-}
-
-/* Einen einzelnen Zug benoten. Getrennt, damit er prüfbar ist. */
-function schrittBewerten(schritt, einst) {
-    const bewertet = botWurzelZuege(schritt.davor, einst);
-    if (!bewertet.length)
-        return null;
-    const bester = bewertet[0];
-    const gespieltText = schritt.zug.from + schritt.zug.to + (schritt.zug.promotion || "");
-    const eigen = bewertet.find((e) =>
-        e.zug.from + e.zug.to + (e.zug.promotion || "") === gespieltText);
-    /* Reichte die Zeit für den gespielten Zug nicht, wird genau er noch
-       einmal gerechnet. Ihn einfach wie den besten zu behandeln, würde
-       jeden schlechten Zug schönreden. */
-    let wertGespielt;
-    if (eigen && eigen.wert !== -Infinity) {
-        wertGespielt = eigen.wert;
-    }
-    else {
-        const s = new Chess(schritt.davor);
-        const z = { n: 0, max: BOT_MAX_STELLUNGEN, bis: botJetzt() + einst.zeit, aus: false };
-        botZiehen(s, schritt.zug);
-        wertGespielt = -botSuche(s, Math.max(0, einst.tiefe - 1), -Infinity, Infinity, z);
-    }
-    const verlust = Math.max(0, gewinnAussicht(bester.wert) - gewinnAussicht(wertGespielt));
-    const warBester = Math.abs(wertGespielt - bester.wert) < 1;
-    return {
-        san: schritt.san,
-        farbe: schritt.farbe,
-        davor: schritt.davor,
-        wert: wertGespielt,
-        bestWert: bester.wert,
-        besterSan: bester.zug.san || (bester.zug.from + bester.zug.to),
-        besterZug: { from: bester.zug.from, to: bester.zug.to },
-        verlust: verlust,
-        genauigkeit: zugGenauigkeit(verlust),
-        note: zugNote(verlust, warBester),
-    };
-}
-
-/* Mittelwert der Zuggenauigkeit einer Seite. */
-function partieGenauigkeit(bewertungen, farbe) {
-    const eigene = bewertungen.filter((b) => b && b.farbe === farbe);
-    if (!eigene.length)
-        return null;
-    return eigene.reduce((s, b) => s + b.genauigkeit, 0) / eigene.length;
-}
-
-/* Zugnummern wie in einem Schachbuch.
-
-   Die laufende Nummer steht im letzten Feld der Stellung. Zieht Schwarz
-   zuerst, schreibt man "1… Dxh2+ 2. Kxh2" - die Auslassungspunkte sagen,
-   dass der Zug von Weiß davor nicht gezeigt wird. Ohne sie läse sich die
-   Liste so, als hätte Schwarz den ersten Zug der Partie gemacht. */
-function zugMarken(fen, farben) {
-    let n = Number(String(fen || "").split(" ")[5]) || 1;
-    return (farben || []).map((wer, i) => {
-        const marke = wer === "w" ? n + "." : (i === 0 ? n + "…" : null);
-        if (wer === "b")
-            n++;
-        return marke;
-    });
-}
-
-/* Eigene Aufgaben tragen keine Themennummern, sondern ihre Fehlerart */
-const ART_NAMEN = { matt: "Matt in 1", material: "Figur stand frei" };
-
-/* "2026-11-03" wird zu "3. November" - für den Hinweis, aus welcher
-   Partie die Stellung stammt. */
-const DEUTSCHE_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni",
-    "Juli", "August", "September", "Oktober", "November", "Dezember"];
-function datumLesbar(d) {
-    const t = String(d || "").split("-");
-    if (t.length !== 3)
-        return "";
-    const m = DEUTSCHE_MONATE[Number(t[1]) - 1];
-    return m ? Number(t[2]) + ". " + m : "";
-}
-
-/* Aus den gespeicherten Nummern wieder deutsche Namen machen */
-function themenLesbar(nummern) {
-    const verz = (typeof window !== "undefined" && window.AUFGABEN_THEMEN) || [];
-    const raus = [];
-    for (const i of nummern || []) {
-        const n = THEMA_NAMEN[verz[i]];
-        if (n && raus.indexOf(n) === -1)
-            raus.push(n);
-    }
-    return raus.slice(0, 3);
-}
 /* ── Assistent ──────────────────────────────────────────────
    Claude im Planer, mit Händen statt nur Mund: Er sieht, was ansteht,
    und kann Termine, Aufgaben, Gewohnheiten und Prüfungen anlegen.
@@ -4090,23 +3244,6 @@ function listeMischen(la, lb, weg) {
    (pruefungstrainer/bruecke.js). Hier kommt er in den Stand des Planers
    und damit in den Abgleich zwischen Handy und PC. */
 const TRAINER_ABLAGE = "pruefungstrainer-ablage";
-/* Freispiele: Jeder Tag, an dem im Prüfungstrainer ein Thema laut erklärt
-   wurde, gibt eines. Gesperrt wird nichts - der Zähler sagt nur, wie viele er
-   sich verdient hat. Der Trainer läuft im selben Fenster, sein Lernstand
-   liegt deshalb im selben Speicher und kann hier einfach gelesen werden. */
-const TRAINER_STAND = "pruefungstrainer-apa5";
-function freispieleVerdient() {
-    try {
-        const stand = JSON.parse(localStorage.getItem(TRAINER_STAND) || "{}");
-        const tage = Object.values(stand.md || {})
-            .filter(e => e && !e.weg && e.t)
-            .map(e => new Date(e.t).toDateString());
-        return new Set(tage).size;
-    }
-    catch (e) {
-        return 0;
-    }
-}
 function trainerLesen() {
     try {
         return JSON.parse(localStorage.getItem(TRAINER_ABLAGE)) || {};
@@ -4173,7 +3310,6 @@ function zusammenfuehren(a, b) {
        stillschweigend. Ein Haken ist eine Tatsache ("das habe ich
        gemacht"), und zwei Tatsachen schließen sich nicht aus.
 
-       Gleiche Behandlung wie die gelösten Schachaufgaben weiter unten.
        Der Preis: Hakt man auf einem Gerät versehentlich ab und nimmt
        es dort gleich wieder weg, während das andere den Haken schon
        hat, kommt er beim Abgleich einmal zurück. Ein Tipp behebt das -
@@ -4198,24 +3334,6 @@ function zusammenfuehren(a, b) {
         zuletzt: zuletztA > zuletztB ? zuletztA : zuletztB,
         gelesen: Object.keys(verse).sort((x, y) => (x < y ? 1 : -1)).map((d) => verse[d]),
     };
-    /* Schach: nicht als Ganzes übernehmen, sonst verliert das Handy
-       seine gelösten Aufgaben, wenn danach das Tablet sichert. Zähler
-       wachsen nur, gelöste Aufgaben werden vereinigt. */
-    {
-        const sA = { ...SCHACH_LEER, ...((a || {}).schach || {}) };
-        const sB = { ...SCHACH_LEER, ...((b || {}).schach || {}) };
-        const sNeu = { ...SCHACH_LEER, ...((neuer || {}).schach || {}) };
-        const erledigt = Array.from(new Set([...(sA.erledigt || []), ...(sB.erledigt || [])]));
-        erg.schach = {
-            wertung: sNeu.wertung,
-            geloest: Math.max(sA.geloest, sB.geloest),
-            versucht: Math.max(sA.versucht, sB.versucht),
-            serie: sNeu.serie,
-            besteSerie: Math.max(sA.besteSerie, sB.besteSerie),
-            erledigt: erledigt,
-            zuletzt: sNeu.zuletzt,
-        };
-    }
     /* Prüfungstrainer: je Eintrag, sonst löschte das Handy, was am PC
        gelernt wurde */
     if ((a || {}).trainer || (b || {}).trainer)
@@ -4505,8 +3623,8 @@ const DEFAULT_STATE = {
     bibel: { zuletzt: "", gelesen: [] },
     /* Abendplanung, je geplantem Tag: { fertig, vorsatz, habits: [id] } */
     abend: {},
-    /* Taktikaufgaben: gelöst, versucht, laufende und beste Serie */
-    schach: { ...SCHACH_LEER },
+    /* Läuft die kleine Claude-Figur unten mit? */
+    wanderer: true,
     kurse: {},
     updatedAt: 0,
 };
@@ -5119,60 +4237,6 @@ function PlannerApp() {
             };
         }, { undo: false });
     }, [loaded, tagesVers, bibelTag, bibel.zuletzt, persist]);
-    /* ── Schach ─────────────────────────────────────────── */
-    const schachStand = schachStandAngleichen(state.schach);
-    /* sauber = ohne falschen Zug und ohne gezeigte Lösung. Nur das
-       zählt für die Serie - sonst wäre sie geschenkt.
-
-       Die Wertung bewegt sich wie eine Elo-Zahl, damit die Aufgaben von
-       selbst zu deinem Niveau passen. Gelöste Aufgaben werden vermerkt,
-       damit dieselbe nicht zweimal kommt. */
-    const schachErgebnis = (nr, sauber) => persist((prev) => {
-        const alt = schachStandAngleichen(prev.schach);
-        const liste = aufgabenListe();
-        const schwere = liste[nr] ? liste[nr].wertung : alt.wertung;
-        const neueWertung = wertungNeu(alt.wertung, schwere, sauber);
-        const serie = sauber ? alt.serie + 1 : 0;
-        const erledigt = (nr >= 0 && alt.erledigt.indexOf(nr) === -1)
-            ? [...alt.erledigt, nr] : alt.erledigt;
-        return {
-            ...prev,
-            schach: {
-                wertung: neueWertung,
-                geloest: alt.geloest + (sauber ? 1 : 0),
-                versucht: alt.versucht + 1,
-                serie: serie,
-                besteSerie: Math.max(alt.besteSerie || 0, serie),
-                erledigt: erledigt,
-                zuletzt: { delta: neueWertung - alt.wertung, sauber: sauber },
-                fassung: alt.fassung,
-            },
-        };
-    }, { undo: false });
-    /* Die Stufe des Computergegners merken - sie soll beim nächsten Mal
-       noch gelten. Ohne Undo: eine Einstellung gehört nicht in den
-       Verlauf der Änderungen. */
-    const schachStufe = (k) => persist((prev) => ({
-        ...prev,
-        schach: { ...schachStandAngleichen(prev.schach), botStufe: k },
-    }), { undo: false });
-    /* Eigener Schalter, getrennt vom Weckton des Fokus-Timers
-       (state.notify.ton): Man will vielleicht den Wecker hören, aber
-       keine Klickgeräusche - oder genau umgekehrt. */
-    const schachTon = (an) => persist((prev) => ({
-        ...prev,
-        schach: { ...schachStandAngleichen(prev.schach), ton: !!an },
-    }), { undo: false });
-    const schachAnalyseStufe = (k) => persist((prev) => ({
-        ...prev,
-        schach: { ...schachStandAngleichen(prev.schach), analyseStufe: k },
-    }), { undo: false });
-    /* Wenn wirklich alle Aufgaben durch sind: die Liste leeren, Wertung
-       und Serien bleiben stehen - die sind ja verdient. */
-    const schachZuruecksetzen = () => persist((prev) => ({
-        ...prev,
-        schach: { ...schachStandAngleichen(prev.schach), erledigt: [] },
-    }), { undo: false });
     /* ── Postfach ───────────────────────────────────────── */
     /* Zählt hoch, wenn der Schlüssel gesetzt wird - sonst müsste man die
        App neu starten, damit das Abfragen anläuft. */
@@ -5935,8 +4999,8 @@ function PlannerApp() {
        bewusst entfernt: Es blätterte durch alle acht alten Ansichten in
        einer Reihenfolge, die seit der unteren Leiste niemand mehr sieht -
        man landete also irgendwo. Seit die Leiste die Navigation ist, war
-       die Geste überflüssig, und beim Ziehen der Schachfiguren hat sie
-       zusätzlich gestört. Mit ihr sind die Schiebe-Animation und die
+       die Geste überflüssig und beim Ziehen von Einträgen zusätzlich
+       störend. Mit ihr sind die Schiebe-Animation und die
        Klicksperre weggefallen, die nur sie gebraucht hat. */
     /* ── Wechsel zwischen den Bereichen ────────────────────────
        Drei Kleinigkeiten, die zusammen den Unterschied machen:
@@ -5976,8 +5040,8 @@ function PlannerApp() {
         return () => window.removeEventListener("popstate", zurueck);
     });
     /* Stand wiederherstellen und den neuen Bereich hereinschieben.
-       Kein key am Inhalt, also kein Neuaufbau: Eine laufende Schachpartie
-       oder ein halb getippter Text soll den Wechsel überleben. */
+       Kein key am Inhalt, also kein Neuaufbau: Ein halb getippter Text
+       oder ein offenes Fenster soll den Wechsel überleben. */
     useLayoutEffect(() => {
         if (typeof window === "undefined")
             return;
@@ -6467,6 +5531,14 @@ function PlannerApp() {
         persist((prev) => ({ ...prev, theme: dark ? "light" : "dark" }));
         buzz(8);
     };
+    /* Die Figur unten läuft von Haus aus mit. Wer sie nicht mag, schaltet
+       sie unter „Mehr" ab - deshalb heißt der gemerkte Wert auch nur dann
+       etwas, wenn er wirklich false ist. */
+    const wandert = state.wanderer !== false;
+    const toggleWanderer = () => {
+        persist((prev) => ({ ...prev, wanderer: prev.wanderer === false }));
+        buzz(8);
+    };
     /* Statusleiste und der Grund, der beim Überziehen hinter der App
        vorschaut, gehören zum Himmel. Gemerkt wird die Farbe für den
        nächsten Start: Der Startschirm steht, bevor diese Datei hier
@@ -6943,61 +6015,6 @@ function PlannerApp() {
         .pl-trainerblatt .pl-himmel{position:relative;}
         .pl-trainerblatt .pl-himmel::after,.pl-trainerblatt .pl-leiste::after{content:"";position:absolute;inset:0;z-index:1;
           background:var(--schleier);}
-        /* Zugliste: waagrecht schiebbar, aber ohne sichtbaren Balken -
-           der zerschnitte die schmale Zeile. */
-        .pl-zugliste{scrollbar-width:none;-ms-overflow-style:none;scroll-behavior:smooth;}
-        .pl-zugliste::-webkit-scrollbar{display:none;}
-        /* Partiezeilen ruecken beim Zeigen ein Stueck heraus. Nur dort,
-           wo es einen Mauszeiger gibt - am Handy gaebe es kein Zeigen,
-           nur ein haengenbleibendes Hervorheben nach dem Tippen. */
-        .pl-partie{transition:transform .16s cubic-bezier(.2,.8,.25,1), filter .16s linear;}
-        @media(hover:hover){.pl-partie:hover{transform:translateX(3px);filter:brightness(1.07);}}
-        .pl-partie:active{transform:scale(.993);}
-        /* Der Bewertungsbalken waechst mit dem Brett mit */
-        .pl-balken{width:10px;}
-        @media(min-width:768px){.pl-balken{width:16px;}}
-        /* Jede neue Aufgabe blendet auf, statt hart umzuspringen */
-        @keyframes pl-brett-auf{from{opacity:0;transform:scale(.985)}to{opacity:1;transform:none}}
-        .pl-brett-auf{animation:pl-brett-auf .32s cubic-bezier(.2,.8,.25,1);}
-        /* Am Handy nimmt das Brett die volle Breite, am Rechner darf es
-           deutlich groesser sein - dort ist Platz und man sieht mehr. */
-        .pl-brett{width:100%;max-width:420px;margin:0 auto;}
-        .pl-schach{width:100%;}
-        .pl-schach-raster{display:flex;flex-direction:column;gap:12px;}
-        /* Am Rechner steht das Brett links und alles andere rechts
-           daneben. Untereinander war das Brett so klein, weil senkrecht
-           kein Platz mehr war - waagrecht ist auf einem PC dagegen
-           reichlich davon.
-
-           Die Groesse ist ABZIEHEND gerechnet, nicht anteilig: alles an
-           Hoehe, was nicht Kopfleiste, Umschalter, Figurenreihen und
-           Fussleiste braucht, gehoert dem Brett. Anteilig (72vh) liess
-           auf einem grossen Schirm immer denselben Bruchteil ungenutzt -
-           und je groesser der Schirm, desto mehr Leerraum. Die 250px
-           sind die Summe des Drumherums, gemessen, nicht geschaetzt. */
-        @media(min-width:768px){
-          .pl-brett{max-width:min(calc(100vh - 250px), 1000px);}
-          .pl-schach{max-width:min(calc(100vh - 250px + 440px), 1620px);margin:0 auto;}
-          .pl-schach-raster{
-            display:grid;
-            /* Am Tablet begrenzt die Breite: 330px sind Seitenrand, Abstand
-               und die schmalste rechte Spalte. Ohne das ragte die Seite
-               ueber den Schirm hinaus. */
-            grid-template-columns:min(calc(100vh - 250px), 1000px, calc(100vw - 330px)) minmax(260px, 400px);
-            /* Die sechste Zeile ist leer und nimmt die uebrige Hoehe auf -
-               sonst zoege das hohe Brett die rechte Spalte auseinander
-               und die Knoepfe stuenden einsam ganz unten. */
-            grid-template-rows:auto auto auto auto auto 1fr;
-            column-gap:22px;row-gap:12px;align-items:start;
-          }
-          .pl-k-brett{grid-column:1;grid-row:1 / -1;align-self:start;}
-          .pl-k-kennzahlen{grid-column:2;grid-row:1;}
-          .pl-k-amzug{grid-column:2;grid-row:2;}
-          .pl-k-zugliste{grid-column:2;grid-row:3;}
-          .pl-k-status{grid-column:2;grid-row:4;}
-          .pl-k-knoepfe{grid-column:2;grid-row:5;}
-          .pl-k-voll{grid-column:1 / -1;}
-        }
         /* Der Fokus-Timer schwebt über der unteren Leiste statt dahinter.
            Vorher klebte er bei bottom:16 - genau dort, wo seit dem Umbau
            die Leiste sitzt, und mit derselben Ebene: Er verschwand hinter
@@ -7022,6 +6039,88 @@ function PlannerApp() {
             border:1px solid var(--line);border-radius:999px;overflow:hidden;
             box-shadow:0 10px 30px rgba(0,0,0,.22);padding-bottom:0;}
           .pl-leiste > div{min-width:340px;}
+        }
+        /* Der kleine Kumpel. Die Farben stehen als Variablen auf dem SVG
+           selbst, damit dieselbe Zeichnung oben im dunklen Himmel und
+           unten über der hellen Karte funktioniert. */
+        .pl-figur{--k-fell:#DD775B;--k-fern:#B35A42;--k-auge:#2A1A14;
+          --k-wolle:#2E79B8;--k-garn:#F4ECE0;display:block;overflow:visible;}
+        .pl-k-fell{fill:var(--k-fell);}
+        .pl-k-fern{fill:var(--k-fern);}
+        .pl-k-auge{fill:var(--k-auge);}
+        .pl-k-wolle{fill:var(--k-wolle);}
+        .pl-k-garn{fill:var(--k-garn);}
+        .pl-claudeknopf{padding:0 6px;}
+        /* Im Himmel steht er still; erst wenn man darüberfährt, wedelt
+           der Schweif. Eine dauernd laufende Figur in der Kopfzeile wäre
+           Unruhe genau dort, wo man etwas sucht. */
+        .pl-claudeknopf .pl-k-schweif,.pl-claudeknopf .pl-k-weht{transition:transform .2s var(--weich);}
+        @media(hover:hover){
+          .pl-claudeknopf:not(:disabled):hover .pl-k-schweif{transform:rotate(10deg);}
+          .pl-claudeknopf:not(:disabled):hover .pl-k-weht{transform:rotate(14deg);}
+        }
+        /* ── Der Gang ──
+           Wie beim Vorbild schwingen die Beine aus der Hüfte, nicht aus
+           dem Fuß: Jedes Bein ist eine eigene Gruppe mit dem Drehpunkt
+           oben an seinem Ansatz. Über Kreuz gehen sie paarweise (vorne
+           diesseits mit hinten jenseits), der Rumpf hebt sich im
+           doppelten Takt, und Schweif und Schal hängen eine Spur
+           hinterher, weil sie langsamer schwingen als die Beine. */
+        .pl-k-huefte{transform-box:view-box;}
+        .pl-k-b1{transform-origin:10px 32px;}
+        .pl-k-b2{transform-origin:30px 32px;}
+        .pl-k-b3{transform-origin:18px 32px;}
+        .pl-k-b4{transform-origin:38px 32px;}
+        .pl-k-rumpf,.pl-k-schweif,.pl-k-weht,.pl-k-auge{transform-box:view-box;}
+        .pl-k-schweif{transform-origin:32px 9px;}
+        .pl-k-weht{transform-origin:32px 14px;}
+        .pl-k-auge{transform-origin:14px 18px;}
+        .pl-geht .pl-k-b1,.pl-geht .pl-k-b4{animation:pl-ausholen .68s ease-in-out infinite;}
+        .pl-geht .pl-k-b2,.pl-geht .pl-k-b3{animation:pl-nachziehen .68s ease-in-out infinite;}
+        .pl-geht .pl-k-rumpf{animation:pl-wippe .68s ease-in-out infinite;}
+        .pl-geht .pl-k-schweif{animation:pl-wedeln 1.36s ease-in-out infinite;}
+        .pl-geht .pl-k-weht{animation:pl-weht 1.02s ease-in-out infinite;}
+        .pl-geht .pl-k-auge{animation:pl-blinzeln 7.4s step-end infinite;}
+        @keyframes pl-ausholen{0%,100%{transform:rotate(-10deg);}50%{transform:rotate(10deg);}}
+        @keyframes pl-nachziehen{0%,100%{transform:rotate(10deg);}50%{transform:rotate(-10deg);}}
+        @keyframes pl-wippe{0%,50%,100%{transform:translateY(0);}
+          25%,75%{transform:translateY(-1.2px);}}
+        @keyframes pl-wedeln{0%,100%{transform:rotate(-5deg);}50%{transform:rotate(5deg);}}
+        @keyframes pl-weht{0%,100%{transform:rotate(-9deg);}50%{transform:rotate(17deg);}}
+        @keyframes pl-blinzeln{0%,96%{transform:scaleY(1);}97%,99%{transform:scaleY(.2);}}
+        /* ── Die Bahn ──
+           Sie liegt über dem Inhalt, nimmt aber selbst keine Klicks an -
+           sonst läge eine unsichtbare Leiste über dem Raster und die Zeit
+           darunter wäre nicht mehr antippbar. Nur die Figur ist anfassbar.
+           Die Reise steckt im Weg (Breite = Bildschirm minus Figur, also
+           bringt translateX(100%) sie genau bis zum anderen Rand), das
+           Umdrehen im Knopf darin. Der Kumpel schaut von Haus aus nach
+           links, deshalb ist er auf dem Hinweg gespiegelt. */
+        .pl-bahn{position:fixed;left:0;right:0;height:0;z-index:39;pointer-events:none;
+          bottom:calc(74px + env(safe-area-inset-bottom));}
+        @media(min-width:768px){.pl-bahn{bottom:96px;}}
+        .pl-weg{position:absolute;bottom:0;left:8px;height:0;
+          width:calc(100% - 62px);animation:pl-reise 78s ease-in-out infinite;}
+        .pl-wanderer{position:absolute;bottom:0;left:0;line-height:0;
+          pointer-events:auto;padding:4px;border-radius:8px;cursor:pointer;
+          animation:pl-kehrt 78s step-end infinite;}
+        @media(hover:hover){.pl-wanderer:hover{background:var(--hover);}}
+        /* Alle paar Sekunden ein Hüpfer mit Nachfedern. Er sitzt in einer
+           eigenen Hülle, weil Knopf und Weg ihre Verwandlung schon für
+           Spiegeln und Reise brauchen und sich zwei Animationen dieselbe
+           transform-Eigenschaft nicht teilen können. */
+        .pl-huepf{display:block;animation:pl-huepfer 9.4s ease-out infinite;}
+        @keyframes pl-reise{0%{transform:translateX(0);}50%{transform:translateX(100%);}
+          100%{transform:translateX(0);}}
+        @keyframes pl-kehrt{0%,49.9%{transform:scaleX(-1);}50%,100%{transform:scaleX(1);}}
+        @keyframes pl-huepfer{0%,86%,100%{transform:translateY(0);}
+          89.5%{transform:translateY(-7px);}92.5%{transform:translateY(0);}
+          94.5%{transform:translateY(-2.5px);}96.5%{transform:translateY(0);}}
+        @media(prefers-reduced-motion:reduce){
+          .pl-weg,.pl-wanderer,.pl-huepf,.pl-geht .pl-k-b1,.pl-geht .pl-k-b2,
+          .pl-geht .pl-k-b3,.pl-geht .pl-k-b4,.pl-geht .pl-k-rumpf,
+          .pl-geht .pl-k-schweif,.pl-geht .pl-k-weht,
+          .pl-geht .pl-k-auge{animation:none;}
         }
       `),
         React.createElement(ObereLeiste, {
@@ -7117,7 +6216,6 @@ function PlannerApp() {
                 }))),
             view === "rezepte" && (React.createElement(RecipeList, { recipes: state.recipes || [], filter: recipeFilter, query: recipeQuery, onFilter: setRecipeFilter, onQuery: setRecipeQuery, onAdd: addRecipe, onOpen: (id) => setRecipeOpen(id), onKi: () => setRecipeKi(true), onEinfuegen: () => setRecipePaste(true) })),
             view === "bibel" && (React.createElement(BibelView, { heute: tagesVers, gelesen: bibel.gelesen || [], onOeffnen: () => setVersOffen(true) })),
-            view === "schach" && (React.createElement(SchachBereich, { stand: schachStand, onErgebnis: schachErgebnis, onZuruecksetzen: schachZuruecksetzen, onStufe: schachStufe, onTon: schachTon, onAnalyseStufe: schachAnalyseStufe })),
             view === "auswerten" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 flex flex-col gap-3 md:max-w-2xl md:mx-auto" },
                 React.createElement("div", { className: "flex items-center justify-center gap-2" },
                     React.createElement("button", { onClick: () => setWeekStart(addDays(weekStart, -7)), className: "pl-btn p-2 rounded", "aria-label": "Woche zur\u00FCck" },
@@ -7211,7 +6309,8 @@ function PlannerApp() {
             state: state, onClose: () => setSucheOffen(false), onZiel: suchZiel,
         })),
         mehrOffen && (React.createElement(MehrSheet, {
-            view: view, dark: dark, cloud: cloud, kontoName: kontoName,
+            view: view, dark: dark, wandert: wandert, cloud: cloud, kontoName: kontoName,
+            onWanderer: toggleWanderer,
             onView: goView, onClose: () => setMehrOffen(false),
             onAbgleich: () => syncCloud(false),
             onLaden: cloudLaden, onSichern: cloudSpeichern,
@@ -7231,6 +6330,18 @@ function PlannerApp() {
             onMehr: () => setMehrOffen(true),
             offen: weekStats.pending.length,
         }),
+        /* Die Figur wandert über alle Bereiche hinweg - sie hängt
+           deshalb hier außen, nicht im Inhalt, der beim Wechseln
+           hereinrutscht. Im Lernen-Tab bleibt sie weg: dort steht
+           schon der Bergsteiger des Trainers. */
+        wandert && view !== "lernen" && (React.createElement("div", { className: "pl-bahn" },
+            React.createElement("div", { className: "pl-weg" },
+                React.createElement("button", {
+                    className: "pl-wanderer", onClick: () => setAssiOffen(true),
+                    title: "Claude fragen", "aria-label": "Claude fragen",
+                },
+                    React.createElement("span", { className: "pl-huepf" },
+                        React.createElement(ClaudeFigur, { size: 36, laeuft: true })))))),
         recipePaste && (React.createElement(RecipePasteSheet, {
             onClose: () => setRecipePaste(false),
             onFertig: (r) => {
@@ -7265,7 +6376,6 @@ function PlannerApp() {
 const HAUPT_BEREICHE = [
     ["woche", "Woche", Woche7],
     ["training", "Training", Hantel],
-    ["schach", "Schach", Bauer],
 ];
 const MEHR_BEREICHE = [
     ["lernen", "Lernen", Gipfel],
@@ -7323,6 +6433,96 @@ function UntereLeiste({ view, mehrOffen, onView, onMehr, offen }) {
             }))));
 }
 
+/* ── Claude als kleiner Kumpel ──────────────────────────────
+   Das pixelige Tierchen, das in der Claude-App neben der Eingabe
+   steht: korallfarben, ein dunkles Auge, vier Beine, den Schweif
+   hoch. Hier trägt es zusätzlich Haube und Schal, damit es in den
+   Bergkamm passt.
+
+   Gezeichnet auf einem Raster von 10 x 10 Kästchen zu je 4 Einheiten
+   (viewBox 0 0 40 40), jedes Kästchen ein Rechteck. Kein Bild, keine
+   Schriftart - so bleibt die Pixeloptik in jeder Größe scharf und die
+   Teile lassen sich einzeln bewegen. Es schaut nach links; beim Gang
+   nach rechts wird die ganze Figur gespiegelt.
+
+   Waagrecht benachbarte Kästchen werden vorab zu einem Balken
+   zusammengefasst: weniger Rechtecke, und vor allem keine Haarrisse
+   zwischen zwei Rechtecken, die der Browser beim Skalieren sonst
+   stehen lässt. */
+const KUMPEL = {
+    /* Rumpf, Kopf, Schnauze und Hinterteil - alles, was stillsteht.
+       Die drei Kästchen unter dem Schal liegen bewusst mit drin: Das
+       Schalende schwingt darüber, und darunter soll kein Loch sein. */
+    leib: [[6, 2], [7, 2], [8, 2], [9, 2],
+        [2, 3], [3, 3], [6, 3], [7, 3], [9, 3],
+        [2, 4], [5, 4], [6, 4], [7, 4], [8, 4], [9, 4],
+        [0, 5], [1, 5], [2, 5], [3, 5], [4, 5], [5, 5], [6, 5], [7, 5], [8, 5], [9, 5],
+        [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6], [8, 6], [9, 6],
+        [2, 7], [3, 7], [4, 7], [5, 7], [6, 7], [7, 7], [8, 7], [9, 7]],
+    schweif: [[7, 0], [8, 0], [7, 1], [8, 1]],
+    /* Vier Beine einzeln: zwei diesseits, zwei jenseits. Die hinteren
+       beiden sind dunkler - das allein macht aus vier Stäben einen
+       Körper mit Tiefe. */
+    beinVorn: [[4, 8], [4, 9]],
+    beinHinten: [[9, 8], [9, 9]],
+    beinVornFern: [[2, 8], [2, 9]],
+    beinHintenFern: [[7, 8], [7, 9]],
+    haube: [[2, 1], [3, 1], [4, 1]],
+    krempe: [[2, 2], [3, 2], [4, 2]],
+    bommel: [[3, 0]],
+    /* Der Schal legt sich um den Hals und läuft von dort waagrecht über
+       den Rücken nach hinten, wo seine Spitze frei in der Lücke unter
+       dem Schweif flattert. Senkrecht am Bauch hinunter sah er nicht
+       nach Schal aus, sondern nach Wunde. */
+    schal: [[4, 3], [5, 3], [6, 3], [7, 3], [4, 4]],
+    schalweht: [[8, 3]],
+};
+function kumpelBalken(zellen) {
+    const proZeile = {};
+    zellen.forEach(([c, r]) => { (proZeile[r] = proZeile[r] || []).push(c); });
+    const raus = [];
+    Object.keys(proZeile).forEach((r) => {
+        const cs = proZeile[r].slice().sort((a, b) => a - b);
+        let start = cs[0], letzt = cs[0];
+        for (let i = 1; i <= cs.length; i++) {
+            if (cs[i] === letzt + 1) {
+                letzt = cs[i];
+                continue;
+            }
+            raus.push([start, Number(r), letzt - start + 1]);
+            start = cs[i];
+            letzt = cs[i];
+        }
+    });
+    return raus;
+}
+const KUMPEL_BALKEN = {};
+Object.keys(KUMPEL).forEach((k) => { KUMPEL_BALKEN[k] = kumpelBalken(KUMPEL[k]); });
+function kumpelTeil(name, klasse) {
+    return React.createElement("g", { key: name, className: klasse }, KUMPEL_BALKEN[name].map(([c, r, n], i) => React.createElement("rect", {
+        key: i, x: c * 4, y: r * 4, width: n * 4, height: 4,
+    })));
+}
+function ClaudeFigur({ size = 26, laeuft = false, className = "" }) {
+    return (React.createElement("svg", {
+        width: size, height: size, viewBox: "0 0 40 40",
+        className: ("pl-figur" + (laeuft ? " pl-geht" : "") + " " + className).trim(),
+        shapeRendering: "crispEdges", "aria-hidden": "true", focusable: "false",
+    },
+        kumpelTeil("beinVornFern", "pl-k-fern pl-k-huefte pl-k-b1"),
+        kumpelTeil("beinHintenFern", "pl-k-fern pl-k-huefte pl-k-b2"),
+        kumpelTeil("beinVorn", "pl-k-fell pl-k-huefte pl-k-b3"),
+        kumpelTeil("beinHinten", "pl-k-fell pl-k-huefte pl-k-b4"),
+        React.createElement("g", { className: "pl-k-rumpf" },
+            kumpelTeil("schweif", "pl-k-fell pl-k-schweif"),
+            kumpelTeil("leib", "pl-k-fell"),
+            kumpelTeil("schalweht", "pl-k-wolle pl-k-weht"),
+            React.createElement("rect", { className: "pl-k-auge", x: 12, y: 16, width: 4, height: 4 }),
+            kumpelTeil("schal", "pl-k-wolle"),
+            kumpelTeil("haube", "pl-k-wolle"),
+            kumpelTeil("krempe", "pl-k-garn"),
+            kumpelTeil("bommel", "pl-k-garn"))));
+}
 /* Die schmale Zeile oben: nur was täglich gebraucht wird. Der Zustand
    des Abgleichs steht links - aber nur, wenn es etwas zu sagen gibt.
    Läuft alles, soll dort nichts stehen. */
@@ -7351,16 +6551,17 @@ function ObereLeiste({ satz, sync, cloud, canUndo, onUndo, onSuche, onAssi, onAb
                 onClick: onSuche, className: "pl-wolke", title: "Suchen", "aria-label": "Suchen",
             }, React.createElement(Lupe, { size: 19 })),
             React.createElement("button", {
-                onClick: onAssi, className: "pl-wolke", title: "Assistent fragen",
-            }, "Claude"))));
+                onClick: onAssi, className: "pl-wolke pl-claudeknopf",
+                title: "Claude fragen", "aria-label": "Claude fragen",
+            }, React.createElement(ClaudeFigur, { size: 30 })))));
 }
 
 /* „Mehr": die selteneren Bereiche als große Felder, darunter die
    Einstellungen. Alles, was vorher oben in der Werkzeugzeile stand und
    dort jeden Tag Platz weggenommen hat, ohne täglich gebraucht zu
    werden. */
-function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
-    onAbgleich, onLaden, onSichern, onKonto, onTheme }) {
+function MehrSheet({ view, offen, dark, wandert, cloud, kontoName, onView, onClose,
+    onAbgleich, onLaden, onSichern, onKonto, onTheme, onWanderer }) {
     return (React.createElement("div", {
         onClick: onClose,
         className: "fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-6",
@@ -7419,6 +6620,11 @@ function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
                 },
                     React.createElement(dark ? Sun : Moon, { size: 13 }),
                     dark ? "Helles Erscheinungsbild" : "Dunkles Erscheinungsbild"),
+                React.createElement("button", {
+                    onClick: onWanderer, className: "pl-btn px-3 py-2.5 rounded flex items-center gap-2 mono text-xs",
+                },
+                    React.createElement(ClaudeFigur, { size: 19 }),
+                    wandert ? "Claude soll stehen bleiben" : "Claude soll wieder herumlaufen"),
                 /* Ausweg, falls doch mal ein anderes Konto gebraucht wird -
                    sonst käme man am gemerkten nicht mehr vorbei */
                 kontoName && React.createElement("button", {
@@ -7427,1313 +6633,6 @@ function MehrSheet({ view, offen, dark, cloud, kontoName, onView, onClose,
                 }, "Konto wechseln · " + kontoName)))));
 }
 
-/* ════════════════ Schach ════════════════ */
-
-/* Das Brett besteht aus zwei Schichten: unten die 64 Felder, die
-   zugleich die Klickflächen sind, darüber die Figuren. Markierungen,
-   Zielpunkte und das Schachsignal zeichnet das Feld selbst als
-   Hintergrund - das spart 64 zusätzliche Elemente.
-
-   Die Figuren liegen nicht in den Feldern, sondern frei darüber. Nur
-   deshalb können sie beim Ziehen gleiten: Es ist dieselbe Figur, die
-   sich bewegt, nicht eine, die hier verschwindet und dort auftaucht. */
-
-/* ── Geschlagene Figuren und Materialstand ──────────────────
-   Was vom Brett ist, steht über und unter dem Brett. Das ist nicht nur
-   hübsch: Man sieht auf einen Blick, wer wie viel Holz hat, ohne
-   nachzuzählen.
-
-   Eine Ungenauigkeit nehmen wir in Kauf: Nach einer Umwandlung steht
-   eine Dame zu viel auf dem Brett, dann sieht es aus, als wäre eine
-   weniger geschlagen worden. Das machen andere Schachseiten genauso -
-   die Alternative wäre, die ganze Zugfolge mitzuschleppen. */
-const START_BESTAND = { q: 1, r: 2, b: 2, n: 2, p: 8 };
-
-function geschlagen(fen) {
-    let s;
-    try { s = new Chess(fen); }
-    catch (e) { return { w: [], b: [], vorsprung: 0 }; }
-    const da = { w: {}, b: {} };
-    const koenige = { w: 0, b: 0 };
-    for (const reihe of s.board())
-        for (const f of reihe)
-            if (f && f.type === "k")
-                koenige[f.color]++;
-            else if (f)
-                da[f.color][f.type] = (da[f.color][f.type] || 0) + 1;
-    /* chess.js wirft bei einer unlesbaren Stellung nicht, es räumt
-       nur das Brett leer - und dann sähe es hier so aus, als wären
-       beide Seiten vollständig geschlagen worden. Zwei Könige hat
-       dagegen jede echte Stellung. */
-    if (!koenige.w || !koenige.b)
-        return { w: [], b: [], vorsprung: 0 };
-    const fehlt = (farbe) => {
-        const aus = [];
-        for (const art of ["q", "r", "b", "n", "p"])
-            for (let i = (START_BESTAND[art] || 0) - (da[farbe][art] || 0); i > 0; i--)
-                aus.push(art);
-        return aus;
-    };
-    const wert = (arten) => arten.reduce((n, a) => n + (BOT_WERT[a] || 0), 0);
-    const vonWeiss = fehlt("b"), vonSchwarz = fehlt("w");
-    return {
-        w: vonWeiss, b: vonSchwarz,
-        vorsprung: Math.round((wert(vonWeiss) - wert(vonSchwarz)) / 100),
-    };
-}
-
-/* Die Reihe kleiner Figuren über bzw. unter dem Brett */
-function GeschlagenReihe({ arten, farbe, vorsprung }) {
-    if (!arten.length && !vorsprung)
-        return React.createElement("div", { style: { height: 18 } });
-    return (React.createElement("div", { className: "flex items-center", style: { height: 18, gap: 1 } },
-        arten.map((a, i) => React.createElement("span", {
-            key: i,
-            style: { width: 15, height: 15, marginLeft: i === 0 ? 0 : -4, opacity: .72 },
-        }, React.createElement("svg", {
-            viewBox: "0 0 45 45",
-            /* Schwarz auf Nachtblau sähe man nicht - dort bekommt die
-               Figur einen hellen Saum. */
-            style: { display: "block", width: "100%", height: "100%",
-                filter: DARK && farbe !== "w" ? "drop-shadow(0 0 .6px #E4EEF8) drop-shadow(0 0 .6px #E4EEF8)" : undefined },
-            /* farbe ist die Farbe der gezeichneten Figuren: Großbuchstaben
-               sind in FIGUREN_SVG die weißen. */
-            dangerouslySetInnerHTML: { __html: FIGUREN_SVG[farbe === "w" ? a.toUpperCase() : a] || "" },
-        }))),
-        vorsprung > 0 && React.createElement("span", { className: "mono", style: {
-                fontSize: 12, marginLeft: 5, color: "var(--muted)",
-            } }, "+" + vorsprung)));
-}
-
-/* ── Bewertungsbalken ───────────────────────────────────────
-   Der schmale Streifen neben dem Brett, wie man ihn von Schachseiten
-   kennt: Wie viel Brett einer Seite gehört, so gut steht sie. Gerechnet
-   wird in Gewinnaussicht, nicht in Hundertstelbauern - sonst wäre der
-   Balken bei großem Vorsprung sofort ganz voll und sagte nichts mehr. */
-function BewertungsBalken({ cp, unten, sichtbar }) {
-    /* Bei einer Aufgabe verrät der Balken die Lösung - also weg damit.
-       Nicht etwa auf die Hälfte stellen: Ein halbvoller Balken behauptet
-       „ausgeglichen", und das stimmt in einer Taktikaufgabe so gut wie
-       nie. Lieber nichts sagen als etwas Falsches. */
-    if (!sichtbar)
-        return null;
-    const anteil = gewinnAussicht(cp);
-    /* Unten steht immer die eigene Farbe - der Balken dreht sich mit. */
-    const weissUnten = unten === "w";
-    /* Die Breite steckt im Stylesheet, nicht hier: Neben einem Brett von
-       sechshundert Pixeln ist ein Streifen von zehn ein Strich. */
-    return (React.createElement("div", { className: "pl-balken", style: {
-            borderRadius: 999, overflow: "hidden", flexShrink: 0,
-            background: weissUnten ? "#2A2E2A" : BRETT_HELL,
-            border: "1px solid " + BRETT_RAND,
-            display: "flex", flexDirection: "column", justifyContent: "flex-end",
-        }, title: "Wer steht besser" },
-        React.createElement("div", { style: {
-                height: (weissUnten ? anteil : 100 - anteil) + "%",
-                background: weissUnten ? BRETT_HELL : "#2A2E2A",
-                transition: "height .35s cubic-bezier(.2,.8,.25,1)",
-            } })));
-}
-
-/* Bewertung immer aus Sicht von Weiß - der Balken kennt keine Seiten,
-   er zeigt nur, wem wie viel Brett gehört. botBewerten rechnet dagegen
-   aus Sicht der Seite am Zug. */
-function weissVorteil(spiel) {
-    if (!spiel)
-        return 0;
-    const w = botBewerten(spiel);
-    return spiel.turn() === "w" ? w : -w;
-}
-
-/* Brett mit allem drumherum: geschlagene Figuren oben und unten, der
-   Bewertungsbalken daneben. Als eigener Baustein, damit Aufgaben,
-   Spiel und Analyse dasselbe benutzen. */
-function BrettMitRand({ fen, unten, cp, zeigeBalken, brett }) {
-    const g = geschlagen(fen);
-    const gegen = unten === "w" ? "b" : "w";
-    /* Mein Materialvorsprung in Bauern, aus meiner Sicht */
-    const meinPlus = unten === "w" ? g.vorsprung : -g.vorsprung;
-    return (React.createElement("div", { className: "flex flex-col", style: { gap: 4 } },
-        /* Oben sitzt der Gegner: was ER geschlagen hat, sind meine Figuren */
-        React.createElement(GeschlagenReihe, {
-            arten: g[gegen], farbe: unten, vorsprung: Math.max(0, -meinPlus),
-        }),
-        React.createElement("div", { className: "flex", style: { gap: 7, alignItems: "stretch" } },
-            React.createElement(BewertungsBalken, { cp: cp || 0, unten: unten, sichtbar: !!zeigeBalken }),
-            React.createElement("div", { style: { flex: 1, minWidth: 0 } }, brett)),
-        React.createElement(GeschlagenReihe, {
-            arten: g[unten], farbe: gegen, vorsprung: Math.max(0, meinPlus),
-        })));
-}
-
-function feldHintergrund({ hell, marke, zielLeer, zielBesetzt, imSchach, fehler }) {
-    const schichten = [];
-    if (zielLeer)
-        schichten.push("radial-gradient(circle closest-side, rgba(" + HINWEIS + ",.26) 0 30%, rgba(0,0,0,0) 31%)");
-    if (zielBesetzt)
-        schichten.push("radial-gradient(circle closest-side, rgba(0,0,0,0) 0 78%, rgba(" + HINWEIS + ",.30) 79%)");
-    if (imSchach)
-        schichten.push("radial-gradient(circle closest-side, rgba(178,56,56,.92) 0 26%, rgba(178,56,56,.42) 58%, rgba(0,0,0,0) 100%)");
-    if (fehler)
-        schichten.push("linear-gradient(rgba(178,56,56,.62), rgba(178,56,56,.62))");
-    else if (marke)
-        schichten.push("linear-gradient(rgba(" + MARKE + "," + marke + "), rgba(" + MARKE + "," + marke + "))");
-    return {
-        backgroundColor: hell ? BRETT_HELL : BRETT_DUNKEL,
-        backgroundImage: schichten.join(", "),
-    };
-}
-
-function Brett({ figuren, unten, gewaehlt, ziele, letzter, imSchach, fehlerFeld, ruhig, ziehbar, onFeld }) {
-    const reihen = unten === "w" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
-    const linien = unten === "w" ? LINIEN : LINIEN.slice().reverse();
-    const besetzt = {};
-    for (const f of figuren)
-        if (!f.weg)
-            besetzt[f.feld] = true;
-
-    /* Ziehen mit Finger oder Maus. Antippen bleibt daneben bestehen -
-       auf dem Handy ist Tippen oft genauer, am Rechner fühlt sich
-       Ziehen natürlicher an. Beides soll gehen, nicht entweder-oder. */
-    const brettRef = useRef(null);
-    const [zieht, setZieht] = useState(null);
-    /* Pfeile und Kreise, wie auf chess.com mit der rechten Maustaste
-       gezogen. Sie gehören nicht zum Spielstand, sondern sind Notizen
-       beim Nachdenken - deshalb liegen sie hier und nicht im
-       gespeicherten Zustand, und sie verschwinden bei jedem Zug. */
-    const [markierungen, setMarkierungen] = useState([]);
-    const rechtsVon = useRef(null);
-    useEffect(() => { setMarkierungen([]); }, [letzter]);
-    /* Nach einem Zug feuert der Browser noch ein Klick-Ereignis auf dem
-       Startfeld. Ohne diese Sperre höbe es die Auswahl gleich wieder auf. */
-    const klickSperre = useRef(false);
-
-    const feldUnter = (x, y) => brettRef.current
-        ? feldAusPunkt(brettRef.current.getBoundingClientRect(), x, y, unten)
-        : null;
-
-    const aufsetzen = (e, feld) => {
-        /* Rechte Taste zeichnet, linke spielt. */
-        if (e.button === 2) {
-            rechtsVon.current = feld;
-            try { e.currentTarget.setPointerCapture(e.pointerId); }
-            catch (x) { }
-            return;
-        }
-        /* Jeder Griff mit der linken Taste wischt die Notizen weg -
-           so macht es chess.com auch, und man kommt nie in die Lage,
-           zwischen alten Pfeilen spielen zu müssen. */
-        if (markierungen.length)
-            setMarkierungen([]);
-        if (!ziehbar || !ziehbar(feld))
-            return;
-        try { e.currentTarget.setPointerCapture(e.pointerId); }
-        catch (x) { }
-        /* Beim Aufsetzen auswählen, damit die Ziele schon beim Ziehen zu
-           sehen sind. Dann muss aber der Klick geschluckt werden, der
-           gleich darauf folgt - sonst hebt er die Auswahl sofort wieder
-           auf und ein einfaches Antippen bewirkt gar nichts. Genau das
-           war seit dem Einbau des Ziehens kaputt.
-
-           Beim zweiten Antippen derselben Figur rufen wir nicht auf,
-           dann darf der Klick durch und hebt die Auswahl auf - so soll
-           es sein. */
-        if (gewaehlt !== feld) {
-            onFeld(feld);
-            klickSperre.current = true;
-            setTimeout(() => { klickSperre.current = false; }, 400);
-        }
-        const r = brettRef.current ? brettRef.current.getBoundingClientRect() : null;
-        setZieht({ von: feld, x: e.clientX, y: e.clientY,
-            startX: e.clientX, startY: e.clientY, bewegt: false,
-            kachel: r ? r.width / 8 : 44 });
-    };
-    const bewegen = (e) => {
-        if (!zieht)
-            return;
-        const weit = Math.abs(e.clientX - zieht.startX) + Math.abs(e.clientY - zieht.startY) > 6;
-        setZieht({ ...zieht, x: e.clientX, y: e.clientY, bewegt: zieht.bewegt || weit });
-    };
-    const loslassen = (e) => {
-        if (rechtsVon.current !== null) {
-            const von = rechtsVon.current;
-            rechtsVon.current = null;
-            const nach = feldUnter(e.clientX, e.clientY) || von;
-            setMarkierungen((alt) => {
-                /* Dieselbe Markierung noch einmal gezogen heißt: wieder weg. */
-                const gleich = (m) => m.von === von && m.nach === nach;
-                return alt.some(gleich) ? alt.filter((m) => !gleich(m)) : [...alt, { von, nach }];
-            });
-            return;
-        }
-        if (!zieht)
-            return;
-        const z = zieht;
-        setZieht(null);
-        if (!z.bewegt)
-            return;   /* war nur ein Tipp - der Klick erledigt den Rest */
-        klickSperre.current = true;
-        /* Schickt der Browser nach dem Ziehen ausnahmsweise kein
-           Klick-Ereignis, bliebe die Sperre stehen und schluckte den
-           nächsten echten Tipp. Deshalb fällt sie von selbst wieder ab. */
-        setTimeout(() => { klickSperre.current = false; }, 400);
-        const ziel = feldUnter(e.clientX, e.clientY);
-        if (ziel && ziel !== z.von)
-            onFeld(ziel);
-    };
-
-    const ziehZiel = zieht && zieht.bewegt ? feldUnter(zieht.x, zieht.y) : null;
-    const ziehFigur = zieht ? figuren.find((f) => !f.weg && f.feld === zieht.von) : null;
-
-    const felder = [];
-    for (let r = 0; r < 8; r++) {
-        for (let c = 0; c < 8; c++) {
-            const linie = linien[c], reihe = reihen[r];
-            const feld = linie + reihe;
-            /* a1 ist dunkel: Linie + Reihe gerade heißt hell */
-            const hell = (LINIEN.indexOf(linie) + reihe) % 2 === 0;
-            const istZiel = ziele.indexOf(feld) > -1;
-            const marke = (ziehZiel === feld && istZiel) ? 0.66
-                : gewaehlt === feld ? 0.58
-                    : (letzter && (letzter.from === feld || letzter.to === feld)) ? 0.34
-                        : 0;
-            const greifbar = !!(ziehbar && ziehbar(feld));
-            felder.push(React.createElement("button", {
-                key: feld,
-                "aria-label": feld,
-                onClick: () => {
-                    if (klickSperre.current) { klickSperre.current = false; return; }
-                    onFeld(feld);
-                },
-                onPointerDown: (e) => aufsetzen(e, feld),
-                onPointerMove: bewegen,
-                onPointerUp: loslassen,
-                onPointerCancel: () => setZieht(null),
-                style: Object.assign({
-                    position: "relative", border: "none", padding: 0,
-                    appearance: "none",
-                    cursor: greifbar ? (zieht ? "grabbing" : "grab") : "pointer",
-                    /* Nur auf Feldern mit eigener Figur das Wischen des
-                       Browsers abschalten - sonst ließe sich die Seite
-                       über dem Brett gar nicht mehr scrollen. */
-                    touchAction: greifbar ? "none" : "manipulation",
-                    transition: "background-image .12s linear",
-                }, feldHintergrund({
-                    hell: hell, marke: marke,
-                    zielLeer: istZiel && !besetzt[feld],
-                    zielBesetzt: istZiel && !!besetzt[feld],
-                    imSchach: imSchach === feld,
-                    fehler: fehlerFeld === feld,
-                })),
-            },
-                /* Koordinaten am Rand, in der Farbe des Nachbarfeldes */
-                c === 0 && React.createElement("span", { style: {
-                        position: "absolute", top: "3%", left: "5%",
-                        fontSize: "min(2.3vw, 13px)", fontWeight: 600, lineHeight: 1,
-                        color: hell ? BRETT_DUNKEL : BRETT_HELL, opacity: .85,
-                        pointerEvents: "none",
-                    } }, reihe),
-                r === 7 && React.createElement("span", { style: {
-                        position: "absolute", bottom: "3%", right: "5%",
-                        fontSize: "min(2.3vw, 13px)", fontWeight: 600, lineHeight: 1,
-                        color: hell ? BRETT_DUNKEL : BRETT_HELL, opacity: .85,
-                        pointerEvents: "none",
-                    } }, linie)));
-        }
-    }
-
-    const spalteVon = (feld) => unten === "w" ? LINIEN.indexOf(feld[0]) : 7 - LINIEN.indexOf(feld[0]);
-    const reiheVon = (feld) => unten === "w" ? 8 - Number(feld[1]) : Number(feld[1]) - 1;
-
-    /* Die Pfeilebene. Zeichnet in Feldbreiten (viewBox 0 0 8 8), liegt
-       über den Figuren und fängt keine Klicks ab. */
-    const PFEIL = "#E06C2A";
-    const pfeilEbene = markierungen.length === 0 ? null
-        : React.createElement("svg", {
-            viewBox: "0 0 8 8", preserveAspectRatio: "none",
-            style: { position: "absolute", inset: 0, width: "100%", height: "100%",
-                pointerEvents: "none", zIndex: 3, opacity: .82 },
-        }, markierungen.map((m, i) => {
-            const a = feldMitte(m.von, unten), b = feldMitte(m.nach, unten);
-            if (!a || !b)
-                return null;
-            if (m.von === m.nach)
-                return React.createElement("circle", { key: i,
-                    cx: a.x, cy: a.y, r: 0.42, fill: "none",
-                    stroke: PFEIL, strokeWidth: 0.1 });
-            /* Der Pfeil endet kurz vor der Feldmitte, sonst verdeckt die
-               Spitze genau die Figur, um die es geht. */
-            const dx = b.x - a.x, dy = b.y - a.y;
-            const laenge = Math.sqrt(dx * dx + dy * dy) || 1;
-            const ex = b.x - (dx / laenge) * 0.34, ey = b.y - (dy / laenge) * 0.34;
-            const sx = a.x + (dx / laenge) * 0.22, sy = a.y + (dy / laenge) * 0.22;
-            /* Schaft hört vor der Spitze auf, damit die Ecken der
-               Dreiecksspitze nicht über den Schaft hinausstehen. */
-            const kx = ex - (dx / laenge) * 0.3, ky = ey - (dy / laenge) * 0.3;
-            const nx = -dy / laenge, ny = dx / laenge;
-            const spitze = [
-                ex + "," + ey,
-                (kx + nx * 0.2) + "," + (ky + ny * 0.2),
-                (kx - nx * 0.2) + "," + (ky - ny * 0.2),
-            ].join(" ");
-            return React.createElement("g", { key: i },
-                React.createElement("line", { x1: sx, y1: sy, x2: kx, y2: ky,
-                    stroke: PFEIL, strokeWidth: 0.15, strokeLinecap: "round" }),
-                React.createElement("polygon", { points: spitze, fill: PFEIL }));
-        }));
-
-    const figurBild = (art, schatten) => React.createElement("svg", {
-        viewBox: "0 0 45 45",
-        style: { display: "block", width: "100%", height: "100%", filter: schatten },
-        dangerouslySetInnerHTML: { __html: FIGUREN_SVG[art] || "" },
-    });
-
-    /* Die gezogene Figur liegt NEBEN dem Brett, nicht darin: Das Brett
-       schneidet an seinen Rändern ab (wegen der runden Ecken), und eine
-       über den Rand gezogene Figur verschwände dort sonst. */
-    return (React.createElement(React.Fragment, null,
-        React.createElement("div", { ref: brettRef, className: "pl-brett",
-            /* Ohne das käme beim Pfeilzeichnen das Kontextmenü des
-               Browsers über das Brett. */
-            onContextMenu: (e) => e.preventDefault(),
-            style: {
-                position: "relative",
-                aspectRatio: "1 / 1", borderRadius: 5, overflow: "hidden",
-                border: "1px solid " + BRETT_RAND,
-                boxShadow: ruhig
-                    ? "0 0 0 2.5px " + lift("#1E6E5A") + ", 0 0 22px -4px " + hexA(lift("#1E6E5A"), .55) + ", 0 10px 28px rgba(0,0,0,.30)"
-                    : "0 10px 28px rgba(0,0,0,.30)",
-                transition: "box-shadow .25s ease",
-            } },
-            React.createElement("div", { style: {
-                    position: "absolute", inset: 0, display: "grid",
-                    gridTemplateColumns: "repeat(8, 1fr)", gridTemplateRows: "repeat(8, 1fr)",
-                } }, felder),
-            figuren.map((f) => {
-                const amFinger = !!(ziehFigur && ziehFigur.id === f.id && zieht && zieht.bewegt);
-                return React.createElement("div", {
-                    key: f.id,
-                    style: {
-                        position: "absolute", left: 0, top: 0, width: "12.5%", height: "12.5%",
-                        transform: "translate(" + spalteVon(f.feld) * 100 + "%, " + reiheVon(f.feld) * 100 + "%)",
-                        /* Während des Ziehens keine Laufanimation - die Figur
-                           soll am Finger kleben, nicht hinterherlaufen. */
-                        transition: amFinger ? "none" : "transform .19s cubic-bezier(.2,.78,.28,1), opacity .18s linear",
-                        opacity: f.weg ? 0 : amFinger ? 0.22 : 1,
-                        zIndex: f.weg ? 1 : 2,
-                        pointerEvents: "none", willChange: "transform",
-                    },
-                }, figurBild(f.art, "drop-shadow(0 1px 1.4px rgba(0,0,0,.32))"));
-            }),
-            pfeilEbene),
-        ziehFigur && zieht && zieht.bewegt && React.createElement("div", { style: {
-                position: "fixed", pointerEvents: "none", zIndex: 60,
-                width: zieht.kachel, height: zieht.kachel,
-                left: zieht.x - zieht.kachel / 2,
-                top: zieht.y - zieht.kachel / 2,
-                transform: "scale(1.12)",
-            } }, figurBild(ziehFigur.art, "drop-shadow(0 5px 7px rgba(0,0,0,.45))"))));
-}
-
-/* Eine Kennzahl neben der Hauptzahl */
-/* ── Partien von chess.com holen ────────────────────────────
-   Offene Schnittstelle, keine Anmeldung nötig. Geholt werden die
-   letzten Monatsarchive; mehr braucht niemand zum Nachschauen. */
-const SCHACH_NUTZER = "jonathan_carlsen1";
-
-async function partienHolen(nutzer, monate) {
-    const antwort = await fetch("https://api.chess.com/pub/player/"
-        + encodeURIComponent(nutzer) + "/games/archives");
-    if (!antwort.ok)
-        throw new Error("chess.com antwortet mit " + antwort.status);
-    const liste = (await antwort.json()).archives || [];
-    const letzte = liste.slice(-(monate || 2));
-    const alle = [];
-    for (const adresse of letzte) {
-        const a = await fetch(adresse);
-        if (!a.ok)
-            continue;
-        for (const p of (await a.json()).games || [])
-            alle.push(p);
-    }
-    /* Neueste zuerst - danach sucht man beim Nachschauen. */
-    alle.sort((a, b) => (b.end_time || 0) - (a.end_time || 0));
-    return alle;
-}
-
-/* Aus einem Partieeintrag das herausziehen, was in der Liste steht. */
-function partieKopf(partie, nutzer) {
-    const weiss = ((partie.white || {}).username || "");
-    const schwarz = ((partie.black || {}).username || "");
-    const ichWeiss = weiss.toLowerCase() === String(nutzer).toLowerCase();
-    const meine = ichWeiss ? (partie.white || {}) : (partie.black || {});
-    const gegen = ichWeiss ? (partie.black || {}) : (partie.white || {});
-    const ergebnis = meine.result === "win" ? "gewonnen"
-        : ["agreed", "repetition", "stalemate", "insufficient", "50move", "timevsinsufficient"].indexOf(meine.result) > -1
-            ? "remis" : "verloren";
-    const d = partie.end_time ? new Date(partie.end_time * 1000) : null;
-    return {
-        farbe: ichWeiss ? "w" : "b",
-        gegner: gegen.username || "unbekannt",
-        gegnerWertung: gegen.rating || 0,
-        eigeneWertung: meine.rating || 0,
-        ergebnis: ergebnis,
-        datum: d ? d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) : "",
-        art: partie.time_class || "",
-        adresse: partie.url || "",
-        pgn: partie.pgn || "",
-    };
-}
-
-/* ── Partieanalyse: die Ansicht ─────────────────────────────
-   Partie aussuchen, durchrechnen lassen, Zug für Zug nachsehen.
-
-   Gerechnet wird in Häppchen: ein Zug, dann kurz Luft zum Zeichnen.
-   Am Stück würde die App für zwanzig Sekunden stillstehen und man
-   wüsste nicht, ob sie noch lebt. */
-
-/* Der Schach-Bereich hat zwei Hälften: Aufgaben lösen und eigene
-   Partien nachsehen. Welche gerade offen ist, steht hier und nicht im
-   gespeicherten Zustand - beim nächsten Öffnen will man wieder bei den
-   Aufgaben anfangen. */
-function SchachBereich(eigenschaften) {
-    const [teil, setTeil] = useState("aufgaben");
-    /* Eine Segmentleiste statt zweier Knöpfe über die volle Breite: Das
-       ist eine Umschaltung zwischen zwei Hälften, keine Handlung - und
-       sie darf nicht aussehen wie der wichtigste Knopf der Seite. */
-    const knopf = (k, text) => React.createElement("button", {
-        key: k, onClick: () => setTeil(k),
-        className: "mono",
-        style: {
-            flex: 1, cursor: "pointer", border: "none", borderRadius: 999,
-            padding: "5px 12px", fontSize: 12.5,
-            fontWeight: teil === k ? 600 : 400,
-            background: teil === k ? "var(--card)" : "transparent",
-            color: teil === k ? "var(--ink)" : "var(--muted)",
-            boxShadow: teil === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
-            transition: "background .18s ease, color .18s ease",
-        },
-    }, text);
-    return React.createElement(React.Fragment, null,
-        React.createElement("div", { className: "px-4 md:px-6 pb-3 pl-schach" },
-            React.createElement("div", { className: "flex", style: {
-                    gap: 2, padding: 3, borderRadius: 999,
-                    background: hexA(surf("#132A42", "#000000"), .05),
-                    border: "1px solid var(--line)",
-                } },
-                knopf("aufgaben", "Aufgaben"),
-                knopf("analyse", "Partieanalyse"))),
-        teil === "aufgaben"
-            ? React.createElement(SchachView, eigenschaften)
-            : React.createElement(AnalyseView, {
-                stufe: eigenschaften.stand.analyseStufe || "schnell",
-                onStufe: eigenschaften.onAnalyseStufe,
-            }));
-}
-
-function NotenPunkt({ note }) {
-    return React.createElement("span", { style: {
-            display: "inline-block", width: 7, height: 7,
-            borderRadius: "50%", background: lift(note.farbe), flexShrink: 0,
-        } });
-}
-
-function AnalyseView({ stufe, onStufe }) {
-    const [lage, setLage] = useState("laedt");
-    const [fehler, setFehler] = useState("");
-    const [partien, setPartien] = useState([]);
-    const [gewaehlt, setGewaehlt] = useState(null);
-    const [schritte, setSchritte] = useState([]);
-    const [noten, setNoten] = useState([]);
-    const [blick, setBlick] = useState(0);
-    const [begonnen, setBegonnen] = useState(0);
-    const abbruch = useRef(false);
-
-    useEffect(() => () => { abbruch.current = true; }, []);
-
-    const laden = useCallback(() => {
-        setLage("laedt");
-        setFehler("");
-        partienHolen(SCHACH_NUTZER, 2)
-            .then((rohe) => {
-                const kopf = rohe
-                    .map((p) => partieKopf(p, SCHACH_NUTZER))
-                    .filter((p) => p.pgn && !/\[Variant "/.test(p.pgn));
-                setPartien(kopf.slice(0, 40));
-                setLage("liste");
-            })
-            .catch((e) => { setFehler(e.message || "Konnte nicht laden"); setLage("fehler"); });
-    }, []);
-
-    useEffect(() => { laden(); }, [laden]);
-
-    const analysieren = (kopf) => {
-        const zerlegt = partieZerlegen(kopf.pgn);
-        if (!zerlegt || !zerlegt.schritte.length) {
-            setFehler("Diese Partie lässt sich nicht lesen.");
-            setLage("fehler");
-            return;
-        }
-        abbruch.current = false;
-        setGewaehlt(kopf);
-        setSchritte(zerlegt.schritte);
-        setNoten([]);
-        setBlick(0);
-        setLage("rechnet");
-        setBegonnen(botJetzt());
-        const einst = ANALYSE_STUFEN[stufe] || ANALYSE_STUFEN.schnell;
-        const fertig = [];
-        let i = 0;
-        const weiter = () => {
-            if (abbruch.current) {
-                setLage("liste");
-                return;
-            }
-            if (i >= zerlegt.schritte.length) {
-                setLage("fertig");
-                setBlick(zerlegt.schritte.length);
-                return;
-            }
-            fertig.push(schrittBewerten(zerlegt.schritte[i], einst));
-            i++;
-            setNoten(fertig.slice());
-            /* Kurz Luft lassen, damit der Fortschritt sichtbar wird */
-            setTimeout(weiter, 0);
-        };
-        setTimeout(weiter, 30);
-    };
-
-    if (lage === "laedt" || lage === "fehler")
-        return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
-            React.createElement("div", { className: "pl-card rounded p-5 flex flex-col gap-3" },
-                React.createElement("p", { className: "text-sm leading-relaxed" },
-                    lage === "laedt" ? "Deine Partien werden von chess.com geholt …" : fehler),
-                lage === "fehler" && React.createElement("button", { onClick: laden,
-                    className: "pl-btn px-3 py-2 rounded mono text-xs self-start" }, "Nochmal versuchen"))));
-
-    /* ── Partie aussuchen ── */
-    /* Dreizehn gleich gebaute Zeilen untereinander liest niemand, man
-       überfliegt sie nur. Deshalb Tagesüberschriften: das Datum steht
-       einmal oben statt dreizehnmal klein in jeder Zeile - und die
-       Zeile trägt dafür die Wertung des Gegners, die beim Durchsehen
-       mehr sagt als die Wiederholung desselben Datums. */
-    if (lage === "liste") {
-        const stufenKnopf = (k) => React.createElement("button", {
-            key: k, onClick: () => onStufe(k),
-            className: "mono",
-            style: {
-                cursor: "pointer", border: "none", borderRadius: 999,
-                padding: "4px 11px", fontSize: 12,
-                fontWeight: stufe === k ? 600 : 400,
-                background: stufe === k ? "var(--card)" : "transparent",
-                color: stufe === k ? "var(--ink)" : "var(--muted)",
-                boxShadow: stufe === k ? "0 1px 3px rgba(0,0,0,.22)" : "none",
-                transition: "background .18s ease, color .18s ease",
-            },
-        }, ANALYSE_STUFEN[k].name);
-
-        /* Nach Tagen bündeln; die Reihenfolge der Liste bleibt, wie sie ist */
-        const tage = [];
-        for (const p of partien) {
-            const letzterTag = tage[tage.length - 1];
-            if (letzterTag && letzterTag.datum === p.datum) letzterTag.partien.push(p);
-            else tage.push({ datum: p.datum, partien: [p] });
-        }
-        const ergebnisTon = (e) => e === "gewonnen" ? lift("#1E6E5A")
-            : e === "verloren" ? lift("#A03A5E") : lift("#6F756B");
-
-        return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach flex flex-col gap-3" },
-            React.createElement("div", { className: "flex items-center justify-between gap-2" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } },
-                    "Deine letzten Partien"),
-                React.createElement("div", { className: "flex", style: {
-                        gap: 2, padding: 2, borderRadius: 999,
-                        background: hexA(surf("#132A42", "#000000"), .05),
-                        border: "1px solid var(--line)",
-                    } },
-                    Object.keys(ANALYSE_STUFEN).map(stufenKnopf))),
-            partien.length === 0
-                ? React.createElement("p", { className: "mono text-xs pl-muted" }, "Keine Partien gefunden.")
-                : React.createElement("div", { className: "flex flex-col gap-3" },
-                    tage.map((tag, ti) => React.createElement("div", { key: ti, className: "flex flex-col gap-1.5" },
-                        React.createElement("div", { className: "mono pl-muted uppercase tracking-widest",
-                            style: { fontSize: 12, paddingLeft: 3 } }, datumLesbar(tag.datum) || "ohne Datum"),
-                        tag.partien.map((p, i) => React.createElement("button", {
-                            key: i, onClick: () => analysieren(p),
-                            className: "pl-card rounded px-3 py-2.5 flex items-center gap-3 text-left pl-partie",
-                            /* Ein schmaler Streifen am linken Rand in der Farbe
-                               des Ausgangs: die Bilanz eines Tages sieht man so,
-                               ohne eine einzige Vokabel zu lesen. */
-                            style: { cursor: "pointer", borderLeft: "3px solid " + ergebnisTon(p.ergebnis) },
-                        },
-                            React.createElement("span", { style: {
-                                    width: 10, height: 10, borderRadius: 2, flexShrink: 0,
-                                    background: p.farbe === "w" ? "#F4F1E8" : "#1F211D",
-                                    border: "1px solid " + (p.farbe === "w" ? "#1F211D" : "#F4F1E8"),
-                                } }),
-                            React.createElement("div", { className: "min-w-0 flex-1" },
-                                React.createElement("div", { className: "text-sm truncate" }, "gegen " + p.gegner),
-                                React.createElement("div", { className: "mono pl-muted", style: { fontSize: 12 } },
-                                    p.art + (p.gegnerWertung ? " · " + p.gegnerWertung : ""))),
-                            React.createElement("span", { className: "mono shrink-0", style: {
-                                    fontSize: 12, padding: "2px 8px", borderRadius: 999,
-                                    ...getoent(ergebnisTon(p.ergebnis), .14),
-                                } }, p.ergebnis)))))),
-            React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
-                "Eine Partie durchrechnen dauert mit „Schnell\" rund zwanzig Sekunden, mit „Genau\" etwa eine Minute — am Handy länger. Du kannst jederzeit abbrechen.")));
-    }
-
-    /* ── Rechnen und Ergebnis ── */
-    const fen = blick === 0
-        ? (schritte[0] ? schritte[0].davor : new Chess().fen())
-        : (schritte[blick] ? schritte[blick].davor : letzteStellung(schritte));
-    const figuren = figurenAusFen(fen);
-    const letzter = blick > 0 && schritte[blick - 1]
-        ? { from: schritte[blick - 1].zug.from, to: schritte[blick - 1].zug.to } : null;
-    const note = blick > 0 ? noten[blick - 1] : null;
-    const gerechnet = noten.length;
-    const gesamt = schritte.length;
-
-    const meineFarbe = gewaehlt ? gewaehlt.farbe : "w";
-    const genauIch = partieGenauigkeit(noten, meineFarbe);
-    const genauGegner = partieGenauigkeit(noten, meineFarbe === "w" ? "b" : "w");
-    const zaehlung = {};
-    for (const b of noten)
-        if (b && b.farbe === meineFarbe)
-            zaehlung[b.note.schluessel] = (zaehlung[b.note.schluessel] || 0) + 1;
-
-    return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach pl-schach-raster" },
-
-        React.createElement("div", { className: "pl-card rounded px-4 py-3 flex items-end justify-between gap-3 pl-k-kennzahlen" },
-            React.createElement("div", { className: "flex flex-col gap-0.5 min-w-0" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } },
-                    "Deine Genauigkeit"),
-                React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05 } },
-                    genauIch === null ? "—" : Math.round(genauIch * 10) / 10 + " %"),
-                /* Ein schmaler Balken darunter: Eine Zahl allein sagt nicht,
-                   ob 83 Prozent viel oder wenig sind. Die Füllung trägt
-                   die Wertung, die Spur ist dieselbe Farbe, nur blasser. */
-                genauIch !== null && React.createElement("div", { style: {
-                        height: 4, borderRadius: 999, marginTop: 6,
-                        background: hexA(lift("#1E6E5A"), .16), overflow: "hidden",
-                    } },
-                    React.createElement("div", { style: {
-                            width: Math.max(2, Math.min(100, genauIch)) + "%", height: "100%",
-                            background: lift(genauIch >= 80 ? "#1E6E5A" : genauIch >= 60 ? "#A8761A" : "#C2410C"),
-                            transition: "width .4s cubic-bezier(.2,.8,.25,1)",
-                        } })),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12, marginTop: 4 } },
-                    "gegen " + (gewaehlt ? gewaehlt.gegner : "")
-                        + (genauGegner === null ? "" : " · " + Math.round(genauGegner) + " %"))),
-            React.createElement("button", { onClick: () => { abbruch.current = true; setLage("liste"); },
-                className: "pl-btn px-2.5 py-1.5 rounded mono text-xs shrink-0" }, "Andere Partie")),
-
-        lage === "rechnet"
-            ? React.createElement("div", { className: "pl-k-amzug flex items-center gap-2" },
-                React.createElement("div", { style: {
-                        flex: 1, height: 4, borderRadius: 999, background: "var(--line)", overflow: "hidden",
-                    } },
-                    React.createElement("div", { style: {
-                            width: Math.round((gerechnet / Math.max(1, gesamt)) * 100) + "%",
-                            height: "100%", background: lift("#1E6E5A"), transition: "width .15s linear",
-                        } })),
-                /* Restzeit aus dem, was bisher gebraucht wurde - das ist
-                   ehrlicher als eine feste Schätzung, weil ein Handy
-                   deutlich langsamer rechnet als ein Rechner. */
-                React.createElement("span", { className: "mono pl-muted shrink-0", style: { fontSize: 12 } },
-                    "Zug " + gerechnet + " von " + gesamt
-                        + (gerechnet >= 2 && begonnen
-                            ? " · noch etwa " + Math.max(1, Math.round(
-                                ((botJetzt() - begonnen) / gerechnet) * (gesamt - gerechnet) / 1000)) + " s"
-                            : "")))
-            /* Die Note des angesehenen Zuges ist in dieser Ansicht die
-               Hauptaussage - sie hat ein farbiges Schild verdient und
-               nicht eine Zeile Fließtext mit Gedankenstrich. Der Zug
-               selbst steht in der Schreibmaschinenschrift daneben, so
-               wie er auch in der Zugliste steht. */
-            : React.createElement("div", { className: "pl-k-amzug flex items-center justify-between gap-2" },
-                React.createElement("div", { className: "flex items-center gap-2 min-w-0" },
-                    note
-                        ? React.createElement(React.Fragment, null,
-                            React.createElement("span", { className: "mono shrink-0",
-                                style: { fontSize: 13, fontWeight: 600 } }, note.san),
-                            React.createElement("span", { className: "mono truncate", style: {
-                                    fontSize: 12, padding: "3px 9px", borderRadius: 999, fontWeight: 600,
-                                    ...getoent(note.note.farbe, .16),
-                                } }, note.note.name))
-                        : React.createElement("span", { className: "text-sm font-medium truncate" },
-                            "Anfangsstellung")),
-                note && note.note.schluessel !== "bester" && React.createElement("span", {
-                    className: "mono pl-muted shrink-0", style: { fontSize: 12 } },
-                    "besser: " + note.besterSan)),
-
-        React.createElement("div", { className: "pl-k-brett" },
-            React.createElement(BrettMitRand, {
-                fen: fen, unten: meineFarbe,
-                /* In der Analyse ist der Balken kein Spoiler, sondern der
-                   eigentliche Gewinn: Man sieht, wo die Partie gekippt ist.
-                   Solange noch gerechnet wird, steht er still in der Mitte. */
-                cp: note ? (note.farbe === "w" ? note.wert : -note.wert) : weissVorteil(new Chess(fen)),
-                zeigeBalken: lage === "fertig" || gerechnet > 0,
-                brett: React.createElement(Brett, {
-                    figuren: figuren, unten: meineFarbe, gewaehlt: null, ziele: [],
-                    letzter: letzter, imSchach: schachFeldVon(new Chess(fen)),
-                    fehlerFeld: null, ruhig: false, ziehbar: null, onFeld: () => { },
-                }),
-            })),
-
-        /* Die Züge brechen um, statt waagrecht zu scrollen. In der
-           Analyse blättert man ständig hin und her - 40 Züge seitwärts
-           durch eine schmale Leiste zu schieben wäre eine Zumutung. */
-        React.createElement("div", { className: "pl-k-zugliste flex flex-col gap-2" },
-            React.createElement("div", { className: "flex items-center gap-1.5" },
-                React.createElement("button", {
-                    onClick: () => setBlick(Math.max(0, blick - 1)), disabled: blick <= 0,
-                    className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
-                    "aria-label": "einen Zug zurück",
-                }, React.createElement(ChevronLeft, { size: 13 })),
-                React.createElement("button", {
-                    onClick: () => setBlick(Math.min(gesamt, blick + 1)), disabled: blick >= gesamt,
-                    className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
-                    "aria-label": "einen Zug vor",
-                }, React.createElement(ChevronRight, { size: 13 })),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } },
-                    blick === 0 ? "vor dem ersten Zug" : "Zug " + blick + " von " + gesamt)),
-            React.createElement("div", { className: "flex flex-wrap gap-1" },
-                schritte.map((s, i) => {
-                    const b = noten[i];
-                    const hier = blick === i + 1;
-                    return React.createElement("button", {
-                        key: i, onClick: () => setBlick(i + 1),
-                        className: "mono rounded flex items-center gap-1",
-                        style: {
-                            fontSize: 12.5, padding: "3px 6px", border: "none", cursor: "pointer",
-                            whiteSpace: "nowrap",
-                            background: hier ? "var(--ink)" : "transparent",
-                            color: hier ? "var(--paper)" : "var(--ink)",
-                        },
-                    },
-                        b && React.createElement(NotenPunkt, { note: b.note }),
-                        s.san);
-                }))),
-
-        React.createElement("div", { className: "pl-k-status flex flex-wrap gap-1.5" },
-            /* Jede Note trägt ihre eigene Farbe - als Wand gleich grauer
-               Pillen sagt die Verteilung auf einen Blick gar nichts. */
-            [NOTE_BESTER, ...ZUG_NOTEN].map((n) => (zaehlung[n.schluessel] || 0) === 0 ? null
-                : React.createElement("span", {
-                    key: n.schluessel, className: "mono flex items-center gap-1.5",
-                    style: {
-                        fontSize: 12, padding: "3px 9px", borderRadius: 999,
-                        border: "1px solid " + hexA(lift(n.farbe), .45),
-                        background: hexA(lift(n.farbe), .12),
-                        color: "var(--ink)",
-                    } },
-                    React.createElement(NotenPunkt, { note: n }),
-                    n.name,
-                    React.createElement("span", { style: { fontWeight: 600 } }, zaehlung[n.schluessel])))),
-
-        React.createElement("div", { className: "pl-k-knoepfe flex flex-col gap-2" },
-            gewaehlt && gewaehlt.adresse && React.createElement("a", {
-                href: gewaehlt.adresse, target: "_blank", rel: "noreferrer noopener",
-                className: "pl-btn w-full py-2.5 rounded mono text-xs text-center",
-                style: { textDecoration: "none" },
-            }, "Partie auf chess.com ansehen"),
-            React.createElement("p", { className: "mono pl-muted leading-relaxed", style: { fontSize: 12 } },
-                "Die Noten kommen vom eingebauten Rechner, nicht von chess.com — bei schwierigen Stellungen urteilt er gröber."))));
-}
-
-/* Stellung nach dem letzten Zug der Partie */
-function letzteStellung(schritte) {
-    if (!schritte.length)
-        return new Chess().fen();
-    const s = new Chess(schritte[schritte.length - 1].davor);
-    const z = schritte[schritte.length - 1].zug;
-    s.move({ from: z.from, to: z.to, promotion: z.promotion || "q" });
-    return s.fen();
-}
-
-function SchachKachel({ titel, wert }) {
-    return (React.createElement("div", { className: "flex flex-col items-end gap-0.5" },
-        React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } }, titel),
-        React.createElement("span", { style: { fontSize: 19, fontWeight: 600, lineHeight: 1 } }, wert)));
-}
-
-function SchachView({ stand, onErgebnis, onZuruecksetzen, onStufe, onTon }) {
-    const [nr, setNr] = useState(-1);
-    const [aufgabe, setAufgabe] = useState(null);
-    const [spiel, setSpiel] = useState(null);
-    const [figuren, setFiguren] = useState([]);
-    const [schritt, setSchritt] = useState(0);
-    const [gewaehlt, setGewaehlt] = useState(null);
-    const [letzter, setLetzter] = useState(null);
-    const [fehlerFeld, setFehlerFeld] = useState(null);
-    const [lage, setLage] = useState("leer");
-    const [gezeigt, setGezeigt] = useState(false);
-    const [patzer, setPatzer] = useState(false);
-    /* Jeder gespielte Zug wird als Abzug aufbewahrt: Stellung, Figuren
-       und der Zug in Schachschrift. Nur so kann man zurückblättern und
-       nachsehen, was man eigentlich gezogen hat. */
-    const [verlauf, setVerlauf] = useState([]);
-    /* null heißt "aktuelle Stellung", sonst die Nummer im Verlauf */
-    const [blick, setBlick] = useState(null);
-    /* "aufgabe" oder "spiel" - nach dem Lösen kann man die Stellung
-       gegen den Computer zu Ende spielen. */
-    const [modus, setModus] = useState("aufgabe");
-    const [denkt, setDenkt] = useState(false);
-    const [ende, setEnde] = useState(null);
-    /* Wertung und Erledigtes nur beim Laden lesen - sonst springt
-       mitten in der Aufgabe die Auswahl weg. */
-    const standRef = useRef(stand);
-    standRef.current = stand;
-
-    /* laden() hängt auch direkt an Knöpfen, bekommt dann also das
-       Klick-Ereignis als Argument - darum die Prüfung auf eine Liste. */
-    const laden = useCallback((erledigtStatt) => {
-        const s = standRef.current || SCHACH_LEER;
-        const erledigt = Array.isArray(erledigtStatt) ? erledigtStatt : (s.erledigt || []);
-        const a = aufgabeWaehlen(s.wertung || SCHACH_START, erledigt, s.versucht || 0);
-        setGewaehlt(null); setLetzter(null); setFehlerFeld(null);
-        setGezeigt(false); setPatzer(false); setSchritt(0); setBlick(null);
-        setModus("aufgabe"); setDenkt(false); setEnde(null);
-        if (!a) { setLage("leer"); setAufgabe(null); setVerlauf([]); return; }
-        const sp = new Chess(a.fen);
-        const figs = figurenAusFen(a.fen);
-        setNr(a.nr); setAufgabe(a); setSpiel(sp);
-        setFiguren(figs);
-        setVerlauf([{ san: null, figuren: figs, letzter: null, imSchach: schachFeldVon(sp), fen: a.fen }]);
-        setLage("laeuft");
-    }, []);
-
-    /* Einen gespielten Zug in den Verlauf aufnehmen */
-    const merken = (s, figs, z) => setVerlauf((v) => [...v,
-        { san: z.san, wer: z.color, figuren: figs, letzter: { from: z.from, to: z.to }, imSchach: schachFeldVon(s), fen: s.fen() }]);
-
-    useEffect(() => { if (schachMoeglich()) laden(); }, [laden]);
-
-    if (!schachMoeglich())
-        return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach" },
-            React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
-                "Die Aufgaben konnten nicht geladen werden. Die Dateien „chess.min.js\" und „aufgaben.js\" müssen im selben Ordner wie „app.js\" liegen.")));
-
-    const meineFarbe = aufgabe ? new Chess(aufgabe.fen).turn() : "w";
-    const fertig = aufgabe && schritt >= aufgabe.loesung.length;
-    const spielbar = modus === "spiel" ? (!denkt && !ende) : (!fertig && lage === "laeuft");
-    const ziele = (!gewaehlt || !spiel || !spielbar) ? [] : spiel
-        .moves({ square: gewaehlt, verbose: true }).map((m) => m.to);
-
-    const nachbauen = (s) => new Chess(s.fen());
-
-    const antwortSpielen = (s, figs, naechster) => {
-        const gegen = aufgabe.loesung[naechster];
-        if (!gegen) {
-            setSchritt(naechster);
-            setLage("geloest");
-            klang("geloest");
-            onErgebnis(nr, !patzer && !gezeigt);
-            return;
-        }
-        setTimeout(() => {
-            const z = s.move({ from: gegen.slice(0, 2), to: gegen.slice(2, 4), promotion: gegen[4] || "q" });
-            if (!z)
-                return;
-            const neue = figurenNachZug(figs, z);
-            setLetzter({ from: z.from, to: z.to });
-            setFiguren(neue);
-            setSpiel(nachbauen(s));
-            merken(s, neue, z);
-            klang(klangFuerZug(z, s));
-            setSchritt(naechster + 1);
-        }, 360);
-    };
-
-    /* Welche Figur darf man anfassen? Nur eine eigene, und nur solange
-       die Aufgabe läuft. Ohne das ließe sich auch beim Zurückblättern
-       oder nach dem Lösen ziehen. */
-    const darfZiehen = (feld) => {
-        if (!spiel || blick !== null)
-            return false;
-        if (modus === "spiel") {
-            if (denkt || ende || spiel.turn() !== meineFarbe)
-                return false;
-        }
-        else if (lage !== "laeuft" || fertig)
-            return false;
-        const f = figuren.find((x) => !x.weg && x.feld === feld);
-        return !!f && (f.art === f.art.toUpperCase() ? "w" : "b") === spiel.turn();
-    };
-
-    /* ── Gegen den Computer ───────────────────────────────────
-       Nach dem Lösen kann man die Stellung zu Ende spielen. Die
-       Wertung aus den Aufgaben bleibt davon unberührt: Sie misst das
-       Lösen von Aufgaben, nicht Partien gegen einen Bot, und die
-       Aufgabe ist beim Betreten hier schon abgerechnet. */
-    const stufe = stand.botStufe || "normal";
-    /* Klang nur, wenn eingeschaltet. Stumm ist für manche der Vorzug,
-       und in der Vorlesung will man das ganz sicher nicht. */
-    const tonAn = stand.ton !== false;
-    const klang = (art) => { if (tonAn) schachKlang(art); };
-
-    const botAmZug = (s, figs) => {
-        const aus = botPartieEnde(s, meineFarbe);
-        if (aus) {
-            setEnde(aus);
-            klang(/du hast gewonnen/.test(aus) ? "gewonnen"
-                : /Computer hat/.test(aus) ? "verloren" : "remis");
-            return;
-        }
-        setDenkt(true);
-        /* Erst zeichnen lassen, dann rechnen - sonst sieht man das
-           "denkt nach" nie, weil die Suche den Takt blockiert. */
-        setTimeout(() => {
-            let z = null;
-            try {
-                const m = botZug(s.fen(), stufe);
-                if (m)
-                    z = s.move({ from: m.from, to: m.to, promotion: m.promotion || "q" });
-            }
-            catch (e) { z = null; }
-            setDenkt(false);
-            if (!z) { setEnde(botPartieEnde(s, meineFarbe) || "Die Partie ist zu Ende."); return; }
-            const neue = figurenNachZug(figs, z);
-            setFiguren(neue);
-            setLetzter({ from: z.from, to: z.to });
-            setSpiel(new Chess(s.fen()));
-            merken(s, neue, z);
-            const aus2 = botPartieEnde(s, meineFarbe);
-            /* Beim Partieende das Ende ansagen, nicht den Zug - sonst
-               klingt ein Matt wie ein gewöhnlicher Schlagzug. */
-            klang(aus2 ? (/du hast gewonnen/.test(aus2) ? "gewonnen"
-                : /Computer hat/.test(aus2) ? "verloren" : "remis")
-                : klangFuerZug(z, s));
-            setEnde(aus2);
-        }, 60);
-    };
-
-    const spielStarten = () => {
-        if (!spiel || spiel.game_over())
-            return;
-        setModus("spiel");
-        setGewaehlt(null);
-        setBlick(null);
-        setEnde(null);
-        const s = new Chess(spiel.fen());
-        /* Nach der Lösung ist der Gegner am Zug - er fängt an. */
-        if (s.turn() !== meineFarbe)
-            botAmZug(s, figuren);
-    };
-
-    const feldTippen = (feld) => {
-        /* Wer gerade zurückblättert, kommt mit einem Tipp aufs Brett
-           wieder in die laufende Stellung - das ist die natürlichste
-           Geste und erspart einen eigenen Knopf. */
-        if (blick !== null) {
-            setBlick(null);
-            return;
-        }
-        /* Im Spielmodus zählt nicht die Lösung, sondern das Regelwerk:
-           jeder legale Zug ist erlaubt. */
-        if (modus === "spiel") {
-            if (!spiel || denkt || ende || spiel.turn() !== meineFarbe)
-                return;
-            if (gewaehlt && ziele.indexOf(feld) > -1) {
-                const probe = new Chess(spiel.fen());
-                const z = probe.move({ from: gewaehlt, to: feld, promotion: "q" });
-                if (!z)
-                    return;
-                setGewaehlt(null);
-                const neue = figurenNachZug(figuren, z);
-                setFiguren(neue);
-                setSpiel(probe);
-                setLetzter({ from: z.from, to: z.to });
-                merken(probe, neue, z);
-                klang(klangFuerZug(z, probe));
-                botAmZug(probe, neue);
-                return;
-            }
-            const meine = figuren.find((f) => !f.weg && f.feld === feld);
-            setGewaehlt(meine && (meine.art === meine.art.toUpperCase() ? "w" : "b") === spiel.turn()
-                ? (feld === gewaehlt ? null : feld) : null);
-            return;
-        }
-        if (!spiel || lage !== "laeuft" || fertig)
-            return;
-        if (gewaehlt && ziele.indexOf(feld) > -1) {
-            const soll = aufgabe.loesung[schritt];
-            const versuch = gewaehlt + feld;
-            /* Umwandlung: immer zur Dame, außer die Lösung will etwas
-               anderes - Unterverwandlung ist selten und dann die Pointe */
-            const umwandlung = soll && soll.length === 5 && soll.slice(0, 4) === versuch ? soll[4] : "q";
-            const probe = new Chess(spiel.fen());
-            const z = probe.move({ from: gewaehlt, to: feld, promotion: umwandlung });
-            if (!z)
-                return;
-            setGewaehlt(null);
-            if (zugAlsText(z) !== soll) {
-                /* Falscher Zug: Die Stellung bleibt stehen, das Zielfeld
-                   blinkt kurz rot. Wer danach löst, bekommt die Aufgabe
-                   nicht als sauber gelöst angerechnet. */
-                setPatzer(true);
-                setFehlerFeld(feld);
-                setLage("daneben");
-                klang("falsch");
-                setTimeout(() => { setFehlerFeld(null); setLage("laeuft"); }, 620);
-                return;
-            }
-            const neueFiguren = figurenNachZug(figuren, z);
-            setFiguren(neueFiguren);
-            setSpiel(probe);
-            setLetzter({ from: z.from, to: z.to });
-            merken(probe, neueFiguren, z);
-            klang(klangFuerZug(z, probe));
-            antwortSpielen(probe, neueFiguren, schritt + 1);
-            return;
-        }
-        const treffer = figuren.find((f) => !f.weg && f.feld === feld);
-        if (treffer && (treffer.art === treffer.art.toUpperCase() ? "w" : "b") === spiel.turn()) {
-            setGewaehlt(feld === gewaehlt ? null : feld);
-            return;
-        }
-        setGewaehlt(null);
-    };
-
-    const loesungZeigen = () => {
-        if (!aufgabe || fertig || lage === "geloest")
-            return;
-        setGezeigt(true);
-        setPatzer(true);
-        setGewaehlt(null);
-        const s = new Chess(spiel.fen());
-        let figs = figuren;
-        let i = schritt;
-        const weiter = () => {
-            const zug = aufgabe.loesung[i];
-            if (!zug) { setLage("geloest"); onErgebnis(nr, false); return; }
-            const z = s.move({ from: zug.slice(0, 2), to: zug.slice(2, 4), promotion: zug[4] || "q" });
-            if (!z) { setLage("geloest"); onErgebnis(nr, false); return; }
-            figs = figurenNachZug(figs, z);
-            setFiguren(figs);
-            setLetzter({ from: z.from, to: z.to });
-            setSpiel(new Chess(s.fen()));
-            merken(s, figs, z);
-            klang(klangFuerZug(z, s));
-            i++; setSchritt(i);
-            setTimeout(weiter, 620);
-        };
-        weiter();
-    };
-
-    /* Was gerade auf dem Brett liegen soll: entweder die aktuelle
-       Stellung oder ein Abzug aus dem Verlauf, wenn zurückgeblättert
-       wird. */
-    const schau = blick !== null && verlauf[blick] ? verlauf[blick] : null;
-    const letzterZug = verlauf.length - 1;
-    const blaettern = (ziel) => {
-        if (ziel < 0 || ziel > letzterZug)
-            return;
-        setGewaehlt(null);
-        setBlick(ziel === letzterZug ? null : ziel);
-    };
-    const jetzt = blick === null ? letzterZug : blick;
-
-    const gespielt = verlauf.slice(1);
-    const marken = zugMarken(aufgabe && aufgabe.fen, gespielt.map((v) => v.wer));
-    const zuege = gespielt.map((v, i) => ({ san: v.san, marke: marken[i], nr: i + 1 }));
-
-    const themen = !aufgabe ? []
-        : aufgabe.eigen ? [ART_NAMEN[aufgabe.art] || "Eigene Partie"]
-            : themenLesbar(aufgabe.themen);
-    const offen = aufgabe ? Math.ceil((aufgabe.loesung.length - schritt) / 2) : 0;
-    const zuletzt = stand.zuletzt;
-    const zeigeDelta = lage === "geloest" && zuletzt && typeof zuletzt.delta === "number";
-    const gruen = lift("#1E6E5A"), rot = lift("#A03A5E");
-
-    const meldung = modus === "spiel"
-        ? (ende ? { text: ende, farbe: /gewonnen/.test(ende) ? gruen : /Computer hat/.test(ende) ? rot : "var(--muted)" }
-            : denkt ? { text: "Der Computer denkt nach …", farbe: "var(--muted)" }
-                : { text: "Du bist am Zug", farbe: "var(--muted)" })
-        : lage === "daneben" ? { text: "Nicht dieser Zug.", farbe: rot }
-            : lage === "geloest" ? (gezeigt ? { text: "Lösung gezeigt.", farbe: "var(--muted)" }
-                : patzer ? { text: "Gelöst — mit Umweg.", farbe: "var(--muted)" }
-                    : { text: "Gelöst.", farbe: gruen })
-                : offen > 1 ? { text: "Noch " + offen + " Züge zu finden", farbe: "var(--muted)" }
-                    : { text: "Finde den besten Zug", farbe: "var(--muted)" };
-    /* Weiterspielen lohnt nur, wenn die Stellung noch offen ist. */
-    const kannWeiterspielen = lage === "geloest" && modus === "aufgabe"
-        && spiel && !spiel.game_over();
-
-    return (React.createElement("div", { className: "px-4 md:px-6 pb-6 pl-schach pl-schach-raster" },
-
-        /* Kennzahlen: eine Hauptzahl, daneben zwei kleine */
-        React.createElement("div", { className: "pl-card rounded px-4 py-3 flex items-end justify-between gap-3 pl-k-kennzahlen" },
-            React.createElement("div", { className: "flex flex-col gap-0.5 min-w-0" },
-                React.createElement("span", { className: "mono pl-muted uppercase tracking-widest", style: { fontSize: 12 } }, "Deine Wertung"),
-                React.createElement("div", { className: "flex items-baseline gap-2" },
-                    React.createElement("span", { style: { fontSize: 40, fontWeight: 600, lineHeight: 1.05, letterSpacing: "-.01em" } },
-                        stand.wertung || SCHACH_START),
-                    zeigeDelta && React.createElement("span", { className: "mono", style: {
-                            fontSize: 12, fontWeight: 600,
-                            color: zuletzt.delta >= 0 ? gruen : rot,
-                        } }, (zuletzt.delta >= 0 ? "+" : "") + zuletzt.delta)),
-                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } },
-                    (stand.geloest || 0) + " von " + (stand.versucht || 0) + " gelöst")),
-            React.createElement("div", { className: "flex gap-5 shrink-0" },
-                React.createElement(SchachKachel, { titel: "Serie", wert: stand.serie || 0 }),
-                React.createElement(SchachKachel, { titel: "Beste", wert: stand.besteSerie || 0 }),
-                React.createElement(SchachKachel, { titel: "Freispiele", wert: freispieleVerdient() }))),
-
-        lage === "leer" || !aufgabe
-            ? React.createElement("div", { className: "pl-card rounded p-5 flex flex-col gap-3 pl-k-voll" },
-                React.createElement("p", { className: "text-sm leading-relaxed" },
-                    "Du hast alle 4000 Aufgaben gelöst. Beachtlich."),
-                /* Erst die Liste der gelösten Aufgaben leeren, sonst
-                   findet die Auswahl weiterhin nichts. */
-                React.createElement("button", { onClick: () => { onZuruecksetzen(); laden([]); },
-                    className: "pl-btn px-3 py-2 rounded mono text-xs self-start" }, "Nochmal von vorn"))
-            : React.createElement(React.Fragment, null,
-
-                /* Wer am Zug ist, und wie schwer die Aufgabe ist */
-                React.createElement("div", { className: "flex items-center justify-between gap-2 px-0.5 pl-k-amzug" },
-                    React.createElement("div", { className: "flex items-center gap-2" },
-                        React.createElement("span", { style: {
-                                width: 11, height: 11, borderRadius: "50%", display: "inline-block",
-                                background: meineFarbe === "w" ? "#F4F1E8" : "#1F211D",
-                                border: "1px solid " + (meineFarbe === "w" ? "#1F211D" : "#F4F1E8"),
-                            } }),
-                        /* Nach dem Lösen wäre "am Zug" falsch - dann steht
-                           dort nur noch, welche Seite du geführt hast. */
-                        React.createElement("span", { className: "text-sm font-medium" },
-                            (meineFarbe === "w" ? "Weiß" : "Schwarz") + (lage === "geloest" ? "" : " am Zug"))),
-                        /* Bei einer eigenen Stellung ist die Herkunft
-                           wichtiger als die Wertung - und sie steht an
-                           derselben Stelle, damit nichts breiter wird. */
-                        React.createElement("div", { className: "flex items-center gap-2 shrink-0" },
-                            React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12.5 } },
-                                aufgabe.eigen
-                                    ? "Deine Partie · " + datumLesbar(aufgabe.datum)
-                                    : "Wertung " + aufgabe.wertung),
-                            React.createElement("button", {
-                                onClick: () => { if (!tonAn) schachKlang("zug"); onTon(!tonAn); },
-                                className: "pl-btn p-1.5 rounded flex items-center",
-                                title: tonAn ? "Klänge ausschalten" : "Klänge einschalten",
-                                "aria-label": tonAn ? "Klänge ausschalten" : "Klänge einschalten",
-                            }, React.createElement(tonAn ? TonAn : TonAus, {
-                                size: 13, style: { opacity: tonAn ? 1 : .55 } })))),
-
-                React.createElement("div", { key: "brett-" + nr, className: "pl-brett-auf pl-k-brett" },
-                React.createElement(BrettMitRand, {
-                    fen: schau ? schau.fen : (spiel ? spiel.fen() : aufgabe.fen),
-                    unten: meineFarbe,
-                    /* Im Spielmodus zeigt der Balken, wer besser steht.
-                       Bei einer Aufgabe wäre er ein Spoiler - er verriete
-                       sofort, ob der gesuchte Zug etwas einbringt. */
-                    cp: weissVorteil(schau ? new Chess(schau.fen) : spiel),
-                    zeigeBalken: modus === "spiel",
-                    brett: React.createElement(Brett, {
-                    figuren: schau ? schau.figuren : figuren,
-                    unten: meineFarbe,
-                    gewaehlt: schau ? null : gewaehlt,
-                    ziele: schau ? [] : ziele,
-                    letzter: schau ? schau.letzter : letzter,
-                    imSchach: schau ? schau.imSchach : schachFeldVon(spiel),
-                    fehlerFeld: fehlerFeld,
-                    ruhig: !schau && lage === "geloest" && !patzer,
-                    ziehbar: darfZiehen,
-                    onFeld: feldTippen,
-                }) })),
-
-                /* Die Zugliste. Erst wenn wirklich etwas gezogen wurde -
-                   eine leere Zeile ueber dem Brett waere nur Rauschen. */
-                verlauf.length > 1 && React.createElement("div", { className: "flex items-center gap-1.5 pl-k-zugliste" },
-                    React.createElement("button", {
-                        onClick: () => blaettern(jetzt - 1), disabled: jetzt <= 0,
-                        className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
-                        "aria-label": "einen Zug zurück",
-                    }, React.createElement(ChevronLeft, { size: 13 })),
-                    React.createElement("div", { className: "pl-zugliste flex-1 flex items-center gap-1 overflow-x-auto" },
-                        zuege.map((v) => {
-                            const hier = jetzt === v.nr;
-                            return React.createElement("button", {
-                                key: v.nr,
-                                onClick: () => blaettern(v.nr),
-                                className: "mono shrink-0 rounded",
-                                style: {
-                                    fontSize: 12.5, padding: "3px 6px", border: "none", cursor: "pointer",
-                                    whiteSpace: "nowrap",
-                                    background: hier ? "var(--ink)" : "transparent",
-                                    color: hier ? "var(--paper)" : "var(--ink)",
-                                    transition: "background .14s linear, color .14s linear",
-                                },
-                            },
-                                v.marke && React.createElement("span", { style: { opacity: hier ? .65 : .45, marginRight: 3 } }, v.marke),
-                                v.san);
-                        })),
-                    React.createElement("button", {
-                        onClick: () => blaettern(jetzt + 1), disabled: jetzt >= letzterZug,
-                        className: "pl-btn px-1.5 py-1 rounded flex items-center shrink-0",
-                        "aria-label": "einen Zug vor",
-                    }, React.createElement(ChevronRight, { size: 13 }))),
-
-                React.createElement("div", { className: "flex items-center justify-between gap-2 pl-k-status", style: { minHeight: 26 } },
-                    /* Die Rückmeldung als getönte Fläche statt als blasse
-                       Zeile: Ob der Zug saß, soll man sehen, ohne zu lesen. */
-                    React.createElement("span", { className: "mono", style: {
-                            fontSize: 12, ...getoent(meldung.farbe, .14),
-                            padding: meldung.farbe === "var(--muted)" ? "0" : "3px 9px",
-                            borderRadius: 999,
-                            transition: "background .2s ease",
-                        } }, meldung.text),
-                    themen.length > 0 && lage === "geloest" && React.createElement("div", { className: "flex gap-1 flex-wrap justify-end items-center" },
-                        themen.map((t) => React.createElement("span", {
-                            key: t, className: "mono", style: {
-                                fontSize: 12, padding: "2px 7px", borderRadius: 999,
-                                border: "1px solid var(--line)", color: "var(--muted)",
-                            } }, t)),
-                        /* Bei der eigenen Partie der Weg zurück zur Partie -
-                           erst nach dem Lösen, vorher wäre es ein Spoiler. */
-                        aufgabe.eigen && aufgabe.adresse && React.createElement("a", {
-                            href: aufgabe.adresse, target: "_blank", rel: "noreferrer noopener",
-                            className: "mono", style: {
-                                fontSize: 12, padding: "2px 7px", borderRadius: 999,
-                                border: "1px solid var(--line)", color: "var(--ink)",
-                                textDecoration: "none", whiteSpace: "nowrap",
-                            } }, "Partie ansehen"))),
-
-                React.createElement("div", { className: "flex flex-col gap-2 pl-k-knoepfe" },
-                    modus === "spiel"
-                        ? React.createElement(React.Fragment, null,
-                            /* Stufe auch mitten in der Partie umstellbar -
-                               wer merkt, dass es zu schwer ist, soll nicht
-                               erst von vorne anfangen müssen. */
-                            React.createElement("div", { className: "flex items-center gap-2" },
-                                React.createElement("span", { className: "mono pl-muted", style: { fontSize: 12 } }, "Stufe"),
-                                React.createElement("div", { className: "flex gap-1 flex-1" },
-                                    Object.keys(BOT_STUFEN).map((k) => React.createElement("button", {
-                                        key: k, onClick: () => onStufe(k),
-                                        className: "flex-1 py-1.5 rounded mono",
-                                        style: {
-                                            fontSize: 12, cursor: "pointer",
-                                            border: "1px solid " + (stufe === k ? "var(--ink)" : "var(--line)"),
-                                            background: stufe === k ? "var(--ink)" : "transparent",
-                                            color: stufe === k ? "var(--paper)" : "var(--ink)",
-                                        },
-                                    }, BOT_STUFEN[k].name)))),
-                            React.createElement("button", { onClick: laden,
-                                className: "w-full py-2.5 rounded mono text-xs pl-btn" },
-                                ende ? "Neue Aufgabe" : "Partie abbrechen, neue Aufgabe"))
-                        : lage === "geloest"
-                            ? React.createElement(React.Fragment, null,
-                                kannWeiterspielen && React.createElement("button", { onClick: spielStarten,
-                                    className: "w-full py-2.5 rounded mono text-xs pl-btn" },
-                                    "Gegen den Computer weiterspielen"),
-                                React.createElement("button", { onClick: laden, className: "w-full py-3 rounded mono text-xs",
-                                    style: { background: "var(--ink)", color: "var(--card)", fontWeight: 600 } }, "Nächste Aufgabe"))
-                            : React.createElement("div", { className: "flex gap-2" },
-                                React.createElement("button", { onClick: loesungZeigen, disabled: gezeigt,
-                                    className: "flex-1 py-2.5 rounded mono text-xs pl-btn" }, "Lösung zeigen"),
-                                React.createElement("button", { onClick: laden,
-                                    className: "flex-1 py-2.5 rounded mono text-xs pl-btn" }, "Überspringen"))))));
-}
 /* ════════════════ Assistent ════════════════ */
 function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClose }) {
     const [verlauf, setVerlauf] = useState([]);
