@@ -6043,84 +6043,97 @@ function PlannerApp() {
         /* Der kleine Kumpel. Die Farben stehen als Variablen auf dem SVG
            selbst, damit dieselbe Zeichnung oben im dunklen Himmel und
            unten über der hellen Karte funktioniert. */
-        .pl-figur{--k-fell:#DD775B;--k-fern:#B35A42;--k-auge:#2A1A14;
-          --k-wolle:#2E79B8;--k-garn:#F4ECE0;display:block;overflow:visible;}
+        .pl-figur{--k-fell:#DD775B;--k-auge:#000;display:block;overflow:visible;}
         .pl-k-fell{fill:var(--k-fell);}
-        .pl-k-fern{fill:var(--k-fern);}
         .pl-k-auge{fill:var(--k-auge);}
-        .pl-k-wolle{fill:var(--k-wolle);}
-        .pl-k-garn{fill:var(--k-garn);}
         .pl-claudeknopf{padding:0 6px;}
-        /* Im Himmel steht er still; erst wenn man darüberfährt, wedelt
-           der Schweif. Eine dauernd laufende Figur in der Kopfzeile wäre
+        /* Im Himmel steht er still; erst beim Darüberfahren hebt er kurz
+           die Hände. Eine dauernd laufende Figur in der Kopfzeile wäre
            Unruhe genau dort, wo man etwas sucht. */
-        .pl-claudeknopf .pl-k-schweif,.pl-claudeknopf .pl-k-weht{transition:transform .2s var(--weich);}
+        .pl-claudeknopf .pl-k-hand{transition:transform .22s var(--weich);}
         @media(hover:hover){
-          .pl-claudeknopf:not(:disabled):hover .pl-k-schweif{transform:rotate(10deg);}
-          .pl-claudeknopf:not(:disabled):hover .pl-k-weht{transform:rotate(14deg);}
+          .pl-claudeknopf:not(:disabled):hover .pl-k-hand{transform:translateY(-3px);}
         }
         /* ── Der Gang ──
-           Wie beim Vorbild schwingen die Beine aus der Hüfte, nicht aus
-           dem Fuß: Jedes Bein ist eine eigene Gruppe mit dem Drehpunkt
-           oben an seinem Ansatz. Über Kreuz gehen sie paarweise (vorne
-           diesseits mit hinten jenseits), der Rumpf hebt sich im
-           doppelten Takt, und Schweif und Schal hängen eine Spur
-           hinterher, weil sie langsamer schwingen als die Beine. */
-        .pl-k-huefte{transform-box:view-box;}
-        .pl-k-b1{transform-origin:10px 32px;}
-        .pl-k-b2{transform-origin:30px 32px;}
-        .pl-k-b3{transform-origin:18px 32px;}
-        .pl-k-b4{transform-origin:38px 32px;}
-        .pl-k-rumpf,.pl-k-schweif,.pl-k-weht,.pl-k-auge{transform-box:view-box;}
-        .pl-k-schweif{transform-origin:32px 9px;}
-        .pl-k-weht{transform-origin:32px 14px;}
-        .pl-k-auge{transform-origin:14px 18px;}
-        .pl-geht .pl-k-b1,.pl-geht .pl-k-b4{animation:pl-ausholen .68s ease-in-out infinite;}
-        .pl-geht .pl-k-b2,.pl-geht .pl-k-b3{animation:pl-nachziehen .68s ease-in-out infinite;}
-        .pl-geht .pl-k-rumpf{animation:pl-wippe .68s ease-in-out infinite;}
-        .pl-geht .pl-k-schweif{animation:pl-wedeln 1.36s ease-in-out infinite;}
-        .pl-geht .pl-k-weht{animation:pl-weht 1.02s ease-in-out infinite;}
-        .pl-geht .pl-k-auge{animation:pl-blinzeln 7.4s step-end infinite;}
-        @keyframes pl-ausholen{0%,100%{transform:rotate(-10deg);}50%{transform:rotate(10deg);}}
-        @keyframes pl-nachziehen{0%,100%{transform:rotate(10deg);}50%{transform:rotate(-10deg);}}
+           Das Vorbild dreht die Beine nicht, es staucht sie: Jedes Bein
+           schrumpft von der Hüfte aus nach oben weg und wächst wieder
+           heraus, und zwar paarweise über Kreuz - das erste mit dem
+           dritten, das zweite mit dem vierten. Der Rumpf wippt im
+           doppelten Takt, die Hände schaukeln gegengleich dazu. */
+        .pl-k-bein,.pl-k-neige,.pl-k-rumpf,.pl-k-hand,
+        .pl-k-blick,.pl-k-augen{transform-box:view-box;}
+        .pl-k-b1{transform-origin:16.5px 60px;}
+        .pl-k-b2{transform-origin:37.5px 60px;}
+        .pl-k-b3{transform-origin:69.5px 60px;}
+        .pl-k-b4{transform-origin:90.5px 60px;}
+        .pl-k-neige{transform-origin:53px 65px;}
+        .pl-k-blick,.pl-k-augen{transform-origin:53px 16px;}
+        .pl-geht .pl-k-b1,.pl-geht .pl-k-b3{animation:pl-schrittA .52s ease-in-out infinite;}
+        .pl-geht .pl-k-b2,.pl-geht .pl-k-b4{animation:pl-schrittB .52s ease-in-out infinite;}
+        .pl-geht .pl-k-rumpf{animation:pl-wippe .52s ease-in-out infinite;}
+        .pl-geht .pl-k-links{animation:pl-handL .52s ease-in-out infinite;}
+        .pl-geht .pl-k-rechts{animation:pl-handR .52s ease-in-out infinite;}
+        /* Blinzeln auch im Stehen: ein Lidschlag alle paar Sekunden ist
+           kein Zappeln, sondern der Unterschied zwischen einer Figur und
+           einem Aufkleber. */
+        .pl-k-augen{animation:pl-blinzeln 6.8s step-end infinite;}
+        /* Alle paar Sekunden bleibt er kurz stehen und schaut sich um -
+           dieselbe Neigung wie im Original: drei Grad, ein Stück zur
+           Seite und dabei etwas nach oben. */
+        .pl-geht .pl-k-neige{animation:pl-umschauen 12.4s ease-in-out infinite;}
+        /* Die Augen wandern in die Richtung, in die er unterwegs ist,
+           und drehen am Wendepunkt mit. */
+        .pl-geht .pl-k-blick{animation:pl-schauen 78s ease-in-out infinite;}
+        @keyframes pl-schrittA{0%,100%{transform:scaleY(1);}50%{transform:scaleY(.45);}}
+        @keyframes pl-schrittB{0%,100%{transform:scaleY(.45);}50%{transform:scaleY(1);}}
         @keyframes pl-wippe{0%,50%,100%{transform:translateY(0);}
-          25%,75%{transform:translateY(-1.2px);}}
-        @keyframes pl-wedeln{0%,100%{transform:rotate(-5deg);}50%{transform:rotate(5deg);}}
-        @keyframes pl-weht{0%,100%{transform:rotate(-9deg);}50%{transform:rotate(17deg);}}
-        @keyframes pl-blinzeln{0%,96%{transform:scaleY(1);}97%,99%{transform:scaleY(.2);}}
+          25%,75%{transform:translateY(-2px);}}
+        @keyframes pl-handL{0%,100%{transform:translateY(2px);}50%{transform:translateY(-2px);}}
+        @keyframes pl-handR{0%,100%{transform:translateY(-2px);}50%{transform:translateY(2px);}}
+        @keyframes pl-blinzeln{0%,95%{transform:scaleY(1);}96%,98.5%{transform:scaleY(.12);}}
+        @keyframes pl-umschauen{0%,62%,100%{transform:none;}
+          70%,78%{transform:translate(-5px,-4px) rotate(-3deg);}
+          86%,92%{transform:translate(5px,-4px) rotate(3deg);}}
+        @keyframes pl-schauen{0%,46%{transform:translateX(4px);}
+          54%,100%{transform:translateX(-4px);}}
         /* ── Die Bahn ──
            Sie liegt über dem Inhalt, nimmt aber selbst keine Klicks an -
            sonst läge eine unsichtbare Leiste über dem Raster und die Zeit
            darunter wäre nicht mehr antippbar. Nur die Figur ist anfassbar.
-           Die Reise steckt im Weg (Breite = Bildschirm minus Figur, also
-           bringt translateX(100%) sie genau bis zum anderen Rand), das
-           Umdrehen im Knopf darin. Der Kumpel schaut von Haus aus nach
-           links, deshalb ist er auf dem Hinweg gespiegelt. */
+           Die Reise steckt im Weg: Seine Breite ist der Bildschirm minus
+           der Figur, also bringt translateX(100%) sie genau bis zum
+           anderen Rand und keinen Schritt darüber hinaus. Gespiegelt
+           wird nichts - der Kumpel schaut einen von vorne an, nur seine
+           Augen wandern mit in die Richtung, in die er unterwegs ist. */
         .pl-bahn{position:fixed;left:0;right:0;height:0;z-index:39;pointer-events:none;
           bottom:calc(74px + env(safe-area-inset-bottom));}
         @media(min-width:768px){.pl-bahn{bottom:96px;}}
         .pl-weg{position:absolute;bottom:0;left:8px;height:0;
           width:calc(100% - 62px);animation:pl-reise 78s ease-in-out infinite;}
         .pl-wanderer{position:absolute;bottom:0;left:0;line-height:0;
-          pointer-events:auto;padding:4px;border-radius:8px;cursor:pointer;
-          animation:pl-kehrt 78s step-end infinite;}
+          pointer-events:auto;padding:4px;border-radius:8px;cursor:pointer;}
         @media(hover:hover){.pl-wanderer:hover{background:var(--hover);}}
-        /* Alle paar Sekunden ein Hüpfer mit Nachfedern. Er sitzt in einer
-           eigenen Hülle, weil Knopf und Weg ihre Verwandlung schon für
-           Spiegeln und Reise brauchen und sich zwei Animationen dieselbe
-           transform-Eigenschaft nicht teilen können. */
-        .pl-huepf{display:block;animation:pl-huepfer 9.4s ease-out infinite;}
+        /* Alle paar Sekunden ein Sprung: erst kurz in die Knie, dann
+           hinauf und schwerer wieder herunter, und beim Aufkommen federt
+           er nach. Er sitzt in einer eigenen Hülle, weil der Weg seine
+           Verwandlung schon für die Reise braucht und sich zwei
+           Animationen dieselbe transform-Eigenschaft nicht teilen. */
+        .pl-huepf{display:block;animation:pl-huepfer 9.4s infinite;}
         @keyframes pl-reise{0%{transform:translateX(0);}50%{transform:translateX(100%);}
           100%{transform:translateX(0);}}
-        @keyframes pl-kehrt{0%,49.9%{transform:scaleX(-1);}50%,100%{transform:scaleX(1);}}
-        @keyframes pl-huepfer{0%,86%,100%{transform:translateY(0);}
-          89.5%{transform:translateY(-7px);}92.5%{transform:translateY(0);}
-          94.5%{transform:translateY(-2.5px);}96.5%{transform:translateY(0);}}
+        @keyframes pl-huepfer{
+          0%,85%{transform:translateY(0);animation-timing-function:cubic-bezier(.55,.06,.68,.19);}
+          87%{transform:translateY(3px);animation-timing-function:cubic-bezier(.39,.58,.57,1);}
+          91.5%{transform:translateY(-14px);animation-timing-function:cubic-bezier(.55,.06,.68,.19);}
+          95%{transform:translateY(0);animation-timing-function:ease-out;}
+          96.5%{transform:translateY(2.5px);}
+          100%{transform:translateY(0);}}
         @media(prefers-reduced-motion:reduce){
-          .pl-weg,.pl-wanderer,.pl-huepf,.pl-geht .pl-k-b1,.pl-geht .pl-k-b2,
+          .pl-weg,.pl-huepf,.pl-geht .pl-k-b1,.pl-geht .pl-k-b2,
           .pl-geht .pl-k-b3,.pl-geht .pl-k-b4,.pl-geht .pl-k-rumpf,
-          .pl-geht .pl-k-schweif,.pl-geht .pl-k-weht,
-          .pl-geht .pl-k-auge{animation:none;}
+          .pl-geht .pl-k-neige,.pl-geht .pl-k-blick,
+          .pl-geht .pl-k-links,.pl-geht .pl-k-rechts,
+          .pl-k-augen{animation:none;}
         }
       `),
         React.createElement(ObereLeiste, {
@@ -6341,7 +6354,7 @@ function PlannerApp() {
                     title: "Claude fragen", "aria-label": "Claude fragen",
                 },
                     React.createElement("span", { className: "pl-huepf" },
-                        React.createElement(ClaudeFigur, { size: 36, laeuft: true })))))),
+                        React.createElement(ClaudeFigur, { size: 30, laeuft: true })))))),
         recipePaste && (React.createElement(RecipePasteSheet, {
             onClose: () => setRecipePaste(false),
             onFertig: (r) => {
@@ -6434,94 +6447,34 @@ function UntereLeiste({ view, mehrOffen, onView, onMehr, offen }) {
 }
 
 /* ── Claude als kleiner Kumpel ──────────────────────────────
-   Das pixelige Tierchen, das in der Claude-App neben der Eingabe
-   steht: korallfarben, ein dunkles Auge, vier Beine, den Schweif
-   hoch. Hier trägt es zusätzlich Haube und Schal, damit es in den
-   Bergkamm passt.
+   Das Maskottchen der Claude-App, Rechteck fuer Rechteck nach dem
+   Original: ein Koerper, links und rechts eine Hand, zwei schwarze
+   Augen, darunter vier Beine. Zehn Rechtecke, keine Kurve, keine
+   Schriftart - so bleibt es in jeder Groesse scharf.
 
-   Gezeichnet auf einem Raster von 10 x 10 Kästchen zu je 4 Einheiten
-   (viewBox 0 0 40 40), jedes Kästchen ein Rechteck. Kein Bild, keine
-   Schriftart - so bleibt die Pixeloptik in jeder Größe scharf und die
-   Teile lassen sich einzeln bewegen. Es schaut nach links; beim Gang
-   nach rechts wird die ganze Figur gespiegelt.
-
-   Waagrecht benachbarte Kästchen werden vorab zu einem Balken
-   zusammengefasst: weniger Rechtecke, und vor allem keine Haarrisse
-   zwischen zwei Rechtecken, die der Browser beim Skalieren sonst
-   stehen lässt. */
-const KUMPEL = {
-    /* Rumpf, Kopf, Schnauze und Hinterteil - alles, was stillsteht.
-       Die drei Kästchen unter dem Schal liegen bewusst mit drin: Das
-       Schalende schwingt darüber, und darunter soll kein Loch sein. */
-    leib: [[6, 2], [7, 2], [8, 2], [9, 2],
-        [2, 3], [3, 3], [6, 3], [7, 3], [9, 3],
-        [2, 4], [5, 4], [6, 4], [7, 4], [8, 4], [9, 4],
-        [0, 5], [1, 5], [2, 5], [3, 5], [4, 5], [5, 5], [6, 5], [7, 5], [8, 5], [9, 5],
-        [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6], [8, 6], [9, 6],
-        [2, 7], [3, 7], [4, 7], [5, 7], [6, 7], [7, 7], [8, 7], [9, 7]],
-    schweif: [[7, 0], [8, 0], [7, 1], [8, 1]],
-    /* Vier Beine einzeln: zwei diesseits, zwei jenseits. Die hinteren
-       beiden sind dunkler - das allein macht aus vier Stäben einen
-       Körper mit Tiefe. */
-    beinVorn: [[4, 8], [4, 9]],
-    beinHinten: [[9, 8], [9, 9]],
-    beinVornFern: [[2, 8], [2, 9]],
-    beinHintenFern: [[7, 8], [7, 9]],
-    haube: [[2, 1], [3, 1], [4, 1]],
-    krempe: [[2, 2], [3, 2], [4, 2]],
-    bommel: [[3, 0]],
-    /* Der Schal legt sich um den Hals und läuft von dort waagrecht über
-       den Rücken nach hinten, wo seine Spitze frei in der Lücke unter
-       dem Schweif flattert. Senkrecht am Bauch hinunter sah er nicht
-       nach Schal aus, sondern nach Wunde. */
-    schal: [[4, 3], [5, 3], [6, 3], [7, 3], [4, 4]],
-    schalweht: [[8, 3]],
-};
-function kumpelBalken(zellen) {
-    const proZeile = {};
-    zellen.forEach(([c, r]) => { (proZeile[r] = proZeile[r] || []).push(c); });
-    const raus = [];
-    Object.keys(proZeile).forEach((r) => {
-        const cs = proZeile[r].slice().sort((a, b) => a - b);
-        let start = cs[0], letzt = cs[0];
-        for (let i = 1; i <= cs.length; i++) {
-            if (cs[i] === letzt + 1) {
-                letzt = cs[i];
-                continue;
-            }
-            raus.push([start, Number(r), letzt - start + 1]);
-            start = cs[i];
-            letzt = cs[i];
-        }
-    });
-    return raus;
-}
-const KUMPEL_BALKEN = {};
-Object.keys(KUMPEL).forEach((k) => { KUMPEL_BALKEN[k] = kumpelBalken(KUMPEL[k]); });
-function kumpelTeil(name, klasse) {
-    return React.createElement("g", { key: name, className: klasse }, KUMPEL_BALKEN[name].map(([c, r, n], i) => React.createElement("rect", {
-        key: i, x: c * 4, y: r * 4, width: n * 4, height: 4,
-    })));
-}
+   Die Zahlen sind nicht geschaetzt, sondern die der Vorlage
+   (viewBox 107 x 86). Deshalb stimmen auch die Drehpunkte: der
+   Rumpf neigt sich um 53/65, die Beine sitzen mit ihrer Huefte auf
+   der Linie y = 60 und wachsen beim Gehen von dort nach unten. */
 function ClaudeFigur({ size = 26, laeuft = false, className = "" }) {
     return (React.createElement("svg", {
-        width: size, height: size, viewBox: "0 0 40 40",
+        width: Math.round(size * 107 / 86), height: size, viewBox: "0 0 107 86",
         className: ("pl-figur" + (laeuft ? " pl-geht" : "") + " " + className).trim(),
         shapeRendering: "crispEdges", "aria-hidden": "true", focusable: "false",
     },
-        kumpelTeil("beinVornFern", "pl-k-fern pl-k-huefte pl-k-b1"),
-        kumpelTeil("beinHintenFern", "pl-k-fern pl-k-huefte pl-k-b2"),
-        kumpelTeil("beinVorn", "pl-k-fell pl-k-huefte pl-k-b3"),
-        kumpelTeil("beinHinten", "pl-k-fell pl-k-huefte pl-k-b4"),
-        React.createElement("g", { className: "pl-k-rumpf" },
-            kumpelTeil("schweif", "pl-k-fell pl-k-schweif"),
-            kumpelTeil("leib", "pl-k-fell"),
-            kumpelTeil("schalweht", "pl-k-wolle pl-k-weht"),
-            React.createElement("rect", { className: "pl-k-auge", x: 12, y: 16, width: 4, height: 4 }),
-            kumpelTeil("schal", "pl-k-wolle"),
-            kumpelTeil("haube", "pl-k-wolle"),
-            kumpelTeil("krempe", "pl-k-garn"),
-            kumpelTeil("bommel", "pl-k-garn"))));
+        React.createElement("rect", { className: "pl-k-fell pl-k-bein pl-k-b4", x: 85, y: 60, width: 11, height: 26 }),
+        React.createElement("rect", { className: "pl-k-fell pl-k-bein pl-k-b3", x: 64, y: 60, width: 11, height: 26 }),
+        React.createElement("rect", { className: "pl-k-fell pl-k-bein pl-k-b2", x: 32, y: 60, width: 11, height: 26 }),
+        React.createElement("rect", { className: "pl-k-fell pl-k-bein pl-k-b1", x: 11, y: 60, width: 11, height: 26 }),
+        React.createElement("g", { className: "pl-k-neige" },
+            React.createElement("g", { className: "pl-k-rumpf" },
+                React.createElement("rect", { className: "pl-k-fell", x: 11, y: 0, width: 85, height: 65 }),
+                React.createElement("rect", { className: "pl-k-fell pl-k-hand pl-k-rechts", x: 85, y: 21, width: 22, height: 23 }),
+                React.createElement("rect", { className: "pl-k-fell pl-k-hand pl-k-links", x: 0, y: 21, width: 22, height: 23 }),
+                React.createElement("g", { className: "pl-k-blick" },
+                    React.createElement("g", { className: "pl-k-augen" },
+                        React.createElement("rect", { className: "pl-k-auge", x: 21, y: 11, width: 11, height: 11 }),
+                        React.createElement("rect", { className: "pl-k-auge", x: 75, y: 11, width: 11, height: 11 })))))));
 }
 /* Die schmale Zeile oben: nur was täglich gebraucht wird. Der Zustand
    des Abgleichs steht links - aber nur, wenn es etwas zu sagen gibt.
@@ -6553,7 +6506,7 @@ function ObereLeiste({ satz, sync, cloud, canUndo, onUndo, onSuche, onAssi, onAb
             React.createElement("button", {
                 onClick: onAssi, className: "pl-wolke pl-claudeknopf",
                 title: "Claude fragen", "aria-label": "Claude fragen",
-            }, React.createElement(ClaudeFigur, { size: 30 })))));
+            }, React.createElement(ClaudeFigur, { size: 22 })))));
 }
 
 /* „Mehr": die selteneren Bereiche als große Felder, darunter die
@@ -6623,7 +6576,7 @@ function MehrSheet({ view, offen, dark, wandert, cloud, kontoName, onView, onClo
                 React.createElement("button", {
                     onClick: onWanderer, className: "pl-btn px-3 py-2.5 rounded flex items-center gap-2 mono text-xs",
                 },
-                    React.createElement(ClaudeFigur, { size: 19 }),
+                    React.createElement(ClaudeFigur, { size: 15 }),
                     wandert ? "Claude soll stehen bleiben" : "Claude soll wieder herumlaufen"),
                 /* Ausweg, falls doch mal ein anderes Konto gebraucht wird -
                    sonst käme man am gemerkten nicht mehr vorbei */
