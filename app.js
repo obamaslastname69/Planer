@@ -6678,7 +6678,13 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
             }
         }
         catch (e) {
-            setFehler(String(e && e.message || e));
+            const meldung = String(e && e.message || e);
+            setFehler(meldung);
+            /* Beim Schlüsselfehler das Feld gleich aufklappen. Sonst steht
+               da nur die Meldung und er kommt nirgends hin - das Feld war
+               bisher nur zu sehen, solange gar kein Schlüssel hinterlegt war. */
+            if (/Schlüssel/.test(meldung))
+                setSchluesselOffen(true);
         }
         setLaeuft(false);
     };
@@ -6689,14 +6695,16 @@ function AssiSheet({ state, blocksFor, heuteK, katKeys, mails, onAnlegen, onClos
                 React.createElement("span", { className: "mono text-xs uppercase tracking-widest", style: { color: c } }, "Assistent"),
                 React.createElement("div", { className: "flex items-center gap-2" },
                     verlauf.length > 0 && React.createElement("button", { onClick: () => { setVerlauf([]); setFehler(""); }, className: "mono text-xs pl-muted" }, "neu"),
+                    React.createElement("button", { onClick: () => setSchluesselOffen((o) => !o), className: "mono text-xs pl-muted" }, "Schlüssel"),
                     React.createElement("button", { onClick: onClose, className: "pl-muted p-1", "aria-label": "Schließen" },
                         React.createElement(X, { size: 18 })))),
 
             schluesselOffen && (React.createElement("div", { className: "px-4 pb-3 flex flex-col gap-2 shrink-0" },
-                React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Der Assistent braucht einen eigenen Schlüssel von platform.claude.com. Er bleibt nur auf diesem Gerät."),
+                React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Der Assistent braucht einen eigenen Schlüssel von platform.claude.com. Er bleibt nur auf diesem Gerät — der Prüfungstrainer im Lernen-Tab nimmt denselben."),
                 React.createElement("div", { className: "flex gap-2" },
-                    React.createElement("input", { value: schluessel, onChange: (e) => setSchluessel(e.target.value), type: "password", placeholder: "sk-ant-…", className: "pl-input px-2 py-1.5 rounded text-sm flex-1" }),
-                    React.createElement("button", { onClick: () => { aiSetKey(schluessel); setSchluesselOffen(false); }, className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Sichern")))),
+                    React.createElement("input", { value: schluessel, onChange: (e) => setSchluessel(e.target.value), type: "password", placeholder: "sk-ant-…", autoComplete: "off", spellCheck: false, className: "pl-input px-2 py-1.5 rounded text-sm flex-1" }),
+                    React.createElement("button", { onClick: () => { aiSetKey(schluessel); setSchluesselOffen(false); setFehler(""); }, disabled: !schluessel.trim(), className: "px-3 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)", opacity: schluessel.trim() ? 1 : 0.5 } }, "Sichern")),
+                !!aiKey() && React.createElement("button", { onClick: () => { aiSetKey(""); setSchluessel(""); setFehler(""); }, className: "mono text-xs pl-muted", style: { alignSelf: "flex-start" } }, "Gespeicherten Schlüssel löschen"))),
 
             React.createElement("div", { className: "px-4 flex-1 overflow-y-auto pl-scroll overscroll-contain flex flex-col gap-3" },
                 verlauf.length === 0 && !schluesselOffen && (React.createElement("div", { className: "flex flex-col gap-2 py-2" },
