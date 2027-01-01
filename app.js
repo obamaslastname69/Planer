@@ -202,7 +202,6 @@ const Repeat = mkIcon("Repeat");
 const UploadCloud = mkIcon("UploadCloud");
 const AlertCircle = mkIcon("AlertCircle");
 const LayoutGrid = mkIcon("LayoutGrid");
-const Target = mkIcon("Target");
 const Flame = mkIcon("Flame");
 const Hoehe = mkIcon("Hoehe");
 /* Lupe für die Suche - nachgetragen, damit die lange Icon-Zeile oben
@@ -980,7 +979,6 @@ const buzz = (ms = 12) => {
     }
     catch { /* nicht überall verfügbar */ }
 };
-const MILESTONES = [10, 25, 50, 100, 200];
 /* Tage am Stück, rückwärts ab heute. Ein noch offener heutiger Tag bricht nichts. */
 function dayStreak(routineId, checks, today) {
     let d = new Date(today);
@@ -3126,7 +3124,7 @@ async function driveFindFile() {
    Jetzt trägt jeder Eintrag seinen eigenen Zeitstempel (_t), und für
    gelöschte bleibt eine Notiz in _weg stehen. Ohne diese Notizen kämen
    gelöschte Einträge beim Zusammenführen vom anderen Gerät zurück. */
-const ID_LISTEN = ["blocks", "todos", "routines", "projects", "recipes"];
+const ID_LISTEN = ["blocks", "todos", "routines", "recipes"];
 const WEG_FRIST = 60 * 86400000; /* Notizen nach 60 Tagen wegräumen */
 /* Vergleich, der die Reihenfolge der Schlüssel nicht mitzählt und den
    Zeitstempel selbst ausklammert - sonst gälte jeder Eintrag als geändert. */
@@ -3612,7 +3610,6 @@ const DEFAULT_STATE = {
     checks: {},
     template: [],
     materialized: {},
-    projects: [],
     studyDone: {},
     study: null,
     training: null,
@@ -3648,7 +3645,6 @@ function PlannerApp() {
         const i = STUDY_WEEKS.findIndex((w) => t >= w.from && t <= w.to);
         return i === -1 ? (t < STUDY_WEEKS[0].from ? 0 : STUDY_WEEKS.length - 1) : i;
     });
-    const [panel, setPanel] = useState("todos");
     /* Rezepte: geöffnet zum Lesen bzw. zum Bearbeiten (jeweils die id) */
     const [recipeOpen, setRecipeOpen] = useState(null);
     const [recipeEdit, setRecipeEdit] = useState(null);
@@ -3742,8 +3738,8 @@ function PlannerApp() {
        Jetzt gilt eine feste Höhe und das Raster scrollt, so wie es jeder
        gewohnte Kalender hält. 0,9 px je Minute sind 54 px je Stunde. */
     const ppm = zoom === "klein" ? 0.6 : zoom === "gross" ? 1.4 : 0.9;
-    /* Am Handy nimmt das Raster mehr als die Haelfte des Schirms: To-dos
-       und Projekte stehen darunter und sind einen Daumen weit entfernt,
+    /* Am Handy nimmt das Raster mehr als die Haelfte des Schirms: Die
+       To-dos stehen darunter und sind einen Daumen weit entfernt,
        das Raster dagegen ist der Grund, warum man die Seite aufmacht. */
     const gridMaxH = Math.round(Math.max(320, viewH * 0.72));
     /* Laden */
@@ -3982,53 +3978,11 @@ function PlannerApp() {
         });
     }, [loaded, weekStart, state, persist]);
     const weekKeys = useMemo(() => Array.from({ length: 7 }, (_, i) => dayKey(addDays(weekStart, i))), [weekStart]);
-    const applyTemplate = () => {
-        const fresh = (state.template || [])
-            .map((t) => ({
-            id: uid(), day: weekKeys[t.weekday],
-            start: t.start, dur: t.dur, title: t.title, cat: t.cat,
-            tplId: t.id, synced: false,
-        }))
-            .filter((b) => !state.blocks.some((x) => x.day === b.day && x.tplId === b.tplId));
-        if (fresh.length === 0) {
-            setSync({ status: "ok", msg: "Vorlage steht schon in dieser Woche" });
-            return;
-        }
-        persist({
-            ...state,
-            blocks: [...state.blocks, ...fresh],
-            materialized: { ...state.materialized, [dayKey(weekStart)]: true },
-        });
-        setSync({ status: "ok", msg: `${fresh.length} Blöcke aus der Vorlage übernommen` });
-    };
-    const saveWeekAsTemplate = () => {
-        const mine = state.blocks.filter((b) => weekKeys.includes(b.day) && b.title);
-        if (mine.length === 0) {
-            setSync({ status: "error", msg: "Diese Woche enthält keine eigenen Blöcke" });
-            return;
-        }
-        const tpl = mine.map((b) => ({
-            id: uid(),
-            weekday: weekKeys.indexOf(b.day),
-            start: b.start, dur: b.dur, title: b.title, cat: b.cat,
-            auto: true,
-        }));
-        const linked = state.blocks.map((b) => {
-            const i = mine.findIndex((m) => m.id === b.id);
-            return i === -1 ? b : { ...b, tplId: tpl[i].id };
-        });
-        persist({
-            ...state, template: tpl, blocks: linked,
-            materialized: { ...state.materialized, [dayKey(weekStart)]: true },
-        });
-        setSync({ status: "ok", msg: `Vorlage aus ${tpl.length} Blöcken gesichert` });
-    };
-    const removeTemplateEntry = (id) => persist((prev) => ({ ...prev, template: prev.template.filter((t) => t.id !== id) }));
-    const toggleTemplateAuto = (id) => persist({
-        ...state,
-        template: state.template.map((t) => (t.id === id ? { ...t, auto: !t.auto } : t)),
-    });
-    /* Block als wöchentlich markieren / lösen */
+    /* Block als wöchentlich markieren / lösen.
+       Das eigene Vorlagen-Panel gibt es nicht mehr. Die Liste state.template
+       ist geblieben, weil dieser Knopf sie trägt: jeder wöchentliche Block
+       legt hier seinen Eintrag ab, und der Effekt weiter oben schreibt ihn in
+       jede neue Woche. */
     const toggleRepeat = (block) => {
         const existing = block.tplId && state.template.find((t) => t.id === block.tplId);
         if (existing) {
@@ -4081,25 +4035,6 @@ function PlannerApp() {
             ? { status: "ok", msg: `${ok} Blöcke im Kalender` }
             : { status: "error", msg: `${ok} von ${open.length} geschrieben. Rest nochmal versuchen.` });
     };
-    /* Projekte */
-    const addProject = (title, cat, target) => persist((prev) => ({
-        ...prev,
-        projects: [...(prev.projects || []), { id: uid(), title, cat, target }],
-    }));
-    const removeProject = (id) => persist((prev) => ({
-        ...prev,
-        projects: (prev.projects || []).filter((p) => p.id !== id),
-        blocks: prev.blocks.map((b) => (b.projectId === id ? { ...b, projectId: null } : b)),
-    }));
-    const setProjectTarget = (id, target) => persist((prev) => ({
-        ...prev,
-        projects: (prev.projects || []).map((p) => (p.id === id ? { ...p, target } : p)),
-    }));
-    /* Projekt zusätzlich im Lernen-Tab zeigen */
-    const toggleProjectLearn = (id) => persist((prev) => ({
-        ...prev,
-        projects: (prev.projects || []).map((p) => (p.id === id ? { ...p, imLernen: !p.imLernen } : p)),
-    }));
     /* ── Erinnerungen ───────────────────────────────────────
        Läuft ohne fremden Dienst, dafür nur solange die App geöffnet ist
        (auch im Hintergrund). Ganz geschlossen kann eine Seite ohne Server
@@ -4325,8 +4260,6 @@ function PlannerApp() {
             setSelectedDay(ziel.tag);
             setWeekStart(mondayOf(new Date(ziel.tag + "T00:00:00")));
         }
-        if (ziel.panel)
-            setPanel(ziel.panel);
         if (ziel.woche !== undefined && ziel.woche !== null) {
             setWeekIdx(ziel.woche);
             setLernTeil("plan");
@@ -4338,19 +4271,6 @@ function PlannerApp() {
         if (ziel.rezept)
             setRecipeOpen(ziel.rezept);
     };
-    const projectStats = useMemo(() => {
-        const map = {};
-        for (const p of state.projects || [])
-            map[p.id] = { planned: 0, done: 0 };
-        for (const b of state.blocks) {
-            if (!weekKeys.includes(b.day) || !b.projectId || !map[b.projectId])
-                continue;
-            map[b.projectId].planned += b.dur;
-            if (b.status === "done")
-                map[b.projectId].done += b.dur;
-        }
-        return map;
-    }, [state.projects, state.blocks, weekKeys]);
     const detailBlock = useMemo(() => {
         if (!detailId)
             return null;
@@ -4395,41 +4315,6 @@ function PlannerApp() {
         }
     }, [loaded, trainStats.komplett, trainStats.ist, trainStats.win]);
 
-    /* Kumulierte Projektstunden über alle Wochen */
-    const projectTotals = useMemo(() => {
-        const map = {};
-        for (const b of state.blocks) {
-            if (!b.projectId || b.status !== "done")
-                continue;
-            map[b.projectId] = (map[b.projectId] || 0) + b.dur;
-        }
-        return map;
-    }, [state.blocks]);
-    /* Meilensteine feiern, jeden nur einmal */
-    useEffect(() => {
-        var _a;
-        if (!loaded)
-            return;
-        const reached = state.reached || {};
-        let hit = null;
-        for (const p of state.projects || []) {
-            const h = Math.floor((projectTotals[p.id] || 0) / 60);
-            const already = reached[p.id] || [];
-            const fresh = MILESTONES.filter((m) => h >= m && !already.includes(m));
-            if (fresh.length) {
-                hit = { project: p, m: Math.max(...fresh), fresh };
-                break;
-            }
-        }
-        if (!hit)
-            return;
-        persist((prev) => ({
-            ...prev,
-            reached: { ...(prev.reached || {}), [hit.project.id]: [...((prev.reached || {})[hit.project.id] || []), ...hit.fresh] },
-        }));
-        setCelebration({ id: uid(), title: `${hit.m} Stunden`, sub: hit.project.title, color: (_a = CATS[hit.project.cat]) === null || _a === void 0 ? void 0 : _a.color });
-        buzz([18, 60, 25]);
-    }, [loaded, projectTotals, state.projects, state.reached, persist]);
     /* Jahresraster: 52 Wochen rückwärts, Quote je Woche */
     const yearGrid = useMemo(() => {
         const buckets = {};
@@ -4729,7 +4614,6 @@ function PlannerApp() {
             title: patch.title || "",
             cat: patch.cat || "fokus",
             todoId: patch.todoId || null,
-            projectId: patch.projectId || null,
             studyKey: patch.studyKey || null,
             /* Welcher Trainingstag hier steht. Dadurch lässt sich beim
                Antippen des Termins gleich eintragen, wie er lief. */
@@ -4986,7 +4870,7 @@ function PlannerApp() {
             const t = manualPick;
             addBlock(day, minutes, {
                 title: t.title, cat: t.cat, dur: t.est,
-                todoId: t.todoId || null, projectId: t.projectId || null, studyKey: t.studyKey || null,
+                todoId: t.todoId || null, studyKey: t.studyKey || null,
                 trainId: t.trainId || null,
             });
             setManualPick(null);
@@ -5099,7 +4983,6 @@ function PlannerApp() {
     const inhaltLeer = (d) => !d || (
         (d.blocks || []).length === 0 &&
         (d.todos || []).length === 0 &&
-        (d.projects || []).length === 0 &&
         Object.keys(d.checks || {}).length === 0 &&
         ((d.training || {}).sessions || []).length === 0
     );
@@ -5448,7 +5331,7 @@ function PlannerApp() {
         const t = pendingTodo;
         addBlock(day, minutes, {
             title: t.title, cat: t.cat, dur,
-            todoId: t.todoId || null, projectId: t.projectId || null, studyKey: t.studyKey || null,
+            todoId: t.todoId || null, studyKey: t.studyKey || null,
         });
         setPendingTodo(null);
         setWeekStart(mondayOf(new Date(day + "T00:00:00")));
@@ -6147,7 +6030,7 @@ function PlannerApp() {
         view !== "woche" && view !== "lernen" && React.createElement(Horizont, null),
         /* Lernen baut sich seinen Himmel selbst: Tabs, darunter der Trainer mit
            seinem Berg oder der Lernplan. Steht deshalb nicht im Bereich darunter. */
-        React.createElement(LernBereich, { sichtbar: view === "lernen", teil: lernTeil, onTeil: setLernTeil, plan: () => React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, lernProjekte: (state.projects || []).filter((p) => p.imLernen), projectStats: projectStats, onPlanProject: startPlacing, minuten: studyMinuten }) }),
+        React.createElement(LernBereich, { sichtbar: view === "lernen", teil: lernTeil, onTeil: setLernTeil, plan: () => React.createElement(LearnView, { weeks: studyWeeks, exams: studyExams, done: state.studyDone || {}, onToggleTask: toggleStudyTask, onPlanTask: planStudyTask, weekIdx: Math.min(weekIdx, Math.max(0, studyWeeks.length - 1)), setWeekIdx: setWeekIdx, today: today, onWeekField: setWeekField, onAddTask: addStudyTask, onEditTask: editStudyTask, onDeleteTask: deleteStudyTask, onExamField: setExamField, onAddExam: addExam, onDeleteExam: deleteExam, onDeleteVorbei: deleteExamsVorbei, onReset: resetStudyPlan, minuten: studyMinuten }) }),
         React.createElement("div", { className: "pl-unterrand", ref: inhaltRef, style: view === "lernen" ? { display: "none" } : undefined },
             view === "woche" && (React.createElement(React.Fragment, null,
                 React.createElement(Wochenkopf, {
@@ -6201,14 +6084,12 @@ function PlannerApp() {
                             weekStart: weekStart, zielTag: routinenZielTag,
                             heuteKey: todayKey, today: today,
                             onToggle: toggleCheck, onEinplanen: routineEinplanen, bandRef: bandRef })),
+                    /* Neben den To-dos standen hier einmal Projekte und
+                       Vorlage. Beide sind weg, und mit ihnen die Reiterzeile:
+                       Ein einzelner Reiter über einer Liste sagt nichts, was
+                       die Liste nicht selbst sagt. */
                     React.createElement("aside", { className: "pl-unten pl-seite lg:w-80 shrink-0 flex flex-col gap-3" },
-                        React.createElement("div", { className: "flex gap-1" },
-                            React.createElement(TabBtn, { active: panel === "todos", onClick: () => setPanel("todos"), icon: List, label: "To-dos" }),
-                            React.createElement(TabBtn, { active: panel === "projekte", onClick: () => setPanel("projekte"), icon: Target, label: "Projekte" }),
-                            React.createElement(TabBtn, { active: panel === "vorlage", onClick: () => setPanel("vorlage"), icon: LayoutGrid, label: "Vorlage" })),
-                        panel === "todos" && (React.createElement(TodoPanel, { todos: state.todos, plan: todoPlan, onAdd: addTodo, onToggle: toggleTodo, onRemove: removeTodo, onPlan: startPlacing, onOpenBlock: (id) => setDetailId(id), pending: manualPick, onImportTodoist: importTodoist })),
-                        panel === "projekte" && (React.createElement(ProjectPanel, { projects: state.projects || [], stats: projectStats, onAdd: addProject, onRemove: removeProject, onTarget: setProjectTarget, onPlan: startPlacing, onToggleLearn: toggleProjectLearn })),
-                        panel === "vorlage" && (React.createElement(TemplatePanel, { template: state.template || [], onApply: applyTemplate, onSaveWeek: saveWeekAsTemplate, onRemove: removeTemplateEntry, onToggleAuto: toggleTemplateAuto })))))),
+                        React.createElement(TodoPanel, { todos: state.todos, plan: todoPlan, onAdd: addTodo, onToggle: toggleTodo, onRemove: removeTodo, onPlan: startPlacing, onOpenBlock: (id) => setDetailId(id), pending: manualPick, onImportTodoist: importTodoist }))))),
             view === "training" && (React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" },
                 React.createElement(TrainingView, {
                     training: trainingNow, heuteKey: todayKey,
@@ -6243,7 +6124,6 @@ function PlannerApp() {
                     onOpen: () => goView("training"),
                 }),
                 React.createElement(ReviewPanel, { stats: weekStats, routines: state.routines, yearGrid: yearGrid, onPickWeek: (d) => setWeekStart(mondayOf(d)), onDemo: loadDemo, onReset: resetAll, onConfetti: testConfetti, onStatus: setBlockStatus, onOpen: (id) => setDetailId(id) }),
-                React.createElement(ProjectPanel, { projects: state.projects || [], stats: projectStats, onAdd: addProject, onRemove: removeProject, onTarget: setProjectTarget, onPlan: startPlacing, onToggleLearn: toggleProjectLearn }),
                 React.createElement(NotifyPanel, {
                     notify: notify, recht: notifyRecht,
                     onAnschalten: notifyAnschalten,
@@ -6270,7 +6150,7 @@ function PlannerApp() {
                 React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest mb-1" }, "geschafft"),
                 React.createElement("div", { className: "text-4xl font-semibold", style: { color: lift(celebration.color) } }, celebration.title),
                 React.createElement("div", { className: "text-sm pl-muted mt-1" }, celebration.sub)))),
-        detailBlock && (React.createElement(BlockDetail, { block: detailBlock, now: now, projects: state.projects || [],
+        detailBlock && (React.createElement(BlockDetail, { block: detailBlock, now: now,
             frisch: neuRef.current === detailBlock.id, nachbarn: blocksFor(detailBlock.day),
             /* Training direkt am Termin: eintragen, abhaken, Gewicht
                stellen - ohne den Bereich zu wechseln. */
@@ -7761,14 +7641,7 @@ function sucheAlles(state, frage) {
         if (!passt(t.title))
             continue;
         const kat = CATS[t.cat];
-        dazu("To-do", t.title, [t.done ? "erledigt" : "offen", kat && kat.label].filter(Boolean).join(" · "), { view: "woche", panel: "todos" });
-    }
-    /* Projekte */
-    for (const p of state.projects || []) {
-        if (!passt(p.title))
-            continue;
-        const kat = CATS[p.cat];
-        dazu("Projekt", p.title, (kat && kat.label) || "", { view: "auswerten" });
+        dazu("To-do", t.title, [t.done ? "erledigt" : "offen", kat && kat.label].filter(Boolean).join(" · "), { view: "woche" });
     }
     /* Rezepte - auch in den Zutaten, das ist der halbe Zweck davon */
     for (const r of state.recipes || []) {
@@ -7955,7 +7828,7 @@ function Grid({ visibleDays, woche, laeufe, todayKey, now, blocksFor, onSlot, on
         const messen = () => {
             if (!scrollRef.current)
                 return;
-            /* Nur wo To-dos und Projekte NEBEN dem Raster stehen. Darunter
+            /* Nur wo die To-dos NEBEN dem Raster stehen. Darunter
                liegen sie, und ein bildschirmhohes Raster schöbe sie weg. */
             if (window.innerWidth < 1024) {
                 setPlatz(maxH);
@@ -8516,7 +8389,7 @@ function LernBereich({ sichtbar, teil, onTeil, plan }) {
             React.createElement("div", { className: "pl-unterrand" },
                 React.createElement("div", { className: "px-4 md:px-6 pb-6 md:max-w-2xl md:mx-auto" }, plan()))))));
 }
-function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, weekIdx, setWeekIdx, today, onWeekField, onAddTask, onEditTask, onDeleteTask, onExamField, onAddExam, onDeleteExam, onDeleteVorbei, onReset, lernProjekte = [], projectStats, onPlanProject, minuten = {} }) {
+function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, weekIdx, setWeekIdx, today, onWeekField, onAddTask, onEditTask, onDeleteTask, onExamField, onAddExam, onDeleteExam, onDeleteVorbei, onReset, minuten = {} }) {
     const [openSubject, setOpenSubject] = useState(null);
     const [showInfo, setShowInfo] = useState(false);
     const [edit, setEdit] = useState(false);
@@ -8555,25 +8428,6 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
     const doneMin = wk.must.reduce((s, t) => s + geschafft(t), 0);
     const pct = mustMin ? (doneMin / mustMin) * 100 : 0;
     return (React.createElement("div", { className: "flex flex-col gap-3" },
-        /* Projekte, die du hier mitverfolgen willst \u2014 angehakt im Projekte-Panel */
-        lernProjekte.length > 0 && (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-2.5" },
-            React.createElement("div", { className: "mono text-xs pl-muted" }, "Projekte \u00B7 diese Woche"),
-            lernProjekte.map((p) => {
-                var _p;
-                const st = (projectStats && projectStats[p.id]) || { planned: 0, done: 0 };
-                const pc = satt(katFarbe(p.cat));
-                const fertig = Math.min(100, p.target ? (st.done / p.target) * 100 : 0);
-                const geplant = Math.min(100, p.target ? (st.planned / p.target) * 100 : 0);
-                return (React.createElement("div", { key: p.id },
-                    React.createElement("div", { className: "flex items-baseline gap-2 mb-1" },
-                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: pc } }),
-                        React.createElement("span", { className: "text-sm truncate flex-1" }, p.title),
-                        React.createElement("span", { className: "mono text-xs pl-muted" }, durLabel(st.done) + " / " + durLabel(p.target))),
-                    React.createElement("div", { className: "h-2.5 rounded-full relative overflow-hidden", style: { background: hexA(pc, 0.12) } },
-                        React.createElement("div", { className: "absolute inset-y-0 left-0 rounded-full pl-bar", style: { width: `${geplant}%`, background: hexA(pc, 0.4) } }),
-                        React.createElement("div", { className: "absolute inset-y-0 left-0 rounded-full pl-bar", style: { width: `${fertig}%`, background: pc } })),
-                    onPlanProject && React.createElement("button", { onClick: () => onPlanProject({ title: p.title, cat: p.cat, est: 90, projectId: p.id }), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded mt-1.5" }, "einplanen")));
-            }))),
         React.createElement("div", { className: "pl-card rounded p-4 flex flex-col gap-3" },
             exams.length === 0 && (React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, alleExams.length === 0
                 ? "Keine Pr\u00FCfung eingetragen."
@@ -8709,12 +8563,6 @@ function LearnView({ weeks, exams: examsRaw, done, onToggleTask, onPlanTask, wee
                     r)))))))));
 }
 /* ════════════════ Panels ════════════════ */
-function TabBtn({ active, onClick, icon: Icon, label }) {
-    return (React.createElement("button", { onClick: onClick, className: "pl-btn flex-1 px-2 py-2 rounded flex items-center justify-center gap-1.5 mono text-xs", style: { background: active ? "var(--ink)" : "var(--card)", color: active ? "var(--card)" : "var(--ink)", borderColor: active ? "var(--ink)" : "var(--line)" } },
-        React.createElement(Icon, { size: 13 }),
-        " ",
-        label));
-}
 /* Ein kleiner Gipfel in der Farbe der Kategorie */
 function Gipfelchen({ farbe, breit = 40, fahne }) {
     return (React.createElement("svg", { width: breit, height: fahne === undefined ? breit * 0.6 : breit * 0.925, viewBox: fahne === undefined ? "-18 -22.5 36 23" : "-20 -36 40 37", "aria-hidden": "true", style: { flexShrink: 0, display: "block" } },
@@ -8901,87 +8749,6 @@ function RoutinePanel({ routines, checks, days, weekStart, today, onAdd, onRemov
                             r.zeit
                                 ? React.createElement("button", { onClick: () => onFeld(r.id, { zeit: "" }), className: "mono text-xs pl-muted px-1" }, "ohne Uhrzeit")
                                 : React.createElement("span", { className: "mono text-xs pl-muted" }, "erinnert nicht"))))));
-            }))));
-}
-function TemplatePanel({ template, onApply, onSaveWeek, onRemove, onToggleAuto }) {
-    const byDay = DAY_NAMES.map((_, i) => template.filter((t) => t.weekday === i).sort((a, b) => a.start - b.start));
-    return (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-3" },
-        React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "Dein Wochenger\u00FCst. Eintr\u00E4ge mit Haken erscheinen automatisch in jeder neuen Woche."),
-        React.createElement("div", { className: "flex gap-2" },
-            React.createElement("button", { onClick: onSaveWeek, className: "pl-btn flex-1 px-2 py-1.5 rounded mono text-xs" }, "Diese Woche sichern"),
-            React.createElement("button", { onClick: onApply, className: "flex-1 px-2 py-1.5 rounded mono text-xs", style: { background: "var(--ink)", color: "var(--card)" } }, "Jetzt anwenden")),
-        template.length === 0 ? (React.createElement("p", { className: "mono text-xs pl-muted border-t pl-hair pt-2" }, "Noch keine Vorlage. Plane eine Woche so, wie sie normalerweise aussehen soll, und tippe auf \u201EDiese Woche sichern\".")) : (React.createElement("div", { className: "border-t pl-hair pt-2 flex flex-col gap-2" }, byDay.map((entries, i) => entries.length === 0 ? null : (React.createElement("div", { key: i },
-            React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, DAY_NAMES[i]),
-            React.createElement("div", { className: "flex flex-col gap-1" }, entries.map((t) => {
-                var _a, _b;
-                return (React.createElement("div", { key: t.id, className: "flex items-center gap-2 group" },
-                    React.createElement("button", { onClick: () => onToggleAuto(t.id), className: "w-4 h-4 rounded-sm shrink-0 flex items-center justify-center", style: {
-                            background: t.auto ? satt(katFarbe(t.cat)) : "transparent",
-                            border: `1px solid ${t.auto ? satt(katFarbe(t.cat)) : "var(--line)"}`,
-                        }, "aria-label": "Automatisch \u00FCbernehmen" }, t.auto && React.createElement(Check, { size: 11, color: "#FFF" })),
-                    React.createElement("span", { className: "mono text-xs pl-muted shrink-0" }, minsToLabel(t.start)),
-                    React.createElement("span", { className: "text-sm truncate flex-1" }, t.title),
-                    React.createElement("span", { className: "mono text-xs pl-muted" }, durLabel(t.dur)),
-                    React.createElement("button", { onClick: () => onRemove(t.id), className: "pl-muted opacity-0 group-hover:opacity-100", "aria-label": "Aus Vorlage entfernen" },
-                        React.createElement(Trash2, { size: 12 }))));
-            })))))))));
-}
-function ProjectPanel({ projects, stats, onAdd, onRemove, onTarget, onPlan, onToggleLearn }) {
-    const [title, setTitle] = useState("");
-    const [cat, setCat] = useState("arbeit");
-    const [target, setTarget] = useState(240);
-    const submit = () => {
-        if (!title.trim())
-            return;
-        onAdd(title.trim(), cat, target);
-        setTitle("");
-    };
-    return (React.createElement("div", { className: "pl-card rounded p-3 flex flex-col gap-3" },
-        React.createElement("div", { className: "mono text-xs pl-muted uppercase tracking-widest" }, "Projekte"),
-        React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" }, "F\u00FCr Vorhaben, die nie \u201Efertig\" sind. Setz ein Wochenziel \u2014 dann siehst du, was liegen bleibt."),
-        React.createElement("div", { className: "flex flex-col gap-2" },
-            React.createElement("input", { value: title, onChange: (e) => setTitle(e.target.value), onKeyDown: (e) => e.key === "Enter" && submit(), placeholder: "z. B. Tutoring aufbauen", className: "pl-input px-2 py-1.5 rounded text-sm" }),
-            React.createElement(CatPicker, { value: cat, onChange: setCat }),
-            React.createElement("div", { className: "flex items-center gap-2" },
-                React.createElement("span", { className: "mono text-xs pl-muted" }, "Ziel/Woche"),
-                React.createElement("div", { className: "flex items-center" },
-                    React.createElement("button", { onClick: () => setTarget(Math.max(60, target - 60)), className: "pl-btn px-2 py-1 rounded-l" }, "\u2212"),
-                    React.createElement("span", { className: "mono text-xs px-2 py-1 border-t border-b", style: { borderColor: "var(--line)", background: "var(--card)" } }, durLabel(target)),
-                    React.createElement("button", { onClick: () => setTarget(Math.min(40 * 60, target + 60)), className: "pl-btn px-2 py-1 rounded-r" }, "+")),
-                React.createElement("button", { onClick: submit, className: "pl-btn ml-auto px-2.5 py-1 rounded flex items-center gap-1 mono text-xs" },
-                    React.createElement(Plus, { size: 13 }),
-                    " Anlegen"))),
-        React.createElement("div", { className: "border-t pl-hair pt-3 flex flex-col gap-3" },
-            projects.length === 0 && (React.createElement("p", { className: "mono text-xs pl-muted" }, "Noch keine Projekte. Gute Kandidaten: Sachen, die du \u00FCber Wochen verfolgst und bei denen eine einzelne Aufgabe nicht reicht.")),
-            projects.map((p) => {
-                var _a;
-                const st = stats[p.id] || { planned: 0, done: 0 };
-                const c = satt(katFarbe(p.cat));
-                const donePct = Math.min(100, (st.done / p.target) * 100);
-                const planPct = Math.min(100, (st.planned / p.target) * 100);
-                const rest = Math.max(0, p.target - st.planned);
-                return (React.createElement("div", { key: p.id, className: "group" },
-                    React.createElement("div", { className: "flex items-baseline gap-2 mb-1" },
-                        React.createElement("span", { className: "w-1.5 h-1.5 rounded-full shrink-0", style: { background: c } }),
-                        React.createElement("span", { className: "text-sm truncate flex-1" }, p.title),
-                        React.createElement("span", { className: "mono text-xs pl-muted" },
-                            durLabel(st.done),
-                            " / ",
-                            durLabel(p.target))),
-                    React.createElement("div", { className: "h-2.5 rounded-full relative overflow-hidden mb-1", style: { background: hexA(c, 0.12) } },
-                        React.createElement("div", { className: "absolute inset-y-0 left-0 rounded-full pl-bar", style: { width: `${planPct}%`, background: hexA(c, 0.4) } }),
-                        React.createElement("div", { className: "absolute inset-y-0 left-0 rounded-full pl-bar", style: { width: `${donePct}%`, background: c } })),
-                    React.createElement("div", { className: "flex items-center gap-2" },
-                        React.createElement("span", { className: "mono text-xs pl-muted flex-1" }, rest > 0 ? `${durLabel(rest)} noch nicht verplant` : "Ziel verplant"),
-                        React.createElement("div", { className: "flex items-center" },
-                            React.createElement("button", { onClick: () => onTarget(p.id, Math.max(60, p.target - 60)), className: "mono text-xs px-1.5 pl-muted", "aria-label": "Ziel senken" }, "\u2212"),
-                            React.createElement("button", { onClick: () => onTarget(p.id, p.target + 60), className: "mono text-xs px-1.5 pl-muted", "aria-label": "Ziel erh\u00F6hen" }, "+")),
-                        /* Im Lernen-Tab mitzeigen \u2014 f\u00FCr Vorhaben, an denen du
-                           beim Lernen dranbleiben willst */
-                        onToggleLearn && React.createElement("button", { onClick: () => onToggleLearn(p.id), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded", title: p.imLernen ? "wird im Lernen-Tab gezeigt" : "auch im Lernen-Tab zeigen", style: p.imLernen ? { color: lift("#2B4B8F"), borderColor: hexA(lift("#2B4B8F"), .5) } : {} }, "Lernen"),
-                        React.createElement("button", { onClick: () => onPlan({ title: p.title, cat: p.cat, est: 90, projectId: p.id }), className: "pl-btn mono text-xs px-1.5 py-0.5 rounded" }, "einplanen"),
-                        React.createElement("button", { onClick: () => onRemove(p.id), className: "pl-muted opacity-0 group-hover:opacity-100", "aria-label": "Projekt l\u00F6schen" },
-                            React.createElement(Trash2, { size: 12 })))));
             }))));
 }
 function NotifyPanel({ notify, recht, onAnschalten, onAus, onVorlauf, onTest, onKalender }) {
@@ -9326,7 +9093,7 @@ function ReviewPanel({ stats, routines, yearGrid = [], onPickWeek, onStatus, onO
             confirm && (React.createElement("div", { className: "pl-rise mt-2 flex items-center gap-2" },
                 React.createElement("span", { className: "mono text-xs flex-1", style: { color: lift("#A03A5E") } }, confirm === "demo"
                     ? "Ersetzt alles, was du bisher eingetragen hast."
-                    : "Löscht alle Blöcke, Projekte, Routinen und Vorlagen."),
+                    : "Löscht alle Blöcke, Routinen und Wiederholungen."),
                 React.createElement("button", { onClick: () => { if (confirm === "demo") {
                         onDemo();
                     }
@@ -9701,13 +9468,13 @@ function BlockTraining({ block, training, onLog, onToggleEx, onWeight, onEditSes
    um den Titel tippen zu dürfen.
 
    Jetzt ist es ein Fenster, in der Reihenfolge, in der man es braucht:
-   Titel, Kategorie, wann, wo. Alles Übrige - Notiz, Farbe, Projekt,
+   Titel, Kategorie, wann, wo. Alles Übrige - Notiz, Farbe,
    ganztägig, jede Woche - liegt hinter "Mehr" und steht niemandem mehr
    im Weg, der nur schnell etwas eintragen will.
 
    Ein Termin aus einem eigenen Google-Kalender lässt sich hier genauso
    ändern wie ein eigener Eintrag; die Änderung geht nur woandershin. */
-function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onStatus, onDelete, onSync, onSave, onKurs, onTermin, onTerminWeg, onRepeat, onFocus, onMakeTodo, syncing }) {
+function BlockDetail({ block, frisch, nachbarn, now, todo, training, onLogTraining, onToggleEx, onWeight, onEditSession, onRemoveSession, onClose, onStatus, onDelete, onSync, onSave, onKurs, onTermin, onTerminWeg, onRepeat, onFocus, onMakeTodo, syncing }) {
     var _a;
     const [confirmDel, setConfirmDel] = useState(false);
     const [mehr, setMehr] = useState(false);
@@ -9715,7 +9482,6 @@ function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, o
     const c = satt(roh);
     const d = new Date(block.day + "T00:00:00");
     const rel = relTime(block, now);
-    const project = projects.find((p) => p.id === block.projectId);
     const fremd = !!block.external;
     /* Ob Google diesen Kalender überhaupt ändern lässt. Einen abonnierten
        Stundenplan gibt es nur zum Lesen heraus - auch in Google Calendar
@@ -9844,16 +9610,6 @@ function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, o
                             style: { resize: "vertical" },
                         }),
                         React.createElement(BlockFarbe, { block: block, farbe: roh, onSchreiben: eigenes }),
-                        !fremd && projects.length > 0 && React.createElement("div", null,
-                            React.createElement("div", { className: "mono text-xs pl-muted mb-1" }, "Geh\u00F6rt zu Projekt"),
-                            React.createElement("div", { className: "flex flex-wrap gap-1" }, projects.map((p) => {
-                                const an = block.projectId === p.id;
-                                return React.createElement("button", { key: p.id, onClick: () => onSave({ projectId: an ? null : p.id }), className: "px-2 py-1 rounded mono text-xs", style: {
-                                        background: an ? satt(katFarbe(p.cat)) : "transparent",
-                                        color: an ? "#FFF" : "var(--muted)",
-                                        border: `1px solid ${an ? satt(katFarbe(p.cat)) : "var(--line)"}`,
-                                    } }, p.title);
-                            }))),
                         /* Über mehrere Tage: gefragt wird nach dem Enddatum,
                            nicht nach einer Anzahl Tage - bei einem Urlaub
                            weiß man, wann er endet, nicht wie viele Tage das
@@ -9870,14 +9626,13 @@ function BlockDetail({ block, frisch, nachbarn, now, projects, todo, training, o
                                 "Ganzt\u00E4gig / \u00FCber mehrere Tage")),
                         !fremd && !block.allDay && onRepeat && React.createElement("button", { onClick: () => onRepeat(block), className: "pl-btn px-3 py-2 rounded flex items-center gap-2 mono text-xs self-start", style: block.tplId ? { color: lift("#1E6E5A"), borderColor: hexA(lift("#1E6E5A"), .5) } : {} },
                             React.createElement(Repeat, { size: 13 }),
-                            block.tplId ? "Jede Woche \u2014 in der Vorlage" : "Jede Woche wiederholen"),
+                            block.tplId ? "Wiederholt sich jede Woche" : "Jede Woche wiederholen"),
                         /* Ohne diesen Satz wäre es verwirrend: Man ändert
                            eine Farbe und plötzlich sehen alle gleichnamigen
                            Termine anders aus. */
                         fremd && React.createElement("p", { className: "mono text-xs pl-muted leading-relaxed" },
                             "Notiz und Farbe gelten f\u00FCr alle Termine mit dem Namen \u201E", block.title, "\u201C \u2014 Kalendertermine werden bei jedem Abgleich neu geholt, deshalb merkt sich der Planer das am Namen."))),
-                (project || block.tplId || block.synced || block.external || todo) && React.createElement("div", { className: "flex flex-wrap gap-1.5" },
-                    project && React.createElement("span", { className: "px-2 py-1 rounded mono text-xs", style: { border: `1px solid ${hexA(lift(katFarbe(project.cat)), .5)}`, color: lift(katFarbe(project.cat)) } }, project.title),
+                (block.tplId || block.synced || block.external || todo) && React.createElement("div", { className: "flex flex-wrap gap-1.5" },
                     todo && React.createElement("span", { className: "px-2 py-1 rounded mono text-xs flex items-center gap-1", style: { border: "1px solid " + lift("#1E6E5A"), color: lift("#1E6E5A") } },
                         React.createElement(List, { size: 11 }),
                         todo.done ? "To-do erledigt" : "als To-do"),
@@ -9945,10 +9700,6 @@ function hexA(hex, a) {
 /* ── Beispieldaten zum Ausprobieren ────────────────────────── */
 function makeDemoState() {
     const thisMonday = mondayOf(new Date());
-    const projects = [
-        { id: "demo-p1", title: "Tutoring aufbauen", cat: "arbeit", target: 240 },
-        { id: "demo-p2", title: "Semestervorbereitung", cat: "uni", target: 180 },
-    ];
     const routines = [
         { id: "demo-r1", title: "Bouldern", cat: "training", weekTarget: 2 },
         { id: "demo-r2", title: "Krafttraining", cat: "training", weekTarget: 2 },
@@ -9956,14 +9707,14 @@ function makeDemoState() {
         { id: "demo-r4", title: "Lesen", cat: "privat", weekTarget: 3 },
     ];
     const pool = [
-        { t: "Lernblock", c: "fokus", d: 90, p: null },
-        { t: "Bewerbungen schreiben", c: "arbeit", d: 60, p: "demo-p1" },
-        { t: "Probestunde vorbereiten", c: "arbeit", d: 90, p: "demo-p1" },
-        { t: "Skript durchgehen", c: "uni", d: 120, p: "demo-p2" },
-        { t: "Bouldern", c: "training", d: 120, p: null },
-        { t: "Krafttraining", c: "training", d: 75, p: null },
-        { t: "Stille Zeit", c: "glaube", d: 30, p: null },
-        { t: "Lesen", c: "privat", d: 60, p: null },
+        { t: "Lernblock", c: "fokus", d: 90 },
+        { t: "Bewerbungen schreiben", c: "arbeit", d: 60 },
+        { t: "Probestunde vorbereiten", c: "arbeit", d: 90 },
+        { t: "Skript durchgehen", c: "uni", d: 120 },
+        { t: "Bouldern", c: "training", d: 120 },
+        { t: "Krafttraining", c: "training", d: 75 },
+        { t: "Stille Zeit", c: "glaube", d: 30 },
+        { t: "Lesen", c: "privat", d: 60 },
     ];
     const blocks = [];
     const checks = {};
@@ -9980,7 +9731,7 @@ function makeDemoState() {
             const r = Math.random();
             blocks.push({
                 id: uid(), day: dayKey(day), start, dur: src.d,
-                title: src.t, cat: src.c, projectId: src.p,
+                title: src.t, cat: src.c,
                 status: r < quality ? "done" : r < quality + 0.15 ? "moved" : "skipped",
                 synced: false, todoId: null,
             });
@@ -10001,12 +9752,11 @@ function makeDemoState() {
     }
     return {
         ...DEFAULT_STATE,
-        blocks, checks, routines, projects,
+        blocks, checks, routines,
         todos: [
             { id: uid(), title: "CV an zwei Betriebe schicken", cat: "arbeit", est: 60, done: false },
             { id: uid(), title: "Superprof-Profil fertig machen", cat: "arbeit", est: 90, done: false },
         ],
-        reached: {},
     };
 }
 /* ════════════════ Fokus-Timer ════════════════ */

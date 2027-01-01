@@ -197,7 +197,6 @@ window.PLANER_CLIENT_ID = "";
   var probeStand = {
     blocks: [{ id: "t1", day: "2026-08-31", title: "Thermodynamik Übung", cat: "uni", start: 600, dur: 90 }],
     todos: [{ id: "d1", title: "Skript ausdrucken", cat: "uni", done: false }],
-    projects: [{ id: "p1", title: "Bachelorarbeit", cat: "uni" }],
     recipes: [{ id: "r1", title: "Linsencurry", cat: "hauptgericht", ingredients: [{ name: "rote Linsen" }] }],
     study: { weeks: [{ n: 3, title: "Mitte des Stoffs", must: [{ t: "Altklausur rechnen", m: 90 }] }] },
     training: { types: [{ id: "y1", name: "Kraft & Limit", exercises: [{ id: "e1", name: "Weighted Pull-ups" }] }] },
@@ -206,7 +205,6 @@ window.PLANER_CLIENT_ID = "";
   var f = function (q) { return sucheAlles(probeStand, q); };
   pruefe("findet einen Termin", f("thermo").some(function (t) { return t.art === "Termin"; }));
   pruefe("findet ein To-do", f("skript").some(function (t) { return t.art === "To-do"; }));
-  pruefe("findet ein Projekt", f("bachelor").some(function (t) { return t.art === "Projekt"; }));
   pruefe("findet ein Rezept über die Zutat", f("linsen").some(function (t) { return t.art === "Rezept"; }));
   pruefe("findet eine Lernaufgabe", f("altklausur").some(function (t) { return t.art === "Lernen"; }));
   pruefe("findet eine Übung", f("pull-ups").some(function (t) { return t.art === "Training"; }));
