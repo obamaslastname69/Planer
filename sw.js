@@ -3,7 +3,7 @@
    Fremde Bibliotheken: Cache zuerst, die ändern sich nie.
    Dadurch siehst du Änderungen sofort, bleibst aber offline nutzbar. */
 
-const CACHE = 'planer-v28';
+const CACHE = 'planer-v29';
 
 const CORE = [
   './', './index.html', './style.css', './schrift/overpass.woff2', './app.js', './verse.js', './config.js', './manifest.json', './icon.svg',

@@ -251,7 +251,7 @@ const SEITE = {
       ${feld('#fragen-mix', 'mix', 'Gemischte Fragen', 'Quer durch deine Themen', '15 Fragen')}
       ${feld('#rechnen', 'rechnen', 'Rechnen', 'Beispiele mit Lösungsweg', `${r} von ${F.rechnen.length}`)}
       ${feld('#erklaeren', 'erklaeren', 'Erklären', 'Offene Fragen in eigenen Worten', `${o} von ${F.offen.length}`)}
-      ${feld('#muendlich', 'reden', 'Laut erklären', 'Erzähl es, er hakt nach', `${F.offen.filter(x => da('md', x.k)).length} von ${F.offen.length}`)}
+      ${feld('#muendlich', 'reden', 'Dem Bergsteiger erklären', 'Du erklärst, er hakt nach', `${F.offen.filter(x => da('md', x.k)).length} von ${F.offen.length}`)}
       ${feld('#mitclaude', 'funke', 'Mit Claude rechnen', 'Er rechnet vor, du rechnest nach', 'jedes Thema')}
       ${feld('#formeln', 'formeln', 'Formelzettel', 'Alle Formeln auf einen Blick', `${formelzahl()} Formeln`)}
       ${feld('#probe', 'probe', 'Probeprüfung', '60 Minuten auf Papier', `${p} von ${F.proben.length}`, ' breit')}</div></div>`;
@@ -300,26 +300,34 @@ const SEITE = {
     const o = k && F.offen.find(x => x.k === k);
     if (!o) {
       const gruppe = (name, c, a, auf) => `<details class="karte ${c}"${auf ? ' open' : ''}><summary>${name}<span class="st">${a.filter(x => da('md', x.k)).length} von ${a.length}</span></summary><ul class="liste">${a.map(x => eintrag('#muendlich-' + x.k, berg(x.t, da('md', x.k) ? 1 : 0), kap(x.t), txt(x.q), '', da('md', x.k) ? 'erklärt' : '', da('md', x.k))).join('')}</ul></details>`;
-      return `${kopf('Laut erklären', { w: 1, zu: ['#ueben', 'Üben'], u: HOERT_MIT ? 'Such dir ein Thema und erzähl es dem Bergsteiger. Er hört zu, hakt nach und sagt dir, ob es sitzt.' : 'Dein Browser kann noch nicht zuhören. In Chrome am Handy oder am Rechner geht es.' })}<div class="innen gruppen">
+      return `${kopf('Dem Bergsteiger erklären', { w: 1, zu: ['#ueben', 'Üben'], u: 'Such dir ein Thema und erklär es ihm. Er liest mit, hakt nach und sagt dir, ob es sitzt.' })}<div class="innen gruppen">
         ${gruppe('Aus deinen Notizen', 'k4', F.offen.filter(x => x.stern), 1)}${F.kapitel.filter(c => c.t.length).map((c, i) => gruppe(c.name, 'k' + (i + 1), F.offen.filter(x => !x.stern && c.t.includes(x.t)))).join('')}</div>`;
     }
-    const hoert = MD.stand === 'hoert', fertig = da('md', k);
+    const hoert = MD.stand === 'hoert', fertig = da('md', k), dran = MD.stand === 'ruhig' && !!MD.zug.length;
     const blase = (z, i) => `<div class="blase ${z.wer}"${i ? ` id="${i}"` : ''}>${esc(z.text) || '<i class="punkte"><b></b><b></b><b></b></i>'}</div>`;
     const gesagt = MD.roh + (MD.lose ? (MD.roh ? ' ' : '') + MD.lose : '');
-    return `${kopf(txt(o.q), { zu: ['#muendlich', 'Laut erklären'], r: txt(o.s) })}<div class="innen schmal">
+    return `${kopf(txt(o.q), { zu: ['#muendlich', 'Bergsteiger'], r: txt(o.s) })}<div class="innen schmal">
       <div class="szene ${kap(o.t)}">
         <div class="figur ${MD.stand}" id="mdfigur">${KLETTERER}<span class="lauscher"></span></div>
         <div class="blasen" id="mdblasen">${MD.zug.map(z => blase(z)).join('')}${hoert ? blase({ wer: 'ich', text: gesagt }, 'mdlive') : ''}</div>
       </div>
       ${MD.fehler ? `<p class="hinweis falsch">${esc(MD.fehler)}</p>` : ''}
-      ${KANN_VORLESEN ? `<p class="lautzeile"><button class="text" data-tu="mdlaut">${laut() ? 'Vorlesen ausschalten' : 'Vorlesen einschalten'}</button>${laut() ? '' : '<span>Am Handy klingt die Stimme besser als am Rechner.</span>'}</p>` : ''}
-      <div class="knoepfe${MD.zug.length && MD.stand === 'ruhig' ? ' zwei' : ''}" id="mdknoepfe">${fertig && MD.stand === 'ruhig' && !MD.zug.length
-        ? `<button class="knopf" data-tu="mdstart">Nochmal erklären</button>`
-        : MD.stand === 'ruhig' && !MD.zug.length ? `<button class="knopf" data-tu="mdstart">Los, ich erklär's</button>`
-        : hoert ? `<button class="knopf" data-tu="mdfertig">Fertig</button>`
-        : MD.stand === 'denkt' || MD.stand === 'redet' ? `<button class="knopf leer" data-tu="mdstopp">Abbrechen</button>`
-        : `<button class="knopf" data-tu="mdreden">Antworten</button><button class="knopf leer" data-tu="mdschluss">Beenden</button>`}</div>
-      ${fertig ? '<p class="hinweis"><b>Abgehakt.</b>Du hast dieses Thema schon laut erklärt.</p>' : ''}</div>`;
+      ${dran
+        /* Er ist am Zug: geschrieben wird immer, gesprochen nur, wenn der
+           Browser es kann - und das kann er oft nicht. Früher hing hier alles
+           am Mikrofon, und wo es nicht ging, ging gar nichts. */
+        ? `<form data-form="mdschreiben"><textarea id="mdtext" rows="3" aria-label="Deine Antwort" placeholder="Schreib ihm deine Antwort. Ganze Sätze sind nicht nötig.">${esc(MD.entwurf || '')}</textarea>
+          <div class="knoepfe zwei"><button class="knopf" type="submit">Abschicken</button><button class="knopf leer" type="button" data-tu="mdschluss">Beenden</button></div>
+          ${HOERT_MIT ? '<p class="lautzeile"><button class="text" type="button" data-tu="mdreden">Lieber sprechen</button></p>' : ''}</form>`
+        : `<div class="knoepfe" id="mdknoepfe">${fertig && MD.stand === 'ruhig' && !MD.zug.length
+          ? `<button class="knopf" data-tu="mdstart">Nochmal erklären</button>`
+          : MD.stand === 'ruhig' && !MD.zug.length ? `<button class="knopf" data-tu="mdstart">Los, ich erklär's</button>`
+          : hoert ? `<button class="knopf" data-tu="mdfertig">Fertig, das war's</button>`
+          : `<button class="knopf leer" data-tu="mdstopp">Abbrechen</button>`}</div>`}
+      ${/* Vorlesen ganz nach unten: Es ist standardmäßig aus und bleibt es
+            wohl auch, also hat es über dem Antwortfeld nichts verloren. */
+        KANN_VORLESEN ? `<p class="lautzeile"><button class="text" data-tu="mdlaut">${laut() ? 'Vorlesen ausschalten' : 'Vorlesen einschalten'}</button>${laut() ? '' : '<span>Am Handy klingt die Stimme besser als am Rechner.</span>'}</p>` : ''}
+      ${fertig ? '<p class="hinweis"><b>Abgehakt.</b>Du hast dieses Thema schon erklärt.</p>' : ''}</div>`;
   },
 
   probe(n) {
@@ -350,7 +358,15 @@ function neueRunde(was, karten) {
   if (!karten) {
     if (nr) { const alle = kartenVon(nr), offen = alle.filter(k => !(S.f[k]?.h === h && kann(k))); karten = offen.length ? offen : alle; karten = [...mische(karten.filter(k => KARTEN[k].art !== 'offen')), ...karten.filter(k => KARTEN[k].art === 'offen')]; }
     else if (was === 'heute') karten = faellig().slice(0, 25);
-    else { const kennt = F.themen.filter(t => da('th', t.id)).map(t => t.id), dran = Object.keys(KARTEN).filter(k => KARTEN[k].art !== 'offen' && (kennt.length < 2 || kennt.includes(KARTEN[k].t))); karten = mische([...mische(dran.filter(k => !kann(k))).slice(0, 8), ...mische(dran.filter(kann))].slice(0, 15).concat(mische(dran)).filter((k, i, a) => a.indexOf(k) === i).slice(0, 15)); }
+    else {
+      const kennt = F.themen.filter(t => da('th', t.id)).map(t => t.id), passt = k => kennt.length < 2 || kennt.includes(KARTEN[k].t), dran = Object.keys(KARTEN).filter(k => KARTEN[k].art !== 'offen' && passt(k));
+      karten = mische([...mische(dran.filter(k => !kann(k))).slice(0, 8), ...mische(dran.filter(kann))].slice(0, 15).concat(mische(dran)).filter((k, i, a) => a.indexOf(k) === i).slice(0, 14));
+      /* Eine offene Frage ans Ende. Vorne stünde sie quer: das Ankreuzen geht
+         in Sekunden, das Hinschreiben dauert, und er würde abbrechen, bevor
+         die schnellen Fragen dran waren. */
+      const offen = mische(Object.keys(KARTEN).filter(k => KARTEN[k].art === 'offen' && passt(k)));
+      if (offen.length) karten.push(offen.find(k => !kann(k)) ?? offen[0]);
+    }
   }
   Lauf = { was, karten, i: 0, gut: 0, fehler: [], a: null, zurueck: nr ? '#thema-' + nr : was === 'heute' ? '#heute' : '#ueben' };
 }
@@ -373,7 +389,18 @@ function runde() {
     const zuEnde = L.a !== null;
     inhalt = `<p class="mu anweisung">Tipp sie der Reihe nach an.</p><div class="antworten">${(zuEnde ? c.a.map((x, n) => n) : L.folge).map(n => { const p = L.wahl.indexOf(n); return knopf(n, 'reihen', zuEnde ? (L.wahl[n] === n ? ' gut' : ' weg') : p >= 0 ? ' dran' : '', zuEnde ? n + 1 : p >= 0 ? p + 1 : '', zuEnde); }).join('')}</div>${zuEnde ? rueck(L.a === 0, L.a === 0 ? 'Richtig.' : 'So ist die richtige Reihenfolge.') : ''}`;
   } else {
-    inhalt = L.a === null ? '<p class="mu anweisung">Offene Frage. Sag die Antwort laut oder schreib Stichworte auf.</p><div class="knoepfe"><button class="knopf" data-tu="aufdecken">Antwort zeigen</button></div>'
+    /* Offene Frage: Er schreibt sie in eigenen Worten hin, Claude sagt ihm
+       Punkt für Punkt, was gesessen hat und was nicht. Der Entwurf liegt in E,
+       also in demselben Fach wie auf der Erklären-Seite - dieselbe Frage, also
+       auch derselbe Text, und ein Neuzeichnen wirft ihn nicht weg.
+       Das Ankreuzen von Hand bleibt daneben: ohne Schlüssel oder ohne Netz
+       käme er sonst aus der Runde nicht mehr heraus. */
+    const e = E[k.slice(2)] || {};
+    inhalt = L.a === 'ki' ? `<div id="urteil" aria-live="polite">${L.urteil || ''}</div>${weiter}`
+      : L.a === null ? `<p class="mu anweisung">Offene Frage. Schreib die Antwort in eigenen Worten, Stichworte reichen.</p>
+        <textarea id="antwort" class="inrunde" aria-label="Deine Antwort" placeholder="In eigenen Worten. Stichworte reichen.">${esc(e.text || '')}</textarea>
+        <div class="knoepfe zwei"><button class="knopf" data-tu="rundepruefen" id="pruefen"${claudeFrage ? '' : ' hidden'}>Prüfen lassen</button><button class="knopf leer" data-tu="aufdecken">Antwort zeigen</button></div>
+        <div id="urteil" aria-live="polite">${L.urteil || ''}</div>`
       : `<p class="mu anweisung">Hak an, was du hattest.</p>${hakenliste(c.a, n => `data-n="${n}"`)}${quelle}${weiter}`;
   }
   return `<header class="himmel"><div class="innen schmal"><div class="oben"><a href="${L.zurueck}">${SYM.zurueck}Beenden</a><span>${L.i + 1} von ${L.karten.length}</span></div>
@@ -538,29 +565,29 @@ function tagesziel() {
   const voll = mdHeute(), serie = mdSerie(), spiele = mdTage().length;
   return `<h2>Tagesziel${serie > 1 ? `<small>${serie} Tage am Stück</small>` : ''}</h2>
     <div class="karte tagziel${voll ? ' voll' : ''}">
-      <p class="zielsatz">${voll ? 'Geschafft. Du hast heute ein Thema laut erklärt.' : 'Erklär dem Bergsteiger heute ein Thema laut. Dann zählt der Tag.'}</p>
+      <p class="zielsatz">${voll ? 'Geschafft. Du hast heute ein Thema erklärt.' : 'Erklär dem Bergsteiger heute ein Thema. Dann zählt der Tag.'}</p>
       <div class="zieltage">${mdWoche().map(t => `<span class="zieltag${t.da ? ' da' : ''}${t.heute ? ' heute' : ''}"><i></i>${t.n}</span>`).join('')}</div>
-      <div class="knoepfe"><a class="knopf${voll ? ' leer' : ''}" href="#muendlich">${voll ? 'Noch eins erklären' : 'Thema laut erklären'}</a></div>
+      <div class="knoepfe"><a class="knopf${voll ? ' leer' : ''}" href="#muendlich">${voll ? 'Noch eins erklären' : 'Thema erklären'}</a></div>
       ${spiele ? `<p class="freispiele">${spiele === 1 ? '1 Freispiel' : spiele + ' Freispiele'} verdient<span>ein freies Spiel je vollem Tag</span></p>` : ''}
     </div>`;
 }
 
 /* Ein Gespräch zu einer Frage. zug: was gesagt wurde, abwechselnd.
    stand: ruhig | hoert | denkt | redet - danach richtet sich die Figur. */
-const MD = { k: null, zug: [], stand: 'ruhig', roh: '', lose: '', runde: 0, fehler: '', lauf: null };
+const MD = { k: null, zug: [], stand: 'ruhig', roh: '', lose: '', runde: 0, fehler: '', lauf: null, entwurf: '' };
 
 function mdAuftakt(o) {
-  return `Du bist der Lernpartner eines Studenten der Lebensmitteltechnologie an der FH Wels, Fach Anlagenplanung. Er erklärt dir ein Thema MÜNDLICH, um zu merken, ob er es wirklich verstanden hat.
+  return `Du bist der Lernpartner eines Studenten der Lebensmitteltechnologie an der FH Wels, Fach Anlagenplanung. Er erklärt dir ein Thema in eigenen Worten, um zu merken, ob er es wirklich verstanden hat.
 
 Thema: ${o.q}
 Das steht dazu in seinen Vorlesungsfolien:
 ${o.p.map((x, i) => `${i + 1}. ${x}`).join('\n')}
 
-Seine Worte kommen aus einer Spracherkennung. Fehlende Satzzeichen, falsche Wortgrenzen und verhörte Fachbegriffe sind Fehler der Erkennung, nie seine - rechne sie ihm nie an und korrigiere sie nicht.
+Seine Antworten sind getippt oder kommen aus einer Spracherkennung. Tippfehler, fehlende Satzzeichen, falsche Wortgrenzen und verhörte Fachbegriffe sind keine inhaltlichen Fehler - rechne sie ihm nie an und korrigiere sie nicht.
 
 So führst du das Gespräch:
 - Du redest, wie man redet. Kurze Sätze, per Du, höchstens vier Sätze am Stück.
-- Keine Aufzählung, keine Überschriften, keine Sternchen: Was du schreibst, wird vorgelesen.
+- Keine Aufzählung, keine Überschriften, keine Sternchen: Was du schreibst, kann vorgelesen werden.
 - Formeln sprichst du aus: nicht "Q = U · A · ΔT", sondern "Q ist gleich U mal A mal Delta T".
 - Sag zuerst in einem Satz, was gesessen hat. Dann höchstens eine Sache, die fehlt oder nicht stimmt.
 - Dann stellst du genau eine Rückfrage nach dem Warum. Keine Fangfragen.
@@ -668,8 +695,12 @@ async function verbindeClaude() {
 const seite = () => { const [n, ...r] = (location.hash.slice(1) || 'heute').split('-'); return [SEITE[n] ? n : 'heute', r.join('-')]; };
 function knoepfe() {                         // zeigt "prüfen lassen" nur, wenn Claude hier erreichbar ist
   const b = $('#pruefen'); if (!b) return;
-  b.hidden = !claudeFrage; $('#foto').hidden = !(claudeFrage && darfFoto);
-  $('[data-tu=vergleichen]').className = claudeFrage ? 'knopf leer' : 'knopf';
+  /* Derselbe Knopf steht auch bei der offenen Frage in der Fragerunde. Dort
+     gibt es kein Foto und kein "Selbst vergleichen", also beide nur anfassen,
+     wenn sie wirklich da sind. */
+  b.hidden = !claudeFrage;
+  const f = $('#foto'); if (f) f.hidden = !(claudeFrage && darfFoto);
+  const v = $('[data-tu=vergleichen]'); if (v) v.className = claudeFrage ? 'knopf leer' : 'knopf';
 }
 function auftrag(o, text, foto) {
   return `Ein Student (FH, Lebensmitteltechnologie, Fach Anlagenplanung) hat eine offene Prüfungsfrage in eigenen Worten beantwortet. Vergleiche seine Antwort mit den Punkten aus den Vorlesungsfolien.
@@ -696,18 +727,23 @@ Antworte nur mit JSON in dieser Form:
 }
 const GESPERRT = ['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'];
 const FEHLER = { refused: 'Dazu kann Claude nichts sagen. Frag es anders.', empty_completion: 'Es kam keine Antwort. Frag es anders.', rate_limited: 'Claude ist gerade ausgelastet oder dein Limit ist erreicht. Probier es später nochmal.', session_expired: 'Du bist abgemeldet. Melde dich neu an und probier es nochmal.', image_rejected: 'Das Foto geht nicht. Nimm ein JPG oder PNG.', invalid_json: 'Die Antwort war unvollständig. Probier es nochmal.', upstream_error: 'Die Verbindung hat nicht geklappt. Probier es nochmal.' };
+/* Dieselbe Prüfung dient zwei Stellen: der Erklären-Seite und der offenen
+   Frage mitten in einer Fragerunde. Nur das Aufräumen danach ist verschieden -
+   in der Runde muss auch der Lauf mitzählen, sonst stünde am Ende eine falsche
+   Summe da. */
+const imLauf = k => !!Lauf && seite()[0] === 'fragen' && Lauf.karten[Lauf.i] === 'o-' + k;
 async function pruefe(k) {
   const o = F.offen.find(x => x.k === k), e = E[k] ??= {}, aus = $('#urteil');
   e.text = $('#antwort').value.trim();
   if (!e.text && !e.foto) { aus.innerHTML = '<p style="margin-top:18px">Schreib zuerst ein paar Stichworte.</p>'; $('#antwort').focus(); return; }
   laeuft = new AbortController(); $('#pruefen').disabled = true;
   aus.innerHTML = '<p style="margin-top:18px">Claude liest deine Antwort. Das dauert meist unter einer Minute. <button class="text" data-tu="stopp">Abbrechen</button></p>';
-  let html = '';
+  let html = '', punkte = null;
   try {
     const d = await claudeFrage.json(auftrag(o, e.text, e.foto), { signal: laeuft.signal, ...(e.foto ? { images: [e.foto] } : {}) });
     if (!Array.isArray(d?.punkte) || !d.punkte.length) throw { code: 'invalid_json' };
     const st = o.p.map((_, i) => d.punkte.find(x => +x?.nr === i + 1) || { stand: 'nein' });
-    const p = st.reduce((s, x) => s + (x.stand === 'ja' ? 1 : x.stand === 'teil' ? .5 : 0), 0);
+    const p = punkte = st.reduce((s, x) => s + (x.stand === 'ja' ? 1 : x.stand === 'teil' ? .5 : 0), 0);
     buche(o, p); e.nachfrage = d.nachfrage ? String(d.nachfrage) : '';
     html = `<h2>${String(p).replace('.', ',')} von ${o.p.length} Punkten</h2><div class="karte hakenliste">${o.p.map((x, i) => { const s = ['ja', 'teil'].includes(st[i].stand) ? st[i].stand : 'nein'; return `<div class="urteil"><em class="${s}">${{ ja: 'drin', teil: 'halb', nein: 'fehlt' }[s]}</em><span>${txt(x)}</span>${s !== 'ja' && st[i].hinweis ? `<small>${esc(st[i].hinweis)}</small>` : ''}</div>`; }).join('')}</div>
       ${(Array.isArray(d?.falsch) ? d.falsch : []).filter(Boolean).length ? `<div class="hinweis falsch"><b>Das stimmt so nicht</b>${d.falsch.filter(Boolean).map(x => `<p>${esc(x)}</p>`).join('')}</div>` : ''}
@@ -717,6 +753,16 @@ async function pruefe(k) {
     else html = f?.code === 'cancelled' ? '' : `<p style="margin-top:18px">${FEHLER[f?.code] || FEHLER.upstream_error}</p>`;
   }
   laeuft = null; e.html = html;
+  if (imLauf(k)) {
+    /* In der Runde hängt das Urteil am Lauf, nicht an E: auf der
+       Erklären-Seite steht dieselbe Frage, und ein altes Urteil von dort soll
+       hier nicht aufpoppen. Beim Abbrechen bleibt die Frage offen. */
+    Lauf.urteil = html;
+    if (punkte !== null) { Lauf.a = 'ki'; verbuche(punkte >= o.p.length * .75 ? 1 : punkte >= o.p.length * .45 ? .5 : 0); }
+    zeig(true);
+    if (punkte !== null) { $('.fertig .knopf')?.focus({ preventScroll: true }); unten(); }
+    return;
+  }
   if (seite()[0] === 'erklaeren' && seite()[1] === k) { $('#urteil').innerHTML = html; $('#pruefen').disabled = false; knoepfe(); if (html) geloest(); }
 }
 function buche(o, p) { merke('of', o.k, { p, m: o.p.length }); werte('o-' + o.k, p >= o.p.length * .75 ? 1 : p >= o.p.length * .45 ? .5 : 0); }
@@ -916,11 +962,14 @@ const TU = {
   gelesen() { merke('no', 0, {}); location.hash = 'heute'; },
   waehlen(b) { Lauf.a = +b.dataset.n; verbuche(Lauf.a === 0 ? 1 : 0); zeig(true); $('.fertig .knopf')?.focus({ preventScroll: true }); unten(); },
   reihen(b) { const L = Lauf, n = +b.dataset.n, p = L.wahl.indexOf(n); if (p >= 0) L.wahl.splice(p); else L.wahl.push(n); const c = KARTEN[L.karten[L.i]]; if (L.wahl.length === c.a.length) { const f = L.wahl.filter((x, i) => x !== i).length; L.a = f ? 1 : 0; verbuche(f ? 0 : 1); } zeig(true); if (L.a !== null) unten(); },
-  aufdecken() { Lauf.a = 1; zeig(true); },
+  aufdecken() { Lauf.urteil = ''; Lauf.a = 1; zeig(true); },
+  rundepruefen() { pruefe(Lauf.karten[Lauf.i].slice(2)); },
   weiter() {
     const L = Lauf, c = KARTEN[L.karten[L.i]];
-    if (c.art === 'offen') { const n = haupt.querySelectorAll('.haken input:checked').length / c.a.length; verbuche(n >= .75 ? 1 : n >= .45 ? .5 : 0); }
-    L.i++; L.a = null; L.folge = L.wahl = null;
+    /* Bei 'ki' hat Claude die Punkte schon gezählt und verbucht. Nur beim
+       Ankreuzen von Hand wird hier noch gewertet. */
+    if (c.art === 'offen' && L.a !== 'ki') { const n = haupt.querySelectorAll('.haken input:checked').length / c.a.length; verbuche(n >= .75 ? 1 : n >= .45 ? .5 : 0); }
+    L.i++; L.a = null; L.folge = L.wahl = null; L.urteil = '';
     if (L.i >= L.karten.length && +L.was) merke('th', L.was, { weg: 0 });
     zeig();
   },
@@ -929,7 +978,7 @@ const TU = {
   verstanden() { merke('re', seite()[1], { weg: 0 }); zeig(true); },
   andere() { const k = seite()[1], r = rechnung(k), alt = JSON.stringify(R[k].v); let v; for (let i = 0; i < 9; i++) { v = r.neu(a => a[Math.floor(Math.random() * a.length)]); if (JSON.stringify(v) !== alt) break; } R[k] = { v, e: {}, n: 0, p: 0 }; zeig(); },
   pruefen() { pruefe(seite()[1]); },
-  mdstart() { MD.k = seite()[1]; MD.zug = []; MD.runde = 0; MD.fehler = ''; mdClaude(); },
+  mdstart() { MD.k = seite()[1]; MD.zug = []; MD.runde = 0; MD.fehler = ''; MD.entwurf = ''; mdClaude(); },
   mdreden() { mdHoeren(); },
   /* Beim Stoppen kommt die Antwort über onend herein, nicht hier: Sonst ginge
      das letzte Stück verloren, das noch nicht fest war. */
@@ -979,12 +1028,27 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.dataset.form === 'frag') { const { k, nach } = fenster, t = $('#fragetext'); if (Q[k]?.ctl) Q[k].ctl.abort(); else if (t.value.trim()) { t.blur(); frage(k, nach, t.value.trim()); } else t.focus(); return; }
   if (e.target.dataset.form === 'kiuebung') { halte(KI); KI.p = 1; zeig(true); return; }
+  if (e.target.dataset.form === 'mdschreiben') {
+    const t = $('#mdtext'), x = t.value.trim();
+    if (!x) { t.focus(); return; }
+    t.blur(); MD.entwurf = ''; MD.fehler = '';
+    MD.zug.push({ wer: 'ich', text: x }); MD.runde++;
+    mdClaude();
+    return;
+  }
   if (e.target.dataset.form !== 'rechnen') return;
   const k = seite()[1], r = rechnung(k), x = R[k], l = r.loes(x.v); halte(x); x.p = 1;
   if (r.felder.every(f => stimmt(x.e[f[0]], l[f[0]], f[4]))) merke('re', k, { ok: 1, weg: 0 });
   zeig(true);
 });
-haupt.addEventListener('input', e => { if (e.target.id === 'antwort') { const k = seite()[1]; (E[k] ??= {}).text = e.target.value; leg(SCHLUESSEL + '-entwurf', Object.fromEntries(Object.entries(E).map(([k, x]) => [k, x.text]).filter(x => x[1]))); } });
+/* Welche Frage gerade im Feld steht. Auf der Erklären-Seite sagt es die
+   Adresse, in einer Fragerunde sagt sie nur, welche Runde läuft - dort steht
+   die Frage in den Karten. */
+const antwortK = () => { const [n, arg] = seite(); if (n !== 'fragen' || !Lauf) return arg; const k = Lauf.karten[Lauf.i]; return KARTEN[k]?.art === 'offen' ? k.slice(2) : arg; };
+haupt.addEventListener('input', e => {
+  if (e.target.id === 'antwort') { const k = antwortK(); (E[k] ??= {}).text = e.target.value; leg(SCHLUESSEL + '-entwurf', Object.fromEntries(Object.entries(E).map(([k, x]) => [k, x.text]).filter(x => x[1]))); }
+  if (e.target.id === 'mdtext') MD.entwurf = e.target.value;
+});
 haupt.addEventListener('change', e => {
   if (e.target.id === 'datei') { const f = e.target.files[0], k = seite()[1]; if (f) { (E[k] ??= {}).foto = f; $('[data-tu=foto]').textContent = 'Foto ist dabei. Anderes nehmen'; } }
   if (e.target.dataset.p) { Probe.k = [...haupt.querySelectorAll('[data-p]:checked')].map(x => x.dataset.p); merkeProbe(); $('#summe').textContent = summe().join(' von '); }
@@ -1022,6 +1086,7 @@ function zeig(bleib) {
   if (!bleib && blatt.open) blatt.close();
   if ($('#regler')) regler($('#regler'));
   if (n === 'erklaeren' && arg) { knoepfe(); if (E[arg]?.html) $('#urteil').innerHTML = E[arg].html; if (E[arg]?.foto) $('[data-tu=foto]').textContent = 'Foto ist dabei. Anderes nehmen'; }
+  if (n === 'fragen') knoepfe();             // offene Frage in der Runde: derselbe Knopf, dieselbe Bedingung
   if (n === 'probe') { ticke(); if ($('#summe')) $('#summe').textContent = summe().join(' von '); }
   if (bleib) scrollTo(0, y); else { scrollTo(0, 0); requestAnimationFrame(() => scrollTo(0, 0)); if (!erste) haupt.focus({ preventScroll: true }); }   // zweimal, weil ein laufendes Rollen sonst nachzieht
   erste = false;

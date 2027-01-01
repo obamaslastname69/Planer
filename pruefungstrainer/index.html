@@ -155,7 +155,12 @@ ul.punkte{margin:0;padding-left:20px}ul.punkte li+li{margin-top:6px}ul.punkte li
 /* Eingaben */
 .eingabe{padding:4px 16px}label.feld{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 0}label.feld+label.feld{border-top:1px solid var(--line-soft)}label.feld>span{flex:1 1 118px}label.feld em{font-style:normal;font-size:14px;font-weight:700}label.feld em.gut{color:var(--gut)}label.feld em.weg{color:var(--weg)}
 input.zahl{width:98px;height:46px;padding:2px 12px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit;font:inherit;font-weight:700;text-align:right}label.feld i{font-style:normal;width:64px;color:var(--muted);font-size:14.5px}
-#antwort{margin-top:14px}textarea{display:block;width:100%;min-height:170px;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit;resize:vertical}::placeholder{color:var(--muted);opacity:1}
+#antwort{margin-top:14px}
+/* Mitten in einer Fragerunde und in der Blase beim Bergsteiger bleibt das Feld
+   flacher: Dort steht die Frage darüber und der Knopf darunter, und beides
+   soll ohne Rollen zu sehen sein. */
+#antwort.inrunde{min-height:116px}#mdtext{min-height:88px;margin-top:14px}
+textarea{display:block;width:100%;min-height:170px;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;font:inherit;resize:vertical}::placeholder{color:var(--muted);opacity:1}
 input.zahl:focus-visible,textarea:focus-visible{outline:2px solid var(--link);outline-offset:-1px}
 .angabe{display:grid;gap:10px;padding:15px 16px;margin-top:14px}
 ol.probe{list-style:none;counter-reset:w;margin:16px 0 0;padding:4px 16px}ol.probe>li{position:relative;counter-increment:w;padding:15px 0 15px 42px}ol.probe>li+li{border-top:1px solid var(--line-soft)}ol.probe>li::before,ol.weg li::before{content:counter(w);position:absolute;left:0;top:13px;width:28px;height:28px;padding-top:2px;border-radius:50%;background:var(--feld);color:var(--ink);display:grid;place-items:center;font-weight:700;font-size:14px;line-height:1}ol.probe b{display:block;line-height:1.35}ol.probe small{display:block;margin-top:2px}ol.probe figure{margin-left:-42px;padding:18px 0 14px}ol.probe p{margin:8px 0 0 -42px}
